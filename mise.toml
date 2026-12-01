@@ -291,12 +291,8 @@ description = "Publish Rust Crates"
 run = "uv run --locked --project tools/python python -m helios_mesh_tools.build.cache -- python -m helios_mesh_tools.release.run crates"
 
 [tasks."release:rehearse"]
-description = "Rehearse The Publication Chain On A Disposable Draft"
+description = "Stage the Release Downloads and Dry-Run Every Registry Without Credentials"
 run = "uv run --locked --project tools/python python -m helios_mesh_tools.build.cache -- python -m helios_mesh_tools.release.run rehearse"
-
-[tasks."release:stage"]
-description = "Stage Native Release Assets"
-run = "uv run --locked --project tools/python python -m helios_mesh_tools.release.run stage"
 
 [tasks."release:tag"]
 description = "Tag The Rehearsed Release And Fast-Forward Main"

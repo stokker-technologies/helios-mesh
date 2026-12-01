@@ -124,6 +124,21 @@ jobs:
     permissions:
       contents: read
       actions: read
+  rehearsal:
+    # Advisory: Nightly Publication Never Needs This Job.
+    name: Release / Rehearsal
+    uses: ./.github/workflows/publish.yml
+    needs:
+    - package
+    with:
+      channel: nightly
+      profile: release
+      rehearse: true
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    secrets: inherit
   report:
     name: Release / Report / Nightly
     uses: ./.github/workflows/publish.yml
@@ -136,6 +151,7 @@ jobs:
     - package
     - test
     - coverage
+    - rehearsal
     - publish
     - verify
     with:
