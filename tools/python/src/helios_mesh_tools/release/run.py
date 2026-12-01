@@ -19,7 +19,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tomllib
 import urllib.parse
 from functools import cache
 from pathlib import Path
@@ -63,7 +62,6 @@ VERBS = [
     "verify-nightly",
     "guard",
     "assets",
-    "stage",
 ]
 
 # === Types === #
@@ -140,7 +138,6 @@ def stage(
     profile: str | None = None,
     *,
     signed: bool = False,
-    source_revision: str | None = None,
     release_notes: str | None = None,
 ) -> list[dict]:
     """Copy Each Target's Release Downloads Into Its target/release-assets/<target>/ And Their SHA256SUMS Into any/."""
@@ -175,8 +172,6 @@ def stage(
         files.append(_describe(root, destination))
     changelog = root / SHARED / "CHANGELOG.md"
     content = notes(directory, tag) if release_notes is None else release_notes
-    if source_revision is not None:
-        content += f"\nSource Commit: {source_revision}\n"
     changelog.write_text(content, encoding="utf-8", newline="\n")
     files.append(_describe(root, changelog))
     if plugins:
@@ -287,37 +282,22 @@ def review(directory: Path, settings: dict) -> None:
     registry.arm_auto_merge(settings, branch, title)
 
 
-def stage_packages(
-    directory: Path,
-    settings: dict,
-    *,
-    profile: str | None = None,
-    require_all: bool = False,
-    source_revision: str | None = None,
-    release_notes: str | None = None,
-    targets: list[str] | None = None,
-) -> None:
-    """Stage The Active Profile's Packages Like A Release And Run The Native Downloads From Them, Offline."""
+def stage_packages(directory: Path, settings: dict, *, profile: str, targets: list[str], release_notes: str | None = None) -> None:
+    """Stage Every Target's Packages Like A Release And Run The Native Download From Them, Offline."""
     tag = release_tag(directory)
     version.run(directory, "check")
-    # Release reviews package the release profile; every other run packages dev.
-    profile = policy.profile("dev") if profile is None else profile
     root = _root(directory)
-    targets = list(settings.get("targets", [])) if targets is None else targets
-    present = [selected for selected in targets if (directory / "target/package" / profile / selected).is_dir()]
-    missing = sorted(set(targets) - set(present))
-    if missing and (require_all or continuous_integration()):
-        raise policy.ToolError(f"{profile} packages are missing for release targets: {', '.join(missing)}")
+    missing = [selected for selected in targets if not (directory / "target/package" / profile / selected).is_dir()]
     if missing:
-        print(f"note: no local {profile} packages for {', '.join(missing)}; CI stages every release target")
-    stage(directory, settings, tag, present, profile=profile, source_revision=source_revision, release_notes=release_notes)
+        raise policy.ToolError(f"{profile} packages are missing for release targets: {', '.join(missing)}")
+    stage(directory, settings, tag, targets, profile=profile, release_notes=release_notes)
     files = layout.uploads(directory, staged=True)
     _checksums(root / SHARED / SUMS, {item["name"]: item for item in files})
     native = paths.target()
-    if native in present:
+    if native in targets:
         # The staged bytes themselves run, from an isolated directory, exactly as a user's download would.
         product.verify(directory, profile, native, root / native)
-    print(f"staged {len(files) - 1} download(s) and {SUMS} for {', '.join(present) or 'no target'} in {root.relative_to(directory)}")
+    print(f"staged {len(files) - 1} download(s) and {SUMS} for {', '.join(targets)} in {root.relative_to(directory)}")
 
 
 def publish(directory: Path, settings: dict) -> None:
@@ -442,7 +422,7 @@ def crates(directory: Path, settings: dict) -> None:
 
 
 def tag(directory: Path, settings: dict) -> None:
-    """Tag An Exactly Rehearsed Merged Release Review, Then Fast-Forward main."""
+    """Tag An Exactly Validated Merged Release Review, Then Fast-Forward main."""
     sha = _revision(directory)
     _tag_event(directory, settings, sha)
     pins.check(directory)
@@ -453,12 +433,7 @@ def tag(directory: Path, settings: dict) -> None:
     existing = registry.remote_tag(settings, name)
     if existing and existing != sha:
         raise policy.ToolError(f"{name} already identifies another revision; never move a release tag")
-    # Only products that render the rehearsal can have rehearsed their review; for them no tag exists without it.
-    if _task_defined(directory, "release:rehearse"):
-        registry.rehearsed(directory, settings, review, sha)
-    else:
-        registry._same_tree(directory, review["head"], sha)
-        print("note: this product renders no rehearsal; CI verified the review")
+    registry.validated(directory, settings, review, sha)
     token = os.environ.get("RELEASE_TOKEN", "")
     if not token:
         raise policy.ToolError("tagging requires the workflow-triggering RELEASE_TOKEN secret")
@@ -489,12 +464,12 @@ def tag(directory: Path, settings: dict) -> None:
         print(f"{branch}: deleted after its squash")
 
 
-def rehearse(directory: Path, settings: dict, *, target: str | None = None, profile: str = "release", stage_only: bool = False) -> None:
-    """Verify Selected Local Packages Or Every Hosted Target Without Publishing Credentials."""
+def rehearse(directory: Path, settings: dict, *, target: str | None = None, profile: str = "release", channel: str = "stable") -> None:
+    """Stage Selected Local Packages Or Every Hosted Target And Dry-Run Every Registry, Without Publishing Credentials."""
     hosted = continuous_integration()
     if profile not in {"dev", "release"}:
         raise policy.ToolError("rehearsal profile must be dev or release")
-    if hosted and (profile != "release" or stage_only):
+    if hosted and profile != "release":
         raise policy.ToolError("hosted rehearsal requires complete release-profile verification")
     if hosted and target not in (None, "all"):
         raise policy.ToolError("hosted rehearsal requires all declared release targets")
@@ -505,13 +480,10 @@ def rehearse(directory: Path, settings: dict, *, target: str | None = None, prof
     targets = list(settings.get("targets", [])) if selected == "all" else [selected]
     with policy.credential_free(settings, profile=profile):
         _refuse_overrides(directory)
-        revision = _revision(directory) if stage_only else None
-        stage_packages(directory, settings, profile=profile, require_all=True, source_revision=revision, targets=targets)
-        if not stage_only and _task_defined(directory, "release:publish:rust"):
-            registry.rehearse_crates(directory, skip_published=False)
-        if not stage_only and _task_defined(directory, "release:publish:python"):
-            registry.python(directory, settings, dry_run=True)
-    print(f"release {'staging' if stage_only else 'rehearsal'} passed using staged {profile}-profile packages")
+        stage_packages(directory, settings, profile=profile, targets=targets)
+        registry.rehearse_crates(directory, channel=channel)
+        registry.python(directory, settings, dry_run=True)
+    print(f"release rehearsal passed using staged {profile}-profile packages on the {channel} channel")
 
 
 def identity(directory: Path, settings: dict) -> None:
@@ -543,26 +515,24 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("verb", choices=VERBS)
     parser.add_argument("--target", help="Rehearse native, one declared release target, or all targets; hosted runs require all.")
     parser.add_argument("--profile", choices=("dev", "release"), help="Local rehearsal package profile; defaults to release.")
-    parser.add_argument("--stage-only", action="store_true", help="Local rehearsal staging without registry dry-runs.")
+    parser.add_argument("--channel", choices=("stable", "nightly"), default="stable", help="Rehearsal release channel.")
     options = parser.parse_args(arguments)
     try:
-        run(policy.root(), options.verb, target=options.target, profile=options.profile, stage_only=options.stage_only)
+        run(policy.root(), options.verb, target=options.target, profile=options.profile, channel=options.channel)
     except (policy.ToolError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"release: {error}", file=sys.stderr)
         return 1
     return 0
 
 
-def run(directory: Path, verb: str, *, target: str | None = None, profile: str | None = None, stage_only: bool = False) -> None:
-    if verb != "rehearse" and (target is not None or profile is not None or stage_only):
-        raise policy.ToolError("--target, --profile and --stage-only are supported only by rehearsal")
+def run(directory: Path, verb: str, *, target: str | None = None, profile: str | None = None, channel: str = "stable") -> None:
+    if verb != "rehearse" and (target is not None or profile is not None or channel != "stable"):
+        raise policy.ToolError("--target, --profile and --channel are supported only by rehearsal")
     settings = policy.policy(directory, "release")
     operations = {
         "prepare": prepare,
         "review": review,
-        "rehearse": lambda directory, settings: rehearse(
-            directory, settings, target=target, profile=profile or "release", stage_only=stage_only
-        ),
+        "rehearse": lambda directory, settings: rehearse(directory, settings, target=target, profile=profile or "release", channel=channel),
         "identity": identity,
         "tag": tag,
         "crates": crates,
@@ -575,7 +545,6 @@ def run(directory: Path, verb: str, *, target: str | None = None, profile: str |
         "assets": lambda directory, settings: print(
             json.dumps(assets(directory, settings, native_target(settings), release_tag(directory), signed=True), indent=2)
         ),
-        "stage": lambda directory, settings: stage(directory, settings, release_tag(directory), settings["targets"], signed=True),
     }
     operations[verb](directory, settings)
 
@@ -689,12 +658,6 @@ def _describe(root: Path, path: Path) -> dict:
     return {"name": path.name, "path": path.relative_to(root).as_posix(), "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
 
 
-def _online(settings: dict) -> bool:
-    """Whether Provider Credentials Allow Reading Remote Tags."""
-    names = ("GH_TOKEN", "GITHUB_TOKEN") if settings.get("provider") == "github" else ("RELEASE_TOKEN", "GITLAB_TOKEN")
-    return any(os.environ.get(name) for name in names)
-
-
 def _policy_version(directory: Path, value: str) -> None:
     """Write `[version] value` In The Project Policy, Keeping Every Other Line."""
     path = directory / "tools/project.toml"
@@ -787,11 +750,6 @@ def _tracked(directory: Path, *patterns: str) -> list[str]:
     """Tracked paths matching Git pathspec patterns, where `*` also crosses directories."""
     listed = policy.execute(directory, ["git", "ls-files", "-z", "--", *patterns], capture=True)
     return sorted(filter(None, listed.split("\0")))
-
-
-def _task_defined(directory: Path, name: str) -> bool:
-    settings = tomllib.loads((directory / "mise.toml").read_text(encoding="utf-8"))
-    return name in settings.get("tasks", {})
 
 
 # === Entry Point === #

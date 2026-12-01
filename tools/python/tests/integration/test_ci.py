@@ -24,8 +24,6 @@ from unittest.mock import patch
 # Local Imports
 from helios_mesh_tools.ci import nightly
 from helios_mesh_tools.package import product
-from helios_mesh_tools import policy
-from helios_mesh_tools.release import registry
 
 # Type Checking Imports
 
@@ -86,27 +84,6 @@ class WheelInventoryTests(unittest.TestCase):
 
 
 class ReleaseEvidenceTests(unittest.TestCase):
-    def test_rehearsal_requires_the_merged_revision_and_success(self):
-        sha = "a" * 40
-        runs = [{"id": 8, "head_sha": sha, "head_branch": "dev", "event": "push"}]
-        jobs = [{"name": "Release / Rehearsal", "conclusion": "success"}]
-
-        def pages(settings, endpoint, key):
-            if endpoint == f"actions/workflows/release.yml/runs?branch=dev&head_sha={sha}":
-                return runs
-            self.assertEqual(endpoint, "actions/runs/8/jobs?filter=latest")
-            return jobs
-
-        self.enterContext(patch.object(registry, "pages", side_effect=pages))
-        registry.rehearsal({}, sha)
-        jobs[0]["conclusion"] = "failure"
-        with self.assertRaises(policy.ToolError):
-            registry.rehearsal({}, sha)
-        jobs[0]["conclusion"] = "success"
-        runs[0]["head_sha"] = "b" * 40
-        with self.assertRaises(policy.ToolError):
-            registry.rehearsal({}, sha)
-
     def test_report_updates_only_the_publishing_run(self):
         sha = "a" * 40
         release = {"id": 4, "body": "| CI Run | [42](https://github.com/owner/repo/actions/runs/42) |\n"}

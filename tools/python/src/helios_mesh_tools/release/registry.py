@@ -43,9 +43,7 @@ from . import pins
 CRATES_INDEX = "https://index.crates.io"
 RATE_INTERVAL = 600
 RATE_BUDGET = 5400
-REHEARSAL_CHECK = "Release / Rehearsal"
 RELEASE_BRANCH = "release/"
-GITLAB_REHEARSAL_JOB = "Release / Rehearsal"
 # Transient Provider Failures Retry With Doubling Pauses; Only Idempotent Methods Retry Server Errors.
 RETRY_ATTEMPTS = 4
 RETRY_PAUSE_SECONDS = 2
@@ -86,10 +84,9 @@ def publish_crates(directory: Path, *, sleep=time.sleep, clock=time.monotonic) -
         _publish_crates(directory, packages, deadline, sleep=sleep, clock=clock)
 
 
-def rehearse_crates(directory: Path, *, skip_published: bool = True) -> None:
-    """Dry-Run Crates In Publication Order Without Publishing Credentials."""
-    nightly = os.environ.get("GITHUB_WORKFLOW_REF", "").split("/workflows/")[-1].startswith("nightly.yml@")
-    if not pins.check(directory, warn=nightly):
+def rehearse_crates(directory: Path, *, channel: str = "stable") -> None:
+    """Dry-Run Every Crate In Publication Order Without Publishing Credentials; Nightly Reports Git Pins As Pending."""
+    if not pins.check(directory, warn=channel == "nightly"):
         return
     with policy.credential_free(policy.policy(directory, "release")):
         storage.preflight(directory)
@@ -100,7 +97,7 @@ def rehearse_crates(directory: Path, *, skip_published: bool = True) -> None:
         original = lock.read_bytes() if lock.is_file() else None
         staged = []
         with changelog.staged(directory, packages):
-            _rehearse_crates(directory, packages, target, lock, original, staged, skip_published=skip_published)
+            _rehearse_crates(directory, packages, target, lock, original, staged)
 
 
 def publishable(directory: Path) -> dict:
@@ -506,8 +503,8 @@ def release_review(settings: dict, sha: str, branch: str) -> dict | None:
     return {"head": matches[0]["sha"], "number": matches[0]["iid"]} if matches else None
 
 
-def rehearsed(directory: Path, settings: dict, review: dict, sha: str) -> None:
-    """Require Green Review Evidence, The Same Tree And Rehearsal Of The Merged Revision."""
+def validated(directory: Path, settings: dict, review: dict, sha: str) -> None:
+    """The Release Review Head Passed Its Validation And Its Tree Is Exactly The Merged Tree."""
     head = review["head"]
     if settings["provider"] == "github":
         evidence = runpy.run_path(str(directory / ".github/actions/review-release/run.py"))
@@ -522,52 +519,14 @@ def rehearsed(directory: Path, settings: dict, review: dict, sha: str) -> None:
             )
         except (KeyError, TypeError, ValueError) as error:
             raise policy.ToolError(f"release PR #{review['number']} head {head} has no green validation: {error}") from error
-        rehearsal(settings, sha)
         _same_tree(directory, head, sha)
         return
-    # The merge request's latest pipeline ran on its head; its rehearsal job must have succeeded there.
+    # The merge request's latest pipeline ran on its head and must have succeeded there.
     merged_review = document(settings, f"merge_requests/{review['number']}")
     pipeline = merged_review.get("head_pipeline") if isinstance(merged_review, dict) else None
-    if not isinstance(pipeline, dict) or pipeline.get("sha") != head or not isinstance(pipeline.get("id"), int):
-        raise policy.ToolError(f"release MR !{review['number']} has no pipeline for its head {head}")
-    pipeline_jobs = pages(settings, f"pipelines/{pipeline['id']}/jobs?include_retried=false")
-    if any(job.get("name") == "Plan / Impact" for job in pipeline_jobs):
-        bridges = [
-            bridge for bridge in pages(settings, f"pipelines/{pipeline['id']}/bridges") if bridge.get("name") == "Check / CI / Required"
-        ]
-        if len(bridges) != 1 or bridges[0].get("status") != "success":
-            raise policy.ToolError("release review child gate is not green")
-        child = bridges[0].get("downstream_pipeline")
-        if (
-            not isinstance(child, dict)
-            or child.get("sha") != head
-            or child.get("status") != "success"
-            or not isinstance(child.get("id"), int)
-        ):
-            raise policy.ToolError("release review child pipeline is not green for its head")
-        pipeline = child
-        pipeline_jobs = pages(settings, f"pipelines/{pipeline['id']}/jobs?include_retried=false")
-    jobs = [job for job in pipeline_jobs if job.get("name") == GITLAB_REHEARSAL_JOB]
-    if not jobs or any(job.get("status") != "success" for job in jobs):
-        raise policy.ToolError(f"release MR !{review['number']} pipeline {pipeline['id']} has no successful {GITLAB_REHEARSAL_JOB} job")
+    if not isinstance(pipeline, dict) or pipeline.get("sha") != head or pipeline.get("status") != "success":
+        raise policy.ToolError(f"release MR !{review['number']} has no green pipeline for its head {head}")
     _same_tree(directory, head, sha)
-
-
-def rehearsal(settings: dict, sha: str) -> None:
-    """Require The Release Flow's Rehearsal On The Exact Merged Revision."""
-    runs = pages(settings, f"actions/workflows/release.yml/runs?branch=dev&head_sha={sha}", "workflow_runs")
-    candidates = [
-        item
-        for item in runs
-        if item.get("head_sha") == sha and item.get("head_branch") == "dev" and item.get("event") in {"push", "workflow_dispatch"}
-    ]
-    if not candidates:
-        raise policy.ToolError("run Release / Rehearsal on the merged release revision before tagging or publishing")
-    selected = max(candidates, key=lambda item: item["id"])
-    jobs = pages(settings, f"actions/runs/{selected['id']}/jobs?filter=latest", "jobs")
-    matches = [item for item in jobs if item.get("name") == REHEARSAL_CHECK]
-    if len(matches) != 1 or matches[0].get("conclusion") != "success":
-        raise policy.ToolError("complete Release / Rehearsal on the merged release revision before tagging or publishing")
 
 
 def oidc_claims(url: str, token: str) -> dict:
@@ -663,15 +622,10 @@ def _publish_crates(directory: Path, packages: dict, deadline: float, *, sleep, 
             sleep(wait)
 
 
-def _rehearse_crates(
-    directory: Path, packages: dict, target: Path, lock: Path, original: bytes | None, staged: list, *, skip_published: bool
-) -> None:
+def _rehearse_crates(directory: Path, packages: dict, target: Path, lock: Path, original: bytes | None, staged: list) -> None:
     try:
         for name in _publication_order(packages):
             version = packages[name]["version"]
-            if skip_published and crate_published(name, version):
-                print(f"{name} {version}: already published; the real leaf skips it")
-                continue
             # A sibling resolves from its packaged sources only once the real leaf would have published it, so a
             # crate ordered before something its published manifest requires fails here, before any tag exists.
             command = ["cargo", "publish", "--dry-run", "--allow-dirty", "--package", name]
@@ -688,7 +642,7 @@ def _rehearse_crates(
 def _same_tree(directory: Path, head: str, merged: str) -> None:
     revisions = (head, merged)
     if any(not isinstance(revision, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision) for revision in revisions):
-        raise policy.ToolError("rehearsal tree verification requires full commit object IDs")
+        raise policy.ToolError("tree verification requires full commit object IDs")
     commands = [["git", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", *revisions]]
     commands.extend(["git", "rev-parse", "--verify", revision + "^{tree}"] for revision in revisions)
     outputs = []
@@ -705,15 +659,15 @@ def _same_tree(directory: Path, head: str, merged: str) -> None:
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise policy.ToolError("could not fetch and resolve the rehearsed and merged Git trees") from error
+            raise policy.ToolError("could not fetch and resolve the reviewed and merged Git trees") from error
         if output.returncode:
-            raise policy.ToolError("could not fetch and resolve the rehearsed and merged Git trees")
+            raise policy.ToolError("could not fetch and resolve the reviewed and merged Git trees")
         outputs.append(output.stdout.strip())
     trees = outputs[1:]
     if any(not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", tree) for tree in trees):
-        raise policy.ToolError("rehearsal tree verification returned no valid tree object IDs")
+        raise policy.ToolError("tree verification returned no valid tree object IDs")
     if trees[0] != trees[1]:
-        raise policy.ToolError("the merged tree differs from the rehearsed release review head; update the review and merge again")
+        raise policy.ToolError("the merged tree differs from the validated release review head; update the review and merge again")
 
 
 def _publication_order(packages: dict) -> list[str]:
