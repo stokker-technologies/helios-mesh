@@ -191,7 +191,7 @@ def windows(workspace):
         export({"PATH": os.pathsep.join([str(binary), os.environ["PATH"]])})
         subprocess.run(["mise", "--version"], check=True, stdout=sys.stderr, creationflags=spawn_flags())
 
-    if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and ctypes.windll.shell32.IsUserAnAdmin():
+    if sys.platform == "win32" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and ctypes.windll.shell32.IsUserAnAdmin():
         exclusions = [
             str(workspace),
             str(Path(os.environ.get("CARGO_TARGET_DIR", str(workspace / "target"))).resolve()),
@@ -237,6 +237,8 @@ def temporary_root(workspace):
 
 
 def native_temporary_paths():
+    if sys.platform != "win32":
+        raise OSError("native temporary paths are Windows-only")
     buffer = ctypes.create_unicode_buffer(32768)
     length = ctypes.windll.kernel32.GetTempPath2W(len(buffer), buffer)
     if not length or length >= len(buffer):
