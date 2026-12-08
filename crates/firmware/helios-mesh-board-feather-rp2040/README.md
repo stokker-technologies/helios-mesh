@@ -841,7 +841,7 @@ resets -- there is no persistent journal to reconstruct after the fact.
 
 ### Multi-Node Bench
 
-Use matching wire-v14 firmware and distinct node IDs. Start with one Gateway and
+Use matching wire-v15 firmware and distinct node IDs. Start with one Gateway and
 one leaf, then repeat with two and three leaves, powering leaves together and
 adding one while traffic is active. First repeat the application's immediate
 `connect` / `remote` / typed-handle conversion, recording elapsed time, destination,

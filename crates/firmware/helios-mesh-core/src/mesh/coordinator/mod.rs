@@ -727,6 +727,8 @@ fn observe_operation_event(core: &mut GatewayCore, node: NodeId, event: Event, n
         }
         EventPayload::Motion(motion::Event::Stopped { channel, operation }) => (channel, operation, OperationState::Stopped),
         EventPayload::Motion(motion::Event::Failed { channel, operation }) => (channel, operation, OperationState::Failed),
+        // A Kind From Newer Firmware Names No Operation This Gateway Tracks; Its Cursor Still Advances.
+        EventPayload::Unknown { .. } => return,
     };
     core.operations_mut().terminal(node, operation, channel, state, now_ms);
 }

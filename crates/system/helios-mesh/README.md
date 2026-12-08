@@ -34,8 +34,9 @@ human-readable, and `description` explains the node. For example, Gateway uses
 Node types serialize by identifier, never enum position. A fork may reorder
 its node catalog without changing those identities. Unknown identifiers are
 rejected: a host must include the definitions for the firmware it controls.
-Request and response enums still use their wire encoding, so changes to them
-require a protocol version change and matching host/firmware builds.
+Requests, responses, event payloads, and errors encode as a one-byte
+identifier followed by a body, never as an enum position; see
+[Endpoints](#endpoints).
 
 The Rust catalog locations are:
 
@@ -43,6 +44,7 @@ The Rust catalog locations are:
 | --- | --- | --- |
 | Node types | `helios-mesh-protocol/src/nodes/mod.rs` | `sidecar.rs`, `gateway.rs`, `rotator.rs` |
 | Requests and responses | `helios-mesh-protocol/src/wire/mod.rs` | `node.rs`, `gateway.rs`, `motion/mod.rs` |
+| Endpoint identifiers | `helios-mesh-protocol/src/wire/endpoint.rs` | One table row per request |
 | Sidecar jobs | `helios-mesh-nodes/src/nodes/sidecar/jobs/mod.rs` | `pulse.rs` |
 | Rotator jobs | `helios-mesh-nodes/src/nodes/rotator/jobs/mod.rs` | `turn.rs`, `home.rs`, `stop.rs` |
 | FeatherWings | `helios-mesh-board-feather-rp2040/src/wings/mod.rs` | Wing-specific wiring files |
@@ -51,6 +53,28 @@ Request and response catalogs group payloads by domain. A new domain is one
 registration in each outer enum plus its sibling implementation. There is no
 separate capability catalog: the selected node type exposes its typed API,
 and firmware routing decides support. An unmatched request returns `Unsupported`.
+
+### Endpoints
+
+Every request is an endpoint with a frozen identifier, a path such as
+`motion/move-to`, and its USB, mesh, and write rules. `wire::endpoint::ENDPOINTS`
+lists them; firmware admission reads the same table. Wire version 15 freezes
+the frame header (version, request ID, destination) and these identifiers:
+
+- A new command is a new table row with an unused identifier. Older firmware
+  answers it with `UnknownEndpoint` instead of failing the whole frame, so the
+  host reports `Unsupported`.
+- A change to anything an endpoint carries gives it a new identifier. Never
+  reuse or renumber one; the `endpoint_table_frozen` test pins the table.
+- A frame from another wire version, or with an unreadable body, is answered
+  with `UnsupportedVersion` or `InvalidInput` carrying its request ID, over
+  USB and over the mesh.
+- New error codes and event kinds carry no payload that later fields depend
+  on: a host decodes an unknown code as `Error::Unknown` and an unknown event
+  as `EventPayload::Unknown`, which still advances the event cursor.
+
+The Gateway decodes what it forwards, so a new endpoint still needs Gateway
+firmware that knows it. Node types remain closed by identifier, as above.
 
 ## Rust Host API
 

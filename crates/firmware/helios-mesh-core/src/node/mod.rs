@@ -160,6 +160,7 @@ where
 #[allow(clippy::large_enum_variant)]
 enum Input {
     Request(Submission),
+    Rejected { origin: Origin, request_id: RequestId, error: Error },
     Remote(ResponseEnvelope),
     Nearby(peers::Record),
     RoundTrip(RoundTripStats),
@@ -293,6 +294,11 @@ impl<R: Node + 'static> Handle<R> {
         self.shared.inputs.send(Input::Request(submission)).await;
     }
 
+    /// Answers a USB request whose header decoded but whose body this firmware cannot serve.
+    pub async fn reject_usb(&self, request_id: RequestId, error: Error) {
+        self.shared.inputs.send(Input::Rejected { origin: Origin::Usb, request_id, error }).await;
+    }
+
     pub async fn next_usb_response(&self) -> ResponseEnvelope {
         self.shared.usb_responses.receive().await
     }
@@ -328,6 +334,10 @@ where
             match select(self.shared.inputs.receive(), ticker.next()).await {
                 Either::First(Input::Request(submission)) => {
                     self.handle_submission(submission).await;
+                }
+                Either::First(Input::Rejected { origin, request_id, error }) => {
+                    self.shared.diagnostics.request_received();
+                    self.finish_request(origin, request_id, error.into(), false).await;
                 }
                 Either::First(Input::Remote(envelope)) => self.complete_remote(envelope),
                 Either::First(Input::Nearby(record)) => {
@@ -665,31 +675,15 @@ pub(crate) fn node_summary<R: Node>(node: NodeId) -> NodeSummary {
 /* === Private Functions === */
 
 const fn origin_allows(origin: Origin, request: &wire::Request) -> bool {
-    struct Access {
-        usb: bool,
-        mesh: bool,
-    }
-    let access = match request {
-        wire::Request::Gateway(_) => Access { usb: true, mesh: false },
-        wire::Request::Node(_) | wire::Request::Motion(_) => Access { usb: true, mesh: true },
-    };
+    let endpoint = request.endpoint();
     match origin {
-        Origin::Usb => access.usb,
-        Origin::Lora { .. } => access.mesh,
+        Origin::Usb => endpoint.usb,
+        Origin::Lora { .. } => endpoint.mesh,
     }
 }
 
 const fn is_write(request: &wire::Request) -> bool {
-    matches!(
-        request,
-        wire::Request::Motion(_)
-            | wire::Request::Node(
-                wire_node::Request::ConfigureAuxGpio(_)
-                    | wire_node::Request::PulseAuxGpio(_)
-                    | wire_node::Request::Restart(_)
-                    | wire_node::Request::CancelOperation(_)
-            )
-    )
+    request.endpoint().write
 }
 
 fn admit_write_binding(binding: &mut Binding, origin: Origin, request: &wire::Request, now_ms: u64) -> Result<(), Error> {

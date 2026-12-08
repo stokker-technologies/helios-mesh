@@ -157,7 +157,8 @@ impl From<WireError> for Error {
         match error {
             WireError::InvalidInput => Self::InvalidInput,
             WireError::AuxGpio { gpio, reason } => Self::AuxGpio { gpio, reason },
-            WireError::Unsupported => Self::Unsupported,
+            // An Unknown Endpoint Means The Node's Firmware Does Not Define It (Older, Or Newer With It Retired).
+            WireError::Unsupported | WireError::UnknownEndpoint => Self::Unsupported,
             WireError::Unauthorized => Self::Unauthorized,
             WireError::NotFound => Self::NotFound,
             WireError::Busy => Self::Busy,
@@ -166,6 +167,8 @@ impl From<WireError> for Error {
             WireError::Unavailable => Self::Unavailable,
             WireError::UnsupportedVersion => Self::ProtocolMismatch { host: PROTOCOL_VERSION, device: None },
             WireError::DuplicateRequestConflict => Self::DuplicateRequest,
+            // A Rejection Code From Newer Firmware Than This Host.
+            WireError::Unknown { .. } => Self::UnexpectedResponse,
         }
     }
 }

@@ -6,7 +6,7 @@ Helios Mesh is a Stokker Technologies Rust and RP2040 firmware project.
 - Run targeted tasks locally; hosted CI and Nightly provide full validation.
 - Preserve the host contracts in `crates/system/helios-mesh/README.md` and the hardware,
   wiring, and firmware contracts in `crates/firmware/helios-mesh-board-feather-rp2040/README.md`.
-- Preserve wire version 14 and its encoding. Protocol changes require an explicit
+- Preserve wire version 15 and its encoding. Protocol changes require an explicit
   decision, a version bump, and matching firmware on all participating boards.
 - Keep workspace packages and firmware synchronized. Nonbreaking releases increment the patch version; breaking changes before 1.0 increment the minor.
 - Cargo metadata owns Apache-2.0 licensing. Native manifests own dependencies;

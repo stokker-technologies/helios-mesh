@@ -30,7 +30,7 @@ use helios_mesh_protocol::{
     node::{self as wire_node, NodeId, RequestId, SessionId},
     wire::{
         PROTOCOL_VERSION, Request,
-        mesh::{self, Envelope, Message},
+        mesh::{self, Envelope, Frame, Message},
     },
 };
 
@@ -76,8 +76,26 @@ where
         let node_id = self.node.node_id();
         let session_id = self.node.session_id();
         loop {
-            match self.link.receive_timeout(RECEIVE_SLICE).await {
-                Ok(incoming) => {
+            match self.link.receive_frame_timeout(RECEIVE_SLICE).await {
+                Ok(Frame::Rejected { header, error }) => {
+                    // The Frozen Header Names The Sender And Request, So A Request This Firmware Cannot Serve
+                    // (Another Wire Version Or An Unknown Endpoint) Still Gets A Clean Answer.
+                    if !header.source.is_device() || header.destination != node_id {
+                        continue;
+                    }
+                    let outgoing = Envelope {
+                        version: PROTOCOL_VERSION,
+                        source: node_id,
+                        session: session_id,
+                        destination: header.source,
+                        request_id: header.request_id,
+                        message: Message::Response { response: error.into(), event: None },
+                    };
+                    if self.link.send(&outgoing).await.is_err() {
+                        warn!("radio rejection failed");
+                    }
+                }
+                Ok(Frame::Envelope(incoming)) => {
                     let Message::Request {
                         request,
                         acknowledged_session,

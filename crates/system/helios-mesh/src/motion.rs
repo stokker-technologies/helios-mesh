@@ -242,6 +242,7 @@ pub fn timing_of(event: &JournalEvent) -> Option<Timing> {
             motion::Event::PositionReached { timing, .. } => Some(*timing),
             _ => None,
         },
+        protocol_wire::EventPayload::Unknown { .. } => None,
     }
 }
 

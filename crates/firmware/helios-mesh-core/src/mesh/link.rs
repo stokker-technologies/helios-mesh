@@ -26,7 +26,7 @@ use lora_phy::{
 };
 
 // Local Imports
-use helios_mesh_protocol::wire::mesh::{self, Envelope, MAX_PACKET_SIZE};
+use helios_mesh_protocol::wire::mesh::{self, Envelope, Frame, MAX_PACKET_SIZE};
 
 /* === Constants === */
 
@@ -134,7 +134,7 @@ where
         self.last_send_timing
     }
 
-    async fn receive_window(&mut self, symbols: u16) -> Result<Envelope, Error> {
+    async fn receive_window(&mut self, symbols: u16) -> Result<Frame, Error> {
         let mut buffer = [0_u8; MAX_PACKET_SIZE];
         self.lora.prepare_for_rx(RxMode::Single(symbols), &self.modulation, &self.rx).await.map_err(Error::Radio)?;
         let (length, _) = match self.lora.rx(&self.rx, &mut buffer).await {
@@ -142,30 +142,43 @@ where
             Err(RadioError::ReceiveTimeout) => return Err(Error::Timeout),
             Err(error) => return Err(Error::Radio(error)),
         };
-        mesh::decode(&buffer[..usize::from(length)]).map_err(|_| Error::Packet)
+        mesh::decode_frame(&buffer[..usize::from(length)]).map_err(|_| Error::Packet)
     }
 
     pub async fn receive_timeout(&mut self, duration: Duration) -> Result<Envelope, Error> {
-        let deadline = Instant::now() + duration;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining == Duration::MIN {
-                return Err(Error::Timeout);
-            }
+        loop_until(duration, async |symbols| match self.receive_window(symbols).await? {
+            Frame::Envelope(envelope) => Ok(envelope),
+            // Only The Responder Answers Rejections; Every Other Listener Treats Them As A Bad Packet.
+            Frame::Rejected { .. } => Err(Error::Packet),
+        })
+        .await
+    }
 
-            match self.receive_window(receive_symbols(remaining)).await {
-                // A Malformed Frame Costs One Packet, Not The Remaining Receive Budget.
-                Err(Error::Packet) => {}
-                Err(Error::Timeout) if Instant::now() < deadline => {}
-                result => return result,
-            }
-        }
+    /// Receives envelopes and request rejections, so the responder can answer a frame it cannot serve.
+    pub async fn receive_frame_timeout(&mut self, duration: Duration) -> Result<Frame, Error> {
+        loop_until(duration, async |symbols| self.receive_window(symbols).await).await
     }
 }
 
 /* === Public Functions === */
 
 /* === Private Functions === */
+
+async fn loop_until<T>(duration: Duration, mut receive: impl AsyncFnMut(u16) -> Result<T, Error>) -> Result<T, Error> {
+    let deadline = Instant::now() + duration;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining == Duration::MIN {
+            return Err(Error::Timeout);
+        }
+        match receive(receive_symbols(remaining)).await {
+            // A Malformed Frame Costs One Packet, Not The Remaining Receive Budget.
+            Err(Error::Packet) => {}
+            Err(Error::Timeout) if Instant::now() < deadline => {}
+            result => return result,
+        }
+    }
+}
 
 fn elapsed_ms(started: Instant, completed: Instant) -> u32 {
     u32::try_from(completed.duration_since(started).as_millis()).unwrap_or(u32::MAX)
