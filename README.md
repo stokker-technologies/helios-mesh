@@ -209,7 +209,7 @@ builds the RP2040 firmware. Start from source with the pinned toolchain and
 Linux Rust packaging needs `pkg-config` and the libudev development headers.
 On Debian or Ubuntu, install them with
 `sudo apt-get install pkg-config libudev-dev`. CI installs these prerequisites
-only for Rust packaging through `tools/ci/bootstrap-linux.sh`. The
+only for Rust packaging through `mise run ci:prerequisites -- --firmware`. The
 `package:rust` task selects the pinned firmware converter on Linux, including
 when called through `package` or a local release rehearsal.
 

@@ -19,7 +19,7 @@ from pathlib import Path
 # Third Party Imports
 
 # Local Imports
-from helios_mesh_tools.package.product import wheel_inventory
+from ..package.product import wheel_inventory
 
 # Type Checking Imports
 
@@ -39,11 +39,7 @@ def fresh(release: dict, tagged: str, sha: str) -> bool:
         return False
     if f"/commit/{sha})" not in release.get("body", ""):
         return False
-    assets = {
-        item["name"]
-        for item in release.get("assets", [])
-        if item.get("state") == "uploaded" and item.get("size", 0) > 0
-    }
+    assets = {item["name"] for item in release.get("assets", []) if item.get("state") == "uploaded" and item.get("size", 0) > 0}
     if not {"CHANGELOG.md", "SHA256SUMS"} <= assets:
         return False
     try:
@@ -64,9 +60,7 @@ def main() -> None:
     )
     build = True
     if result.returncode and "HTTP 404" not in result.stderr:
-        raise RuntimeError(
-            f"restore access to the nightly release before retrying: {result.stderr}"
-        )
+        raise RuntimeError(f"restore access to the nightly release before retrying: {result.stderr}")
     if result.returncode == 0:
         release = json.loads(result.stdout)
         result = subprocess.run(

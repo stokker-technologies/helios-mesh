@@ -6,6 +6,16 @@ run-name: Nightly / Validation
   workflow_dispatch: {}
 permissions:
   contents: read
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
+  PROFILE: release
+  MISE_LOCKED: '1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_HOME: ${{ github.workspace }}/.cache/cargo
+  UV_CACHE_DIR: ${{ github.workspace }}/.cache/uv
+  CARGO_BUILD_JOBS: '6'
 concurrency:
   group: nightly
   cancel-in-progress: false
@@ -27,7 +37,7 @@ jobs:
       name: Check the Published Nightly
       env:
         GH_TOKEN: ${{ github.token }}
-      run: mise exec -- uv run --locked --project tools/python python .github/actions/nightly-freshness/run.py
+      run: mise run ci:nightly-freshness
     if: github.ref == 'refs/heads/dev'
     env:
       MISE_ENABLE_TOOLS: python,uv
@@ -89,17 +99,147 @@ jobs:
       channel: nightly
       profile: release
     if: needs.freshness.outputs.build == 'true'
-  coverage:
-    name: Test / Coverage
-    uses: ./.github/workflows/validate-coverage.yml
+  coverage_rust:
     needs:
     - freshness
     - build_product
     - build_tests
-    with:
-      channel: nightly
-      profile: release
     if: needs.freshness.outputs.build == 'true'
+    name: Test / Library / Coverage (unix)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      MISE_ENABLE_TOOLS: python,rust,sccache,uv,aqua:nextest-rs/nextest/cargo-nextest,aqua:taiki-e/cargo-llvm-cov
+      COMPILER_CACHE_BACKEND: disk
+      COMPILER_CACHE_MODE: READ_WRITE
+      SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache
+      SCCACHE_CACHE_SIZE: 8G
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - id: setup
+      uses: ./.github/actions/setup
+      with:
+        platform: ${{ runner.os == 'Windows' && 'windows' || 'unix' }}
+        caches: '{"mise": {"key": "helios-v1-mise-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(''mise.lock'') }}-<RUNNER_IMAGE_ID>-<MISE_ROOT_ID>",
+          "path": "<MISE_DATA_DIR>"}, "cargo_downloads": {"key": "helios-v1-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(''Cargo.lock'')
+          }}", "path": ".cache/cargo/registry/\n.cache/cargo/git/"}, "uv": {"key": "helios-v1-uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(''uv.lock'',
+          ''mise.lock'') }}", "path": ".cache/uv/"}, "sccache": {"key": "helios-v1-sccache-${{ runner.os }}-${{ runner.arch }}-${{ env.PROFILE
+          }}-${{ hashFiles(''Cargo.lock'', ''mise.lock'') }}", "path": ".cache/sccache/"}}'
+        cache-backend: disk
+        cache-mode: READ_WRITE
+        bootstrap: '[]'
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: build-${{ env.PROFILE }}-product-unix
+        path: target/ci
+    - name: Extract Output
+      run: mise run ci:artifacts -- extract --archive target/ci/build-${{
+        env.PROFILE }}-product-unix.tar.zst --profile ${{ env.PROFILE }}
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: build-${{ env.PROFILE }}-tests-unix
+        path: target/ci
+    - name: Extract Output
+      run: mise run ci:artifacts -- extract --archive target/ci/build-${{
+        env.PROFILE }}-tests-unix.tar.zst --profile ${{ env.PROFILE }}
+    - run: mise run ci:build --
+      env:
+        BUILD_SCRIPT: mise run test:rust:coverage --profile release
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit
+        != 'true' && steps.setup.outputs.mise-path != ''
+      with:
+        path: ${{ steps.setup.outputs.mise-path }}
+        key: ${{ steps.setup.outputs.mise-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.cargo_downloads-cache-hit
+        != 'true' && steps.setup.outputs.cargo_downloads-path != ''
+      with:
+        path: ${{ steps.setup.outputs.cargo_downloads-path }}
+        key: ${{ steps.setup.outputs.cargo_downloads-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.uv-cache-hit
+        != 'true' && steps.setup.outputs.uv-path != ''
+      with:
+        path: ${{ steps.setup.outputs.uv-path }}
+        key: ${{ steps.setup.outputs.uv-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.sccache-cache-hit
+        != 'true' && steps.setup.outputs.sccache-path != ''
+      with:
+        path: ${{ steps.setup.outputs.sccache-path }}
+        key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
+    concurrency:
+      group: nightly-coverage_rust-${{ github.run_id }}
+      cancel-in-progress: false
+  coverage_python:
+    needs:
+    - freshness
+    - build_product
+    - build_tests
+    if: needs.freshness.outputs.build == 'true'
+    name: Test / Bindings / Python / Coverage (unix)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      MISE_ENABLE_TOOLS: python,uv
+      COMPILER_CACHE_BACKEND: disk
+      COMPILER_CACHE_MODE: READ_WRITE
+      SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache
+      SCCACHE_CACHE_SIZE: 8G
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - id: setup
+      uses: ./.github/actions/setup
+      with:
+        platform: ${{ runner.os == 'Windows' && 'windows' || 'unix' }}
+        caches: '{"mise": {"key": "helios-v1-mise-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(''mise.lock'') }}-<RUNNER_IMAGE_ID>-<MISE_ROOT_ID>",
+          "path": "<MISE_DATA_DIR>"}, "cargo_downloads": {"key": "helios-v1-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(''Cargo.lock'')
+          }}", "path": ".cache/cargo/registry/\n.cache/cargo/git/"}, "uv": {"key": "helios-v1-uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(''uv.lock'',
+          ''mise.lock'') }}", "path": ".cache/uv/"}, "sccache": {"key": "helios-v1-sccache-${{ runner.os }}-${{ runner.arch }}-${{ env.PROFILE
+          }}-${{ hashFiles(''Cargo.lock'', ''mise.lock'') }}", "path": ".cache/sccache/"}}'
+        cache-backend: disk
+        cache-mode: READ_WRITE
+        bootstrap: '[]'
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: build-${{ env.PROFILE }}-product-unix
+        path: target/ci
+    - name: Extract Output
+      run: mise run ci:artifacts -- extract --archive target/ci/build-${{
+        env.PROFILE }}-product-unix.tar.zst --profile ${{ env.PROFILE }}
+    - run: mise run test:python:coverage --profile release
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit
+        != 'true' && steps.setup.outputs.mise-path != ''
+      with:
+        path: ${{ steps.setup.outputs.mise-path }}
+        key: ${{ steps.setup.outputs.mise-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.cargo_downloads-cache-hit
+        != 'true' && steps.setup.outputs.cargo_downloads-path != ''
+      with:
+        path: ${{ steps.setup.outputs.cargo_downloads-path }}
+        key: ${{ steps.setup.outputs.cargo_downloads-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.uv-cache-hit
+        != 'true' && steps.setup.outputs.uv-path != ''
+      with:
+        path: ${{ steps.setup.outputs.uv-path }}
+        key: ${{ steps.setup.outputs.uv-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.sccache-cache-hit
+        != 'true' && steps.setup.outputs.sccache-path != ''
+      with:
+        path: ${{ steps.setup.outputs.sccache-path }}
+        key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
+    concurrency:
+      group: nightly-coverage_python-${{ github.run_id }}
+      cancel-in-progress: false
   publish:
     name: Release / Publish
     uses: ./.github/workflows/publish.yml
@@ -150,7 +290,8 @@ jobs:
     - generated
     - package
     - test
-    - coverage
+    - coverage_rust
+    - coverage_python
     - rehearsal
     - publish
     - verify

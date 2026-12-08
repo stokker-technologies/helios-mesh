@@ -42,7 +42,7 @@ PAYLOAD = b"archive"
 
 class SetupTests(unittest.TestCase):
     def test_installation_roots(self):
-        native = runpy.run_path(str(ROOT / ".github/actions/setup/run.py"))
+        native = runpy.run_path(str(ROOT / "tools/python/src/helios_mesh_tools/ci/native.py"))
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             workspace, home, scratch = base / "checkout", base / "home", base / "scratch"
@@ -60,7 +60,7 @@ class SetupTests(unittest.TestCase):
                     native["temporary_root"](workspace)
 
     def test_download_retries_transient_failure(self):
-        native = runpy.run_path(str(ROOT / ".github/actions/setup/run.py"))
+        native = runpy.run_path(str(ROOT / "tools/python/src/helios_mesh_tools/ci/native.py"))
         responses = [urllib.error.HTTPError(URL, 503, "unavailable", Message(), None), io.BytesIO(PAYLOAD)]
         calls, waits = [], []
 
@@ -80,7 +80,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(len(waits), 1)
 
     def test_download_does_not_retry_client_error(self):
-        native = runpy.run_path(str(ROOT / ".github/actions/setup/run.py"))
+        native = runpy.run_path(str(ROOT / "tools/python/src/helios_mesh_tools/ci/native.py"))
         calls = []
 
         def opener(url, timeout):
@@ -93,7 +93,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def test_download_does_not_retry_checksum_mismatch(self):
-        native = runpy.run_path(str(ROOT / ".github/actions/setup/run.py"))
+        native = runpy.run_path(str(ROOT / "tools/python/src/helios_mesh_tools/ci/native.py"))
         calls = []
 
         def opener(url, timeout):
@@ -108,7 +108,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def test_download_exhaustion_names_url_and_attempts(self):
-        native = runpy.run_path(str(ROOT / ".github/actions/setup/run.py"))
+        native = runpy.run_path(str(ROOT / "tools/python/src/helios_mesh_tools/ci/native.py"))
         waits = []
 
         def opener(url, timeout):

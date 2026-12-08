@@ -16,7 +16,6 @@ import hashlib
 import json
 import os
 import re
-import runpy
 import subprocess
 import time
 import urllib.error
@@ -29,6 +28,7 @@ from typing import Any
 # Local Imports
 from .. import policy
 from ..build import storage
+from ..ci import review as evidence
 from ..package import changelog
 from ..process import spawn_flags
 from . import pins
@@ -507,16 +507,13 @@ def validated(directory: Path, settings: dict, review: dict, sha: str) -> None:
     """The Release Review Head Passed Its Validation And Its Tree Is Exactly The Merged Tree."""
     head = review["head"]
     if settings["provider"] == "github":
-        evidence = runpy.run_path(str(directory / ".github/actions/review-release/run.py"))
         pull = document(settings, f"pulls/{review['number']}")
         runs = pages(settings, f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}", "workflow_runs")
         try:
             if not isinstance(pull, dict) or pull.get("number") != review["number"] or pull.get("head", {}).get("sha") != head:
                 raise ValueError("review identity or head differs")
-            candidates = [run for run in runs if evidence["github_review_run"](run, pull)]
-            evidence["github_validation_run"](
-                candidates, lambda identifier: pages(settings, f"actions/runs/{identifier}/jobs?filter=latest", "jobs")
-            )
+            candidates = [run for run in runs if evidence.review_run(run, pull)]
+            evidence.validation_run(candidates, lambda identifier: pages(settings, f"actions/runs/{identifier}/jobs?filter=latest", "jobs"))
         except (KeyError, TypeError, ValueError) as error:
             raise policy.ToolError(f"release PR #{review['number']} head {head} has no green validation: {error}") from error
         _same_tree(directory, head, sha)

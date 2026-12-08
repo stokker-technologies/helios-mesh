@@ -14,7 +14,6 @@
 import copy
 import json
 import os
-import runpy
 import struct
 import subprocess
 import tempfile
@@ -25,6 +24,7 @@ from unittest.mock import patch
 # Third Party Imports
 
 # Local Imports
+from helios_mesh_tools.ci import green
 from helios_mesh_tools import policy
 from helios_mesh_tools.build import paths
 from helios_mesh_tools.release import registry
@@ -127,7 +127,7 @@ class ReleaseGateTests(unittest.TestCase):
                 python.assert_called_with(ROOT, settings, dry_run=True)
 
     def test_exact_gate(self) -> None:
-        guard = runpy.run_path(str(ROOT / ".github/actions/review-release/checks.py"))
+        guard = vars(green)
         sha = "a" * 40
         run = {"id": 8, "head_sha": sha, "head_branch": "dev", "event": "push", "status": "in_progress", "check_suite_id": 9}
         gate = {

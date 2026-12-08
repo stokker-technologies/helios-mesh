@@ -5,22 +5,28 @@
 Start with the [Quick Start](README.md#quick-start), the pinned mise toolchain,
 and the native prerequisites it lists.
 
-After [Quick Start](README.md#quick-start), choose a repository task:
+After [Quick Start](README.md#quick-start), run `mise run prepare` once to
+synchronize the tooling environment, then choose a repository task. `mise tasks`
+lists the public entry points; selections follow `--`:
 
 | Command | Purpose |
 | --- | --- |
 | `mise run check` | Check repository configuration, formatting, dependency hygiene, Python lints and types, and workflow syntax |
-| `mise run build --profile dev` | Build shipping binaries, wheels, and Linux firmware |
-| `mise run build:rust:tests --profile dev` | Build the independent Rust test archive |
-| `mise run check:python:generated --profile dev` | Verify the built wheel against Python stubs |
-| `mise run test` | Run Rust unit, integration, acceptance, and Python acceptance lanes |
-| `mise run package --profile dev` | Assemble existing CLI, wheel, and firmware artifacts |
+| `mise run check -- --language rust` | Check one language, or `--language repository` for configuration only |
+| `mise run build -- --profile dev` | Build shipping binaries, wheels, and Linux firmware |
+| `mise run build -- --artifact tests` | Build the independent Rust test archive |
+| `mise run test` | Run Rust unit, integration, acceptance, and Python acceptance and integration lanes |
+| `mise run test -- --language rust --layer unit` | Run one language and layer |
+| `mise run package -- --profile dev` | Assemble existing CLI, wheel, and firmware artifacts |
+
+Hidden steps stay runnable by name, such as `mise run check:python:generated --profile dev`
+to verify the built wheel against Python stubs.
 
 Build outputs live under `target/build/<profile>/<target>/`, package outputs under
 `target/package/<profile>/<target>/<language>/`, and reports under
 `target/tests/<profile>/<target>/`; the examples use `linux-x86_64`, and Windows
 uses `windows-x86_64`. Tests consume the matching test archive from
-`mise run build:rust:tests` and the installed native wheel. The root
+`mise run build -- --artifact tests` and the installed native wheel. The root
 `.venv` is shared by local tasks, which run sequentially; native CI jobs use
 isolated workspaces. The root uv workspace includes `tools/python` and owns
 `uv.lock`; the Python distribution keeps its independent manifest and lockfile.
@@ -53,9 +59,9 @@ in both graph profiles. The requested graph profile still names the artifacts
 and reports. Workspace and package compiler-profile overrides are absent.
 
 Ordinary CI and local validation use shipping features. The optional local
-`mise run build:rust:compatibility` checks six additional feature combinations,
+`mise run build -- --compatibility` checks six additional feature combinations,
 including all-features and no-default-features SDK variants. On either native
-platform, `mise run test:rust:extended` builds and runs the instrumented
+platform, `mise run test -- --extended` builds and runs the instrumented
 transport tests with the `testing` feature, writing Nextest JUnit under
 `target/tests/<profile>/<target>/extended-rust/store/stkr/`. The extended task accepts `--profile release` to select the report namespace;
 neither runs automatically in CI or ordinary validation.
@@ -74,9 +80,9 @@ firmware flashing require an explicit decision and suitable physical setup.
 ## Tests and Checks
 
 After source closure, run `mise run check` and targeted deterministic checks of changed paths.
-`mise run test:python:integration` checks repository automation. Use `mise run build:rust:focused -- test <Cargo arguments> -- <test filter>` for focused Rust proof.
+`mise run test -- --language python --layer integration` checks repository automation. Use `mise run build:rust:focused -- test <Cargo arguments> -- <test filter>` for focused Rust proof.
 Run targeted tasks locally; hosted CI and Nightly provide full validation on Linux and Windows.
-Compile and test tasks may run concurrently and use a capped shared sccache; each checkout retains its own `target/`. No workstation build lock is held.
+Compile and test tasks may run concurrently; the workstation's global configuration owns any compiler cache, and each checkout retains its own `target/`. No workstation build lock is held.
 
 - [Host Contracts](crates/system/helios-mesh/README.md) — discovery, typed Rust/Python APIs, transport, and operation ownership.
 - [Board And Firmware Guide](crates/firmware/helios-mesh-board-feather-rp2040/README.md) — wiring, safety, node authoring, and field diagnostics.

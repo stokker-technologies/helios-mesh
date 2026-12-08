@@ -1,3 +1,10 @@
+# ***
+#
+# Helios Mesh
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# ***
 """Require Green CI For The Exact Release Commit Before Any Publication."""
 
 # === Imports === #
@@ -5,12 +12,13 @@
 # Standard Library Imports
 import os
 import re
-import runpy
 import time
-from pathlib import Path
 
 # Third Party Imports
+
 # Local Imports
+from .review import command, pages
+
 # Type Checking Imports
 
 # === Public Exports === #
@@ -32,13 +40,7 @@ def green(sha: str, pages) -> bool:
         f"actions/workflows/ci.yml/runs?branch=dev&event=push&head_sha={sha}",
         "workflow_runs",
     )
-    runs = [
-        run
-        for run in runs
-        if run.get("head_sha") == sha
-        and run.get("event") == "push"
-        and run.get("head_branch") == "dev"
-    ]
+    runs = [run for run in runs if run.get("head_sha") == sha and run.get("event") == "push" and run.get("head_branch") == "dev"]
     if not runs:
         return False
     run = max(runs, key=lambda item: item["id"])
@@ -73,35 +75,23 @@ def green(sha: str, pages) -> bool:
             check
             for check in checks
             if check.get("name") == context["context"]
-            and (
-                not context.get("integration_id")
-                or check.get("app", {}).get("id") == context["integration_id"]
-            )
+            and (not context.get("integration_id") or check.get("app", {}).get("id") == context["integration_id"])
         ]
         if matches:
             check = max(matches, key=lambda item: item["id"])
             if check.get("status") != "completed":
                 return False
             if check.get("conclusion") != "success":
-                raise ValueError(
-                    "target commit required check failed: " + context["context"]
-                )
+                raise ValueError("target commit required check failed: " + context["context"])
             continue
-        legacy = [
-            status
-            for status in statuses
-            if status.get("context") == context["context"]
-            and not context.get("integration_id")
-        ]
+        legacy = [status for status in statuses if status.get("context") == context["context"] and not context.get("integration_id")]
         if not legacy:
             return False
         status = max(legacy, key=lambda item: item["id"])
         if status.get("state") == "pending":
             return False
         if status.get("state") != "success":
-            raise ValueError(
-                "target commit required status failed: " + context["context"]
-            )
+            raise ValueError("target commit required status failed: " + context["context"])
     return True
 
 
@@ -109,12 +99,17 @@ def wait(sha: str, pages, *, sleep=time.sleep, clock=time.monotonic) -> None:
     deadline = clock() + 1800
     while not green(sha, pages):
         if clock() >= deadline:
-            raise ValueError(
-                "target commit required CI is missing or pending; rerun Release after CI succeeds"
-            )
+            raise ValueError("target commit required CI is missing or pending; rerun Release after CI succeeds")
         print("Waiting For Target Commit CI", flush=True)
         sleep(10)
     print(f"Required CI Is Green For {sha}", flush=True)
+
+
+def main() -> None:
+    sha = command("git", "rev-parse", "HEAD")
+    if sha != os.environ["RELEASE_TARGET_SHA"]:
+        raise ValueError("release checkout differs from target revision")
+    wait(sha, pages)
 
 
 # === Private Functions === #
@@ -122,10 +117,4 @@ def wait(sha: str, pages, *, sleep=time.sleep, clock=time.monotonic) -> None:
 # === Entry Point === #
 
 if __name__ == "__main__":
-    review = runpy.run_path(str(Path(__file__).with_name("run.py")))
-    sha = review["command"]("git", "rev-parse", "HEAD")
-    expected = os.environ["RELEASE_TARGET_SHA"]
-    if sha != expected:
-        raise ValueError("release checkout differs from target revision")
-
-    wait(sha, review["pages"])
+    main()
