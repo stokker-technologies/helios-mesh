@@ -38,7 +38,7 @@ use super::scope::{Child, ChildControl};
 use super::{Job, JobContext, JobError, JobOutcome, JobStatus};
 use helios_mesh_protocol::{
     error::Error,
-    node::{ChannelId, OperationId, OperationSnapshot},
+    node::{ChannelId, InvocationId, InvocationSnapshot},
 };
 
 /* === Constants === */
@@ -56,7 +56,7 @@ pub struct Channel<J: Job<Resources = R> + 'static, R: 'static, const N: usize =
 pub struct ChannelStorage<J: Job<Resources = R>, R, const N: usize = 4, const H: usize = 128> {
     resources: Mutex<CriticalSectionRawMutex, Option<R>>,
     available: bool,
-    queue: Queue<CriticalSectionRawMutex, (OperationId, J), N>,
+    queue: Queue<CriticalSectionRawMutex, (InvocationId, J), N>,
     state: BlockingMutex<CriticalSectionRawMutex, RefCell<State<H>>>,
     cancel: Signal<CriticalSectionRawMutex, ()>,
 }
@@ -65,22 +65,22 @@ struct State<const H: usize> {
     channel: u8,
     sequence: u32,
     started: bool,
-    active: Option<OperationId>,
+    active: Option<InvocationId>,
     records: heapless::Vec<Record, H>,
     waiters: MultiWakerRegistration<16>,
 }
 
 struct Record {
-    id: OperationId,
+    id: InvocationId,
     status: JobStatus,
     cancelled: bool,
     observers: usize,
 }
 
 #[must_use = "retain to await completion, or read id() for a wire response"]
-pub struct JobOperation<J: Job<Resources = R> + 'static, R: 'static, const N: usize = 4, const H: usize = 128> {
+pub struct JobInvocation<J: Job<Resources = R> + 'static, R: 'static, const N: usize = 4, const H: usize = 128> {
     channel: Channel<J, R, N, H>,
-    id: OperationId,
+    id: InvocationId,
 }
 
 pub struct ResourceGuard<'a, R>(MutexGuard<'a, CriticalSectionRawMutex, Option<R>>);
@@ -100,8 +100,8 @@ trait ChannelControl {
     fn is_available(&self) -> bool;
     fn is_idle(&self) -> bool;
     fn queued(&self) -> usize;
-    fn status(&self, id: OperationId) -> Option<JobStatus>;
-    fn cancel(&self, id: OperationId) -> Result<(), Error>;
+    fn status(&self, id: InvocationId) -> Option<JobStatus>;
+    fn cancel(&self, id: InvocationId) -> Result<(), Error>;
     fn cancel_all(&self);
 }
 
@@ -141,16 +141,16 @@ impl<'a> ChannelRef<'a> {
     }
 
     #[must_use]
-    pub fn status(&self, id: OperationId) -> Option<JobStatus> {
+    pub fn status(&self, id: InvocationId) -> Option<JobStatus> {
         self.channel.status(id)
     }
 
     #[must_use]
-    pub fn snapshot(&self, id: OperationId) -> Option<OperationSnapshot> {
+    pub fn snapshot(&self, id: InvocationId) -> Option<InvocationSnapshot> {
         self.status(id).map(|status| status.snapshot(id, self.id()))
     }
 
-    pub fn cancel(&self, id: OperationId) -> Result<(), Error> {
+    pub fn cancel(&self, id: InvocationId) -> Result<(), Error> {
         self.channel.cancel(id)
     }
 
@@ -172,10 +172,10 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
     fn queued(&self) -> usize {
         self.storage.queue.len()
     }
-    fn status(&self, id: OperationId) -> Option<JobStatus> {
+    fn status(&self, id: InvocationId) -> Option<JobStatus> {
         Channel::status(self, id)
     }
-    fn cancel(&self, id: OperationId) -> Result<(), Error> {
+    fn cancel(&self, id: InvocationId) -> Result<(), Error> {
         Channel::cancel(self, id)
     }
     fn cancel_all(&self) {
@@ -228,7 +228,7 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
         self.storage.state.lock(|state| self.storage.check_admission(&state.borrow()))
     }
 
-    pub fn submit(&self, job: impl Into<J>) -> Result<JobOperation<J, R, N, H>, Error> {
+    pub fn submit(&self, job: impl Into<J>) -> Result<JobInvocation<J, R, N, H>, Error> {
         let job = job.into();
         if !self.is_available() {
             return Err(Error::Unavailable);
@@ -241,7 +241,7 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
                 state.records.remove(old);
             }
             state.sequence += 1;
-            let id = OperationId((state.sequence << 8) | u32::from(state.channel));
+            let id = InvocationId((state.sequence << 8) | u32::from(state.channel));
             self.storage.queue.try_send((id, job)).map_err(|_| Error::Busy)?;
             state
                 .records
@@ -252,26 +252,26 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
                     observers: 1,
                 })
                 .unwrap_or_else(|_| unreachable!("admission reserved history space"));
-            Ok(JobOperation { channel: *self, id })
+            Ok(JobInvocation { channel: *self, id })
         })
     }
 
-    pub fn operation(&self, id: OperationId) -> Result<JobOperation<J, R, N, H>, Error> {
+    pub fn invocation(&self, id: InvocationId) -> Result<JobInvocation<J, R, N, H>, Error> {
         self.storage.state.lock(|state| {
             let mut state = state.borrow_mut();
             let record = state.records.iter_mut().find(|record| record.id == id).ok_or(Error::NotFound)?;
             record.observers = record.observers.checked_add(1).ok_or(Error::Busy)?;
-            Ok(JobOperation { channel: *self, id })
+            Ok(JobInvocation { channel: *self, id })
         })
     }
 
     #[must_use]
-    pub fn status(&self, id: OperationId) -> Option<JobStatus> {
+    pub fn status(&self, id: InvocationId) -> Option<JobStatus> {
         self.storage.state.lock(|state| state.borrow().records.iter().find(|record| record.id == id).map(|record| record.status))
     }
 
     #[must_use]
-    pub fn snapshot(&self, id: OperationId) -> Option<OperationSnapshot> {
+    pub fn snapshot(&self, id: InvocationId) -> Option<InvocationSnapshot> {
         let channel = self.storage.state.lock(|state| ChannelId(state.borrow().channel));
         self.status(id).map(|status| status.snapshot(id, channel))
     }
@@ -281,7 +281,7 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
         self.storage.state.lock(|state| state.borrow().records.iter().all(|record| matches!(record.status, JobStatus::Finished(_))))
     }
 
-    pub fn cancel(&self, id: OperationId) -> Result<(), Error> {
+    pub fn cancel(&self, id: InvocationId) -> Result<(), Error> {
         self.storage.state.lock(|state| {
             let mut state = state.borrow_mut();
             let record = state.records.iter_mut().find(|record| record.id == id).ok_or(Error::NotFound)?;
@@ -316,7 +316,7 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
             let waiters = core::mem::replace(&mut state.waiters, MultiWakerRegistration::new());
             (discarded, waiters)
         });
-        // User job destructors may themselves release operation handles.
+        // User job destructors may themselves release invocation handles.
         drop(discarded);
         waiters.wake();
     }
@@ -339,7 +339,7 @@ impl Record {
     }
 }
 
-impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize> JobOperation<J, R, N, H> {
+impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize> JobInvocation<J, R, N, H> {
     pub(super) fn into_child(self) -> Child {
         let child = Child {
             control: self.channel.storage,
@@ -350,7 +350,7 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
     }
 
     #[must_use]
-    pub const fn id(&self) -> OperationId {
+    pub const fn id(&self) -> InvocationId {
         self.id
     }
 
@@ -374,7 +374,7 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
     }
 }
 
-impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize> Drop for JobOperation<J, R, N, H> {
+impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize> Drop for JobInvocation<J, R, N, H> {
     fn drop(&mut self) {
         self.channel.storage.state.lock(|state| {
             let mut state = state.borrow_mut();
@@ -418,7 +418,7 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
         Ok(())
     }
 
-    fn update(&self, id: OperationId, outcome: JobOutcome) {
+    fn update(&self, id: InvocationId, outcome: JobOutcome) {
         let mut waiters = self.state.lock(|state| {
             let mut state = state.borrow_mut();
             state.active = None;
@@ -487,15 +487,15 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
 }
 
 impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize> ChildControl for ChannelStorage<J, R, N, H> {
-    fn cancel(&'static self, id: OperationId) {
+    fn cancel(&'static self, id: InvocationId) {
         let _ = self.channel().cancel(id);
     }
 
-    fn status(&'static self, id: OperationId) -> JobStatus {
+    fn status(&'static self, id: InvocationId) -> JobStatus {
         self.channel().status(id).expect("scope retains child history")
     }
 
-    fn poll_finished(&'static self, id: OperationId, cx: &mut core::task::Context<'_>) -> Poll<JobOutcome> {
+    fn poll_finished(&'static self, id: InvocationId, cx: &mut core::task::Context<'_>) -> Poll<JobOutcome> {
         self.state.lock(|state| {
             let mut state = state.borrow_mut();
             let record = state.records.iter().find(|record| record.id == id).expect("scope retains child history");
@@ -507,7 +507,7 @@ impl<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize
         })
     }
 
-    fn release(&self, id: OperationId) {
+    fn release(&self, id: InvocationId) {
         self.state.lock(|state| {
             let mut state = state.borrow_mut();
             state.records.iter_mut().find(|record| record.id == id).expect("scope retains child history").observers -= 1;

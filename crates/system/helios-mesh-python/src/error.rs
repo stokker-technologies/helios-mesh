@@ -71,15 +71,15 @@ create_exception!(
     "A locally validated argument is outside the facade's accepted range."
 );
 
-// Operation outcomes.
+// Invocation outcomes.
 create_exception!(
     helios_mesh,
-    OperationStoppedError,
+    InvocationStoppedError,
     HeliosMeshError,
-    "An awaited operation stopped before reaching its requested result."
+    "An awaited invocation stopped before reaching its requested result."
 );
 
-create_exception!(helios_mesh, OperationFailedError, HeliosMeshError, "An awaited operation failed in its hardware driver.");
+create_exception!(helios_mesh, InvocationFailedError, HeliosMeshError, "An awaited invocation failed in its hardware driver.");
 
 create_exception!(helios_mesh, NodeUnreachableError, HeliosMeshError, "A mesh-attached node's gateway roster confirms it has gone dark.");
 
@@ -90,7 +90,7 @@ create_exception!(helios_mesh, UnsupportedError, HeliosMeshError, "The addressed
 
 create_exception!(helios_mesh, UnauthorizedError, HeliosMeshError, "The caller is not allowed to perform this request.");
 
-create_exception!(helios_mesh, NotFoundError, HeliosMeshError, "The addressed node, channel, or operation does not exist.");
+create_exception!(helios_mesh, NotFoundError, HeliosMeshError, "The addressed node, channel, or invocation does not exist.");
 
 create_exception!(helios_mesh, BusyError, HeliosMeshError, "The resource is executing conflicting work; retry after it completes.");
 
@@ -134,8 +134,8 @@ pub(crate) fn map_error(error: &helios_mesh::Error) -> PyErr {
         Error::UnexpectedResponse => UnexpectedResponseError::new_err(message),
         Error::InvalidArgument(_) => InvalidArgumentError::new_err(message),
 
-        Error::OperationStopped(_) => OperationStoppedError::new_err(message),
-        Error::OperationFailed(_) => OperationFailedError::new_err(message),
+        Error::InvocationStopped(_) => InvocationStoppedError::new_err(message),
+        Error::InvocationFailed(_) => InvocationFailedError::new_err(message),
         Error::NodeUnreachable { .. } => NodeUnreachableError::new_err(message),
         Error::AuxGpio { gpio, reason } => Python::attach(|py| {
             let exception = AuxGpioRejectedError::new_err(message);
@@ -171,8 +171,8 @@ pub(crate) fn register(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult
         ("ProtocolMismatchError", py.get_type::<ProtocolMismatchError>()),
         ("UnexpectedResponseError", py.get_type::<UnexpectedResponseError>()),
         ("InvalidArgumentError", py.get_type::<InvalidArgumentError>()),
-        ("OperationStoppedError", py.get_type::<OperationStoppedError>()),
-        ("OperationFailedError", py.get_type::<OperationFailedError>()),
+        ("InvocationStoppedError", py.get_type::<InvocationStoppedError>()),
+        ("InvocationFailedError", py.get_type::<InvocationFailedError>()),
         ("NodeUnreachableError", py.get_type::<NodeUnreachableError>()),
         ("InvalidInputError", py.get_type::<InvalidInputError>()),
         ("UnsupportedError", py.get_type::<UnsupportedError>()),

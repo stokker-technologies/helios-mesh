@@ -24,8 +24,8 @@ use pyo3::prelude::*;
 
 // Local Imports
 use super::{
-    PyBootloader, PyDeviceSelector, PyJournalEntry, PyJournalPage, PyNodeDescription, PyNodeDiagnostics, PyNodeId, PyNodeStatus,
-    PyOperationId, PyOperationSnapshot,
+    PyBootloader, PyDeviceSelector, PyInvocationId, PyInvocationSnapshot, PyJournalEntry, PyJournalPage, PyNodeDescription,
+    PyNodeDiagnostics, PyNodeId, PyNodeStatus,
 };
 use crate::runtime::awaitable;
 
@@ -43,10 +43,10 @@ pub(crate) struct PyNodeHandle {
     pub(crate) inner: helios_mesh::NodeHandle,
 }
 
-#[pyclass(name = "Operation", module = "helios_mesh.node", frozen, skip_from_py_object)]
+#[pyclass(name = "Invocation", module = "helios_mesh.node", frozen, skip_from_py_object)]
 #[derive(Clone)]
-pub(crate) struct PyOperation {
-    pub(super) inner: helios_mesh::Operation,
+pub(crate) struct PyInvocation {
+    pub(super) inner: helios_mesh::Invocation,
 }
 
 /* === Enums === */
@@ -124,10 +124,10 @@ impl PyNodeHandle {
         awaitable(py, async move { node.restart(bootloader).await })
     }
 
-    fn operation_status<'py>(&self, py: Python<'py>, operation: &PyOperationId) -> PyResult<Bound<'py, PyAny>> {
+    fn invocation_status<'py>(&self, py: Python<'py>, invocation: &PyInvocationId) -> PyResult<Bound<'py, PyAny>> {
         let node = self.inner.clone();
-        let operation = operation.inner;
-        awaitable(py, async move { node.operation_status(operation).await.map(PyOperationSnapshot::wrap) })
+        let invocation = invocation.inner;
+        awaitable(py, async move { node.invocation_status(invocation).await.map(PyInvocationSnapshot::wrap) })
     }
 
     fn poll<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
@@ -135,8 +135,8 @@ impl PyNodeHandle {
         awaitable(py, async move { node.poll().await })
     }
 
-    fn operation(&self, id: &PyOperationId) -> PyOperation {
-        PyOperation { inner: self.inner.operation(id.inner) }
+    fn invocation(&self, id: &PyInvocationId) -> PyInvocation {
+        PyInvocation { inner: self.inner.invocation(id.inner) }
     }
 
     fn __repr__(&self) -> String {
@@ -144,41 +144,41 @@ impl PyNodeHandle {
     }
 }
 
-impl PyOperation {
-    pub(crate) const fn wrap(inner: helios_mesh::Operation) -> Self {
+impl PyInvocation {
+    pub(crate) const fn wrap(inner: helios_mesh::Invocation) -> Self {
         Self { inner }
     }
 }
 
 #[pymethods]
-impl PyOperation {
+impl PyInvocation {
     fn cancel<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let operation = self.inner.clone();
-        awaitable(py, async move { operation.cancel().await.map(PyOperationSnapshot::wrap) })
+        let invocation = self.inner.clone();
+        awaitable(py, async move { invocation.cancel().await.map(PyInvocationSnapshot::wrap) })
     }
 
     #[getter]
-    const fn id(&self) -> PyOperationId {
-        PyOperationId::wrap(self.inner.id())
+    const fn id(&self) -> PyInvocationId {
+        PyInvocationId::wrap(self.inner.id())
     }
 
     fn status<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let operation = self.inner.clone();
-        awaitable(py, async move { operation.status().await.map(PyOperationSnapshot::wrap) })
+        let invocation = self.inner.clone();
+        awaitable(py, async move { invocation.status().await.map(PyInvocationSnapshot::wrap) })
     }
 
     fn completed<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let operation = self.inner.clone();
-        awaitable(py, async move { operation.completed().await.map(PyOperationSnapshot::wrap) })
+        let invocation = self.inner.clone();
+        awaitable(py, async move { invocation.completed().await.map(PyInvocationSnapshot::wrap) })
     }
 
     fn settled<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let operation = self.inner.clone();
-        awaitable(py, async move { operation.settled().await.map(PyOperationSnapshot::wrap) })
+        let invocation = self.inner.clone();
+        awaitable(py, async move { invocation.settled().await.map(PyInvocationSnapshot::wrap) })
     }
 
     fn __repr__(&self) -> String {
-        format!("Operation(id=OperationId({}))", self.inner.id().0)
+        format!("Invocation(id=InvocationId({}))", self.inner.id().0)
     }
 }
 

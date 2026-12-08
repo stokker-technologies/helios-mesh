@@ -24,12 +24,14 @@ mod status;
 
 pub(crate) use description::{PyFirmwareVersion, PyNodeDescription, PyNodeInfo};
 pub(crate) use diagnostics::{PyJournalSummary, PyNodeDiagnostics, PyRequestDiagnostics};
-pub(crate) use enums::{PyAuxGpioAccess, PyAuxGpioError, PyAuxGpioMode, PyBootloader, PyOperationState, PySatelliteName, PySatelliteState};
-pub(crate) use handles::{PyNodeHandle, PyOperation};
-pub(crate) use identity::{PyAuxGpioId, PyChannelId, PyNodeId, PyOperationId};
+pub(crate) use enums::{
+    PyAuxGpioAccess, PyAuxGpioError, PyAuxGpioMode, PyBootloader, PyInvocationState, PySatelliteName, PySatelliteState,
+};
+pub(crate) use handles::{PyInvocation, PyNodeHandle};
+pub(crate) use identity::{PyAuxGpioId, PyChannelId, PyInvocationId, PyNodeId};
 pub(crate) use journal::{PyJournalEntry, PyJournalEvent, PyJournalPage};
 pub(crate) use selection::PyDeviceSelector;
-pub(crate) use status::{PyNodeStatus, PyOperationSnapshot, PySatelliteReport};
+pub(crate) use status::{PyInvocationSnapshot, PyNodeStatus, PySatelliteReport};
 
 /* === Imports === */
 
@@ -48,13 +50,13 @@ const CLASSES: &[ClassAdder] = &[
     add_class::<PyDeviceSelector>,
     add_class::<PyNodeId>,
     add_class::<PyChannelId>,
-    add_class::<PyOperationId>,
+    add_class::<PyInvocationId>,
     add_class::<PyAuxGpioAccess>,
     add_class::<PyAuxGpioError>,
     add_class::<PyAuxGpioId>,
     add_class::<PyAuxGpioMode>,
     add_class::<PyBootloader>,
-    add_class::<PyOperationState>,
+    add_class::<PyInvocationState>,
     add_class::<PySatelliteName>,
     add_class::<PySatelliteState>,
     add_class::<PyFirmwareVersion>,
@@ -62,7 +64,7 @@ const CLASSES: &[ClassAdder] = &[
     add_class::<PyNodeDescription>,
     add_class::<PySatelliteReport>,
     add_class::<PyNodeStatus>,
-    add_class::<PyOperationSnapshot>,
+    add_class::<PyInvocationSnapshot>,
     add_class::<PyRequestDiagnostics>,
     add_class::<PyJournalSummary>,
     add_class::<PyNodeDiagnostics>,
@@ -70,7 +72,7 @@ const CLASSES: &[ClassAdder] = &[
     add_class::<PyJournalEntry>,
     add_class::<PyJournalPage>,
     add_class::<PyNodeHandle>,
-    add_class::<PyOperation>,
+    add_class::<PyInvocation>,
 ];
 
 /* === Macros === */

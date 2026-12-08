@@ -26,14 +26,14 @@ use helios_mesh::testing;
 use helios_mesh_protocol::{
     error::Error as WireError,
     gateway,
-    node::{self, ChannelId, NodeDescription, NodeId, OperationId, OperationSnapshot, OperationState},
+    node::{self, ChannelId, InvocationId, InvocationSnapshot, InvocationState, NodeDescription, NodeId},
     wire::Request,
 };
 
 /* === Constants === */
 
 const NODE: NodeId = NodeId(566_114);
-const OPERATION: OperationId = OperationId(7);
+const INVOCATION: InvocationId = InvocationId(7);
 const CHANNEL: ChannelId = ChannelId(1);
 
 /* === Macros === */
@@ -53,12 +53,12 @@ const CHANNEL: ChannelId = ChannelId(1);
 /* === Private Functions === */
 
 fn completed_snapshot() -> node::Response {
-    node::Response::OperationStatus(OperationSnapshot {
+    node::Response::InvocationStatus(InvocationSnapshot {
         error: None,
         cleanup_error: None,
-        id: OPERATION,
+        id: INVOCATION,
         channel: CHANNEL,
-        state: OperationState::Completed,
+        state: InvocationState::Completed,
     })
 }
 
@@ -83,7 +83,7 @@ fn description(coordinator: bool) -> NodeDescription {
     NodeDescription {
         info,
         satellites: heapless::Vec::new(),
-        commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
+        operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
     }
 }
 
@@ -92,7 +92,7 @@ async fn gpio_pulse_admission() {
     let (connection, device) = testing::connected();
     let responder = testing::respond(device, |request| match request {
         Request::Node(node::Request::PulseAuxGpio(request)) if request.gpio == AuxGpioId(1) => node::Response::AuxGpioPulseScheduled {
-            operation: helios_mesh_protocol::node::OperationId(1),
+            invocation: helios_mesh_protocol::node::InvocationId(1),
             gpio: request.gpio,
             duration_ms: request.duration_ms,
         }
@@ -241,38 +241,38 @@ async fn bound_elsewhere_identity() {
 async fn settled_reconciles_polling() {
     let (connection, device) = testing::connected();
     let responder = testing::respond(device, |request| match request {
-        Request::Node(node::Request::OperationStatus(_)) => completed_snapshot().into(),
+        Request::Node(node::Request::InvocationStatus(_)) => completed_snapshot().into(),
         other => panic!("unexpected request: {other:?}"),
     });
     {
         let node = testing::node(connection, NODE, true);
-        let snapshot = node.operation(OPERATION).settled().await.unwrap();
-        assert_eq!(snapshot.state, OperationState::Completed);
+        let snapshot = node.invocation(INVOCATION).settled().await.unwrap();
+        assert_eq!(snapshot.state, InvocationState::Completed);
     }
     let seen = responder.await.unwrap();
     assert!(
         !seen.iter().any(|envelope| matches!(envelope.request, Request::Node(node::Request::Poll(_)))),
-        "a remote operation must reconcile from the gateway's cache, not a mesh poll",
+        "a remote invocation must reconcile from the gateway's cache, not a mesh poll",
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn settled_still_operation() {
+async fn settled_still_invocation() {
     let (connection, device) = testing::connected();
     let responder = testing::respond(device, |request| match request {
         Request::Node(node::Request::Poll(_)) => node::Response::Polled.into(),
-        Request::Node(node::Request::OperationStatus(_)) => completed_snapshot().into(),
+        Request::Node(node::Request::InvocationStatus(_)) => completed_snapshot().into(),
         other => panic!("unexpected request: {other:?}"),
     });
     {
         let node = testing::node(connection, NODE, false);
-        let snapshot = node.operation(OPERATION).settled().await.unwrap();
-        assert_eq!(snapshot.state, OperationState::Completed);
+        let snapshot = node.invocation(INVOCATION).settled().await.unwrap();
+        assert_eq!(snapshot.state, InvocationState::Completed);
     }
     let seen = responder.await.unwrap();
     assert!(
         seen.iter().any(|envelope| matches!(envelope.request, Request::Node(node::Request::Poll(_)))),
-        "a directly attached operation still polls to drain its local event queue",
+        "a directly attached invocation still polls to drain its local event queue",
     );
 }
 
@@ -281,12 +281,12 @@ async fn settled_fails_dark() {
     let (connection, device) = testing::connected();
     let start = tokio::time::Instant::now();
     let responder = testing::respond(device, move |request| match request {
-        Request::Node(node::Request::OperationStatus(_)) => node::Response::OperationStatus(OperationSnapshot {
+        Request::Node(node::Request::InvocationStatus(_)) => node::Response::InvocationStatus(InvocationSnapshot {
             error: None,
             cleanup_error: None,
-            id: OPERATION,
+            id: INVOCATION,
             channel: CHANNEL,
-            state: OperationState::Active,
+            state: InvocationState::Active,
         })
         .into(),
         Request::Gateway(gateway::Request::Nodes(_)) => {
@@ -297,7 +297,7 @@ async fn settled_fails_dark() {
     });
     {
         let node = testing::node(connection, NODE, true);
-        let result = node.operation(OPERATION).settled().await;
+        let result = node.invocation(INVOCATION).settled().await;
         match result {
             Err(Error::NodeUnreachable { node: reported, silent_for_s }) => {
                 assert_eq!(reported, NODE);
@@ -323,13 +323,13 @@ async fn settled_trip_fresh() {
     let (connection, device) = testing::connected();
     let start = tokio::time::Instant::now();
     let responder = testing::respond(device, move |request| match request {
-        Request::Node(node::Request::OperationStatus(_)) => {
+        Request::Node(node::Request::InvocationStatus(_)) => {
             let elapsed = tokio::time::Instant::now().saturating_duration_since(start);
-            let state = if elapsed >= Duration::from_secs(20) { OperationState::Completed } else { OperationState::Active };
-            node::Response::OperationStatus(OperationSnapshot {
+            let state = if elapsed >= Duration::from_secs(20) { InvocationState::Completed } else { InvocationState::Active };
+            node::Response::InvocationStatus(InvocationSnapshot {
                 error: None,
                 cleanup_error: None,
-                id: OPERATION,
+                id: INVOCATION,
                 channel: CHANNEL,
                 state,
             })
@@ -340,13 +340,13 @@ async fn settled_trip_fresh() {
     });
     {
         let node = testing::node(connection, NODE, true);
-        let snapshot = node.operation(OPERATION).settled().await.unwrap();
-        assert_eq!(snapshot.state, OperationState::Completed);
+        let snapshot = node.invocation(INVOCATION).settled().await.unwrap();
+        assert_eq!(snapshot.state, InvocationState::Completed);
     }
     let seen = responder.await.unwrap();
     let roster_checks = seen.iter().filter(|envelope| matches!(envelope.request, Request::Gateway(gateway::Request::Nodes(_)))).count();
     // A 20s wait against a 5s `ROSTER_SILENCE_CHECK_INTERVAL` checks at
-    // ~5s, ~10s, and ~15s -- the operation completes on the very poll
+    // ~5s, ~10s, and ~15s -- the invocation completes on the very poll
     // that first observes 20s elapsed, before a fourth check at ~20s
     // would fire. Exact, not a loose lower bound: pins the cadence
     // itself, not just "it happened more than once".
@@ -363,13 +363,13 @@ async fn settled_never_node() {
     let start = tokio::time::Instant::now();
     let responder = testing::respond(device, move |request| match request {
         Request::Node(node::Request::Poll(_)) => node::Response::Polled.into(),
-        Request::Node(node::Request::OperationStatus(_)) => {
+        Request::Node(node::Request::InvocationStatus(_)) => {
             let elapsed = tokio::time::Instant::now().saturating_duration_since(start);
-            let state = if elapsed >= Duration::from_secs(20) { OperationState::Completed } else { OperationState::Active };
-            node::Response::OperationStatus(OperationSnapshot {
+            let state = if elapsed >= Duration::from_secs(20) { InvocationState::Completed } else { InvocationState::Active };
+            node::Response::InvocationStatus(InvocationSnapshot {
                 error: None,
                 cleanup_error: None,
-                id: OPERATION,
+                id: INVOCATION,
                 channel: CHANNEL,
                 state,
             })
@@ -379,8 +379,8 @@ async fn settled_never_node() {
     });
     {
         let node = testing::node(connection, NODE, false);
-        let snapshot = node.operation(OPERATION).settled().await.unwrap();
-        assert_eq!(snapshot.state, OperationState::Completed);
+        let snapshot = node.invocation(INVOCATION).settled().await.unwrap();
+        assert_eq!(snapshot.state, InvocationState::Completed);
     }
     responder.await.unwrap();
 }

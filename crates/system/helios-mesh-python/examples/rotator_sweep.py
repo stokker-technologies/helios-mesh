@@ -35,14 +35,14 @@ from helios_mesh import (
     BusyError,
     DeviceSelector,
     GatewayNode,
+    InvocationStoppedError,
     NodeType,
     NodeUnreachableError,
-    OperationStoppedError,
     RotatorNode,
     UnavailableError,
 )
 from helios_mesh.motion import Axis, StepperConfig
-from helios_mesh.node import NodeId, Operation, OperationSnapshot
+from helios_mesh.node import Invocation, InvocationSnapshot, NodeId
 
 # Type Checking Imports
 
@@ -65,7 +65,7 @@ async def gather_or_cancel(*awaitables: Awaitable[_T]) -> list[_T]:
 
     Plain `gather()` raises as soon as one awaitable fails but leaves its
     siblings running unobserved in the background -- here, that could mean
-    a `submit_with_retry` or `Operation.completed()` for one channel keeps
+    a `submit_with_retry` or `Invocation.completed()` for one channel keeps
     running (and could still submit a move) after its sweep has already
     been treated as failed.
 
@@ -182,18 +182,18 @@ async def run_cycle(
     guard = await node.axes()
     first, second = guard.axes
     homing = await gather_or_cancel(first.start_zero(), second.start_zero())
-    _ = await gather_or_cancel(*(operation.completed() for operation in homing))
+    _ = await gather_or_cancel(*(invocation.completed() for invocation in homing))
     while not stop.is_set():
         for direction in (1.0, -1.0):
             started = datetime.now()
             try:
                 results = await sweep_once(first, second, direction * args.angle, speed, acceleration)
-            except OperationStoppedError as error:
+            except InvocationStoppedError as error:
                 print(f"[{started:%H:%M:%S.%f}] stopped: {error}; re-homing the selected axes")
                 if stop.is_set():
                     return
                 homing = await gather_or_cancel(first.start_zero(), second.start_zero())
-                _ = await gather_or_cancel(*(operation.completed() for operation in homing))
+                _ = await gather_or_cancel(*(invocation.completed() for invocation in homing))
                 break
             finished = datetime.now()
             elapsed = (finished - started).total_seconds()
@@ -202,7 +202,7 @@ async def run_cycle(
             await sleep(args.dwell)
 
 
-async def sweep_once(first: Axis, second: Axis, angle: float, speed: int | None, acceleration: int | None) -> list[OperationSnapshot]:
+async def sweep_once(first: Axis, second: Axis, angle: float, speed: int | None, acceleration: int | None) -> list[InvocationSnapshot]:
     """Run one opposed relative move, retrying each axis independently.
 
     Each axis's admission is retried on its own, not the whole opposed
@@ -215,18 +215,18 @@ async def sweep_once(first: Axis, second: Axis, angle: float, speed: int | None,
     admission on the same axis that this host lost track of -- its
     response never arrived, but the move it started still ran on the node.
     Retrying that axis's admission can still double-apply in that case,
-    since the lost operation identifier leaves no way to await the
+    since the lost invocation identifier leaves no way to await the
     original move instead of resubmitting; this demonstration accepts
     that residual risk, now scoped to the one axis it can happen on.
     """
-    operations = await gather_or_cancel(
+    invocations = await gather_or_cancel(
         submit_with_retry(first, angle, speed, acceleration),
         submit_with_retry(second, -angle, speed, acceleration),
     )
-    return await gather_or_cancel(*(operation.completed() for operation in operations))
+    return await gather_or_cancel(*(invocation.completed() for invocation in invocations))
 
 
-async def submit_with_retry(axis: Axis, degrees: float, speed: int | None, acceleration: int | None) -> Operation:
+async def submit_with_retry(axis: Axis, degrees: float, speed: int | None, acceleration: int | None) -> Invocation:
     """Admit one axis's relative turn, retrying only this axis.
 
     A collision on this axis's own busy motor (``BusyError``) is retried

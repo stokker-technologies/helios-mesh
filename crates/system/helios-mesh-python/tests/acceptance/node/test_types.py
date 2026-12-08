@@ -35,10 +35,10 @@ from helios_mesh.node import (
     AuxGpioMode,
     Bootloader,
     ChannelId,
+    InvocationId,
+    InvocationState,
     NodeDescription,
     NodeId,
-    OperationId,
-    OperationState,
     SatelliteName,
     SatelliteReport,
     SatelliteState,
@@ -60,7 +60,7 @@ from helios_mesh.node import (
 def test_identity_value_protocols() -> None:
     node = NodeId(566114)
     channel = ChannelId(1)
-    operation = OperationId(7)
+    invocation = InvocationId(7)
 
     assert node.is_device()
     assert int(node) == 566114
@@ -68,7 +68,7 @@ def test_identity_value_protocols() -> None:
     assert node == NodeId(566114)
     assert hash(node) == hash(NodeId(566114))
     assert int(channel) == 1
-    assert operation.value == 7
+    assert invocation.value == 7
 
 
 def test_channel_ids_based() -> None:
@@ -106,11 +106,11 @@ def test_satellite_surface_bounded() -> None:
     assert hasattr(NodeDescription, "satellites")
 
 
-def test_operation_states_lifecycle() -> None:
-    assert not OperationState.ACTIVE.is_terminal()
-    assert OperationState.COMPLETED.is_terminal()
-    assert OperationState.STOPPED.is_terminal()
-    assert OperationState.FAILED.is_terminal()
+def test_invocation_states_lifecycle() -> None:
+    assert not InvocationState.ACTIVE.is_terminal()
+    assert InvocationState.COMPLETED.is_terminal()
+    assert InvocationState.STOPPED.is_terminal()
+    assert InvocationState.FAILED.is_terminal()
 
 
 def test_gpio_permissions() -> None:

@@ -51,7 +51,7 @@ async fn connected_enum_identity() {
             helios_mesh_protocol::node::Response::Description(helios_mesh_protocol::node::NodeDescription {
                 info,
                 satellites: heapless::Vec::new(),
-                commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
+                operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
             })
             .into()
         });
@@ -95,7 +95,7 @@ async fn remote_handle_correlation() {
             let response = helios_mesh_protocol::node::Response::Description(helios_mesh_protocol::node::NodeDescription {
                 info: testing::info(request.destination),
                 satellites: heapless::Vec::new(),
-                commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
+                operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
             });
             testing::send_response(&mut device, request.request_id, response.into()).await;
         }
@@ -120,7 +120,7 @@ async fn remote_handle_correlation() {
             helios_mesh_protocol::node::Response::Description(helios_mesh_protocol::node::NodeDescription {
                 info: testing::info(NodeId(100_001)),
                 satellites: heapless::Vec::new(),
-                commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
+                operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
             })
             .into(),
         )

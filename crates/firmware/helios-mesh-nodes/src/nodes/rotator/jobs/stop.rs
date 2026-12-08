@@ -43,9 +43,9 @@ pub struct Stop { pub(crate) active: bool }
 impl Job for Stop {
     type Resources = MotorChannel;
     async fn run(&mut self, resources: &mut MotorChannel, cx: &mut JobContext) -> Result<(), Error> {
-        resources.motor.try_stop(cx.operation()).map_err(|_| Error::Busy)?;
+        resources.motor.try_stop(cx.invocation()).map_err(|_| Error::Busy)?;
         self.active = true;
-        resources.completion(cx.operation(), Duration::from_secs(30)).await?;
+        resources.completion(cx.invocation(), Duration::from_secs(30)).await?;
         self.active = false;
         Ok(())
     }

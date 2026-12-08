@@ -147,7 +147,7 @@ mod tests {
             Configuration, Configure, Event as MotionEvent, Limits, Mechanics, Microsteps, MoveTo, Power, Settings, StepperConfiguration,
             Target, Timing,
         },
-        node::{self, AuxGpioMode, ChannelId, FIRMWARE_VERSION, NodeDescription, NodeInfo, NodeStatus, NodeSummary, OperationId},
+        node::{self, AuxGpioMode, ChannelId, FIRMWARE_VERSION, InvocationId, NodeDescription, NodeInfo, NodeStatus, NodeSummary},
         satellite::{self, SatelliteName, SatelliteReport, SatelliteState},
         wire::EventPayload,
     };
@@ -165,7 +165,7 @@ mod tests {
             id: EventId(63),
             payload: EventPayload::Motion(MotionEvent::PositionReached {
                 channel: ChannelId(2),
-                operation: OperationId(63),
+                invocation: InvocationId(63),
                 requested: Target::Rotational { microdegrees: -45_000_000 },
                 actual: Target::Rotational { microdegrees: -45_000_000 },
                 timing: Timing::default(),
@@ -311,7 +311,7 @@ mod tests {
             id: EventId(u32::MAX),
             payload: EventPayload::Motion(MotionEvent::PositionReached {
                 channel: ChannelId(u8::MAX),
-                operation: OperationId(u32::MAX),
+                invocation: InvocationId(u32::MAX),
                 requested: Target::Rotational { microdegrees: i32::MIN },
                 actual: Target::Rotational { microdegrees: i32::MAX },
                 timing: Timing {
@@ -367,7 +367,7 @@ mod tests {
         // in `NodeStatus`, this exact
         // scenario once encoded to 100 bytes, 4 over the 96-byte budget, so
         // the responder's `shed_oversized_event` dropped the completion
-        // event and every affected operation fell back to the 2-second
+        // event and every affected invocation fell back to the 2-second
         // `RECONCILE_AFTER_MS` reconciliation instead of resolving on this
         // exchange -- the hardware regression this test locks shut.
         let status = NodeStatus {
@@ -383,7 +383,7 @@ mod tests {
             id: EventId(5_000_000),
             payload: EventPayload::Motion(MotionEvent::PositionReached {
                 channel: ChannelId(4),
-                operation: OperationId(5_000_000),
+                invocation: InvocationId(5_000_000),
                 requested: Target::Rotational { microdegrees: -180_000_000 },
                 actual: Target::Rotational { microdegrees: -179_999_640 },
                 timing: Timing {
@@ -454,10 +454,10 @@ mod tests {
                 firmware: FIRMWARE_VERSION,
             },
             satellites: current_rotator_satellites(),
-            // Every command, so the set's size is its worst case.
-            commands: crate::wire::command::COMMANDS
+            // Every operation, so the set's size is its worst case.
+            operations: crate::wire::operation::OPERATIONS
                 .iter()
-                .fold(crate::wire::command::CommandSet::EMPTY, crate::wire::command::CommandSet::with),
+                .fold(crate::wire::operation::OperationSet::EMPTY, crate::wire::operation::OperationSet::with),
         };
         let envelope = Envelope {
             version: PROTOCOL_VERSION,
@@ -530,7 +530,7 @@ mod tests {
             timestamp_ms: (1_u64 << 42) - 1,
             event: JournalEvent::MotionCompleted {
                 channel: ChannelId(u8::MAX),
-                operation: OperationId(u32::MAX),
+                invocation: InvocationId(u32::MAX),
                 requested: Target::Rotational { microdegrees: i32::MIN },
                 actual: Target::Rotational { microdegrees: i32::MAX },
                 timing: Timing {
@@ -565,7 +565,7 @@ mod tests {
             timestamp_ms: 3_600_000,
             event: JournalEvent::MotionCompleted {
                 channel: ChannelId(2),
-                operation: OperationId(5_000_000),
+                invocation: InvocationId(5_000_000),
                 requested: Target::Rotational { microdegrees: 10_000_000 },
                 actual: Target::Rotational { microdegrees: 9_999_640 },
                 timing: Timing {

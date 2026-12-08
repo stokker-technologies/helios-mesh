@@ -62,25 +62,24 @@ use helios_mesh_protocol::{
     nodes::NodeType,
     satellite::{MAX_SATELLITES, SatelliteReport},
     wire::{
-        self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope,
-        command::{CommandBody, CommandSet},
-        gateway,
+        self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope, gateway,
+        operation::{OperationRequest, OperationSet},
     },
 };
 
 /* === Constants === */
 
-// Node Commands The Runtime Answers For Every Node Type; Auxiliary GPIO Commands Belong To The Node's Routes.
-const RUNTIME_COMMANDS: CommandSet = CommandSet::EMPTY
-    .with(wire_node::Describe::COMMAND)
-    .with(wire_node::Status::COMMAND)
-    .with(wire_node::Identify::COMMAND)
-    .with(wire_node::ReadDiagnostics::COMMAND)
-    .with(wire_node::ReadJournal::COMMAND)
-    .with(wire_node::OperationStatus::COMMAND)
-    .with(wire_node::CancelOperation::COMMAND)
-    .with(wire_node::Restart::COMMAND)
-    .with(wire_node::Poll::COMMAND);
+// Node Operations The Runtime Answers For Every Node Type; Auxiliary GPIO Operations Belong To The Node's Routes.
+const RUNTIME_OPERATIONS: OperationSet = OperationSet::EMPTY
+    .with(wire_node::Describe::OPERATION)
+    .with(wire_node::Status::OPERATION)
+    .with(wire_node::Identify::OPERATION)
+    .with(wire_node::ReadDiagnostics::OPERATION)
+    .with(wire_node::ReadJournal::OPERATION)
+    .with(wire_node::InvocationStatus::OPERATION)
+    .with(wire_node::CancelInvocation::OPERATION)
+    .with(wire_node::Restart::OPERATION)
+    .with(wire_node::Poll::OPERATION);
 
 const TICK: Duration = Duration::from_millis(250);
 const INPUT_CAPACITY: usize = 8;
@@ -437,7 +436,7 @@ where
         // Envelope-level routing. A request whose destination is a remote
         // node — and a mesh-brokerage request on any destination — belongs to
         // the attached coordinator. One consistent foreign-node rule applies
-        // to everything else, ReadDiagnostics/ReadJournal/OperationStatus
+        // to everything else, ReadDiagnostics/ReadJournal/InvocationStatus
         // included: destination != self and not forwardable => NotFound.
         let local = submission.destination == self.shared.identity.node || submission.destination == NodeId::BROADCAST;
         let brokered = matches!(submission.request, wire::Request::Gateway(_)) && self.inner.coordinator.is_some();
@@ -538,20 +537,20 @@ where
                 wire_node::Response::Journal(self.shared.diagnostics.page(request.after_sequence)).into()
             }
             // Cleanup Can Outlast A Radio Reply, So This Answers With The State Cancellation Left; A Still Active
-            // Operation Reports Its Terminal State Through Its Event And `node/operation-status`.
-            wire_node::Request::CancelOperation(request) => match self.inner.role.cancel_operation(request.operation) {
+            // Invocation Reports Its Terminal State Through Its Event And `node.invocation_status`.
+            wire_node::Request::CancelInvocation(request) => match self.inner.role.cancel_invocation(request.invocation) {
                 Ok(()) => self
                     .inner
                     .role
-                    .operation_status(request.operation)
-                    .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::OperationCancelled(snapshot).into()),
+                    .invocation_status(request.invocation)
+                    .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::InvocationCancelled(snapshot).into()),
                 Err(error) => error.into(),
             },
-            wire_node::Request::OperationStatus(request) => self
+            wire_node::Request::InvocationStatus(request) => self
                 .inner
                 .role
-                .operation_status(request.operation)
-                .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::OperationStatus(snapshot).into()),
+                .invocation_status(request.invocation)
+                .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::InvocationStatus(snapshot).into()),
             wire_node::Request::ConfigureAuxGpio(_) | wire_node::Request::PulseAuxGpio(_) => Error::Unsupported.into(),
             wire_node::Request::Restart(request) => {
                 self.inner.platform.restart(request.bootloader);
@@ -698,15 +697,15 @@ pub(crate) fn node_summary<R: Node>(node: NodeId) -> NodeSummary {
 /* === Private Functions === */
 
 const fn origin_allows(origin: Origin, request: &wire::Request) -> bool {
-    let command = request.command();
+    let operation = request.operation();
     match origin {
-        Origin::Usb => command.usb,
-        Origin::Lora { .. } => command.mesh,
+        Origin::Usb => operation.usb,
+        Origin::Lora { .. } => operation.mesh,
     }
 }
 
 const fn is_write(request: &wire::Request) -> bool {
-    request.command().write
+    request.operation().write
 }
 
 fn admit_write_binding(binding: &mut Binding, origin: Origin, request: &wire::Request, now_ms: u64) -> Result<(), Error> {
@@ -720,14 +719,14 @@ fn node_description<R: Node>(node: NodeId, satellites: heapless::Vec<SatelliteRe
     NodeDescription {
         info: node_info::<R>(node),
         satellites,
-        commands: node_commands::<R>(),
+        operations: node_operations::<R>(),
     }
 }
 
-fn node_commands<R: Node>() -> CommandSet {
-    let commands = RUNTIME_COMMANDS.union(R::ROUTES);
+fn node_operations<R: Node>() -> OperationSet {
+    let operations = RUNTIME_OPERATIONS.union(R::ROUTES);
     // The Gateway's Coordinator Answers Node Listings Ahead Of The Node's Own Routes.
-    if R::NODE_TYPE == NodeType::Gateway { commands.with(gateway::Nodes::COMMAND) } else { commands }
+    if R::NODE_TYPE == NodeType::Gateway { operations.with(gateway::Nodes::OPERATION) } else { operations }
 }
 
 /* === Tests === */
@@ -789,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn describe_lists_commands() {
+    fn describe_lists_operations() {
         struct GatewayRole;
         impl Node for GatewayRole {
             type Request = wire::Request;
@@ -800,10 +799,10 @@ mod tests {
             }
         }
 
-        let sidecar = node_commands::<WedgeRole>();
-        assert!(sidecar.contains(wire_node::Describe::COMMAND) && sidecar.contains(wire_node::CancelOperation::COMMAND));
-        assert!(!sidecar.contains(wire_node::PulseAuxGpio::COMMAND) && !sidecar.contains(gateway::Nodes::COMMAND));
-        assert!(node_commands::<GatewayRole>().contains(gateway::Nodes::COMMAND));
+        let sidecar = node_operations::<WedgeRole>();
+        assert!(sidecar.contains(wire_node::Describe::OPERATION) && sidecar.contains(wire_node::CancelInvocation::OPERATION));
+        assert!(!sidecar.contains(wire_node::PulseAuxGpio::OPERATION) && !sidecar.contains(gateway::Nodes::OPERATION));
+        assert!(node_operations::<GatewayRole>().contains(gateway::Nodes::OPERATION));
     }
 
     #[test]
@@ -1028,7 +1027,7 @@ mod tests {
                     Outcome::reply(wire_node::Response::AuxGpioPulseScheduled {
                         gpio: request.gpio,
                         duration_ms: request.duration_ms,
-                        operation: helios_mesh_protocol::node::OperationId(1),
+                        invocation: helios_mesh_protocol::node::InvocationId(1),
                     })
                 }
                 _ => Outcome::reply(Error::Unsupported),

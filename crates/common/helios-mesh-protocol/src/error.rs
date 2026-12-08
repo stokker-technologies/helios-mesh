@@ -34,7 +34,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 
 /* === Enums === */
 
-// Errors Encode As A Stable One-Byte Code; See `wire::command`. New Codes Must Carry No Payload.
+// Errors Encode As A Stable One-Byte Code; See `wire::operation`. New Codes Must Carry No Payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
     #[error("{self:?}")]
@@ -71,7 +71,7 @@ pub enum Error {
     DuplicateRequestConflict,
 
     #[error("{self:?}")]
-    UnknownCommand,
+    UnknownOperation,
 
     // A Code From Newer Firmware.
     #[error("{self:?}")]

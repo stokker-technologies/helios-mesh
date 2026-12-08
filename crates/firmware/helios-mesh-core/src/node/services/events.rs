@@ -108,7 +108,7 @@ impl<const N: usize> Default for Events<N> {
 mod tests {
     use helios_mesh_protocol::{
         motion,
-        node::{ChannelId, OperationId},
+        node::{ChannelId, InvocationId},
     };
 
     use super::*;
@@ -117,10 +117,10 @@ mod tests {
     const OTHER: NodeId = NodeId(100_001);
     const SESSION: SessionId = SessionId(9);
 
-    fn payload(operation: u32) -> EventPayload {
+    fn payload(invocation: u32) -> EventPayload {
         EventPayload::Motion(motion::Event::Stopped {
             channel: ChannelId(1),
-            operation: OperationId(operation),
+            invocation: InvocationId(invocation),
         })
     }
 
@@ -182,7 +182,7 @@ mod tests {
                 PEER,
                 EventPayload::Motion(motion::Event::Failed {
                     channel: ChannelId(1),
-                    operation: OperationId(3),
+                    invocation: InvocationId(3),
                 }),
             )
             .unwrap();
@@ -200,8 +200,8 @@ mod tests {
         // e.g. a second channel's own completions, or repeated facts from
         // retried admissions -- overflowing capacity and evicting `target`
         // before it was ever delivered.
-        for operation in 2..=5 {
-            events.queue(PEER, payload(operation)).unwrap();
+        for invocation in 2..=5 {
+            events.queue(PEER, payload(invocation)).unwrap();
         }
 
         // Draining everything the queue will ever yield never produces the

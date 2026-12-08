@@ -185,8 +185,8 @@ fn expand_node(mut implementation: ItemImpl) -> syn::Result<proc_macro2::TokenSt
                             | "Identify"
                             | "ReadDiagnostics"
                             | "ReadJournal"
-                            | "OperationStatus"
-                            | "CancelOperation"
+                            | "InvocationStatus"
+                            | "CancelInvocation"
                             | "Restart"
                             | "Poll"
                     ) {
@@ -228,7 +228,7 @@ fn expand_node(mut implementation: ItemImpl) -> syn::Result<proc_macro2::TokenSt
         argument.ty.clone()
     });
     implementation.items.push(syn::parse_quote! {
-        const ROUTES: helios_mesh::CommandSet = helios_mesh::CommandSet::EMPTY #(.with(<#route_types as helios_mesh::CommandBody>::COMMAND))*;
+        const ROUTES: helios_mesh::OperationSet = helios_mesh::OperationSet::EMPTY #(.with(<#route_types as helios_mesh::OperationRequest>::OPERATION))*;
     });
     if routes.is_empty() {
         implementation.items.push(syn::parse_quote! {

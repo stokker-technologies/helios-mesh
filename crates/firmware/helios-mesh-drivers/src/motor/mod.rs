@@ -30,7 +30,7 @@ use embassy_time::{Duration, Instant, Timer};
 
 // Local Imports
 use helios_mesh_protocol::motion::{Mechanics, Microsteps, Power, Timing};
-use helios_mesh_protocol::node::OperationId;
+use helios_mesh_protocol::node::InvocationId;
 
 /* === Constants === */
 
@@ -61,7 +61,7 @@ pub struct Config {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Move {
-    pub operation: OperationId,
+    pub invocation: InvocationId,
 
     pub target_microdegrees: i32,
 
@@ -74,7 +74,7 @@ pub struct Move {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Completion {
-    pub operation: OperationId,
+    pub invocation: InvocationId,
 
     pub outcome: Outcome,
 
@@ -109,7 +109,7 @@ pub struct Stepper<D: StepperDriver> {
 }
 
 struct Active {
-    operation: OperationId,
+    invocation: InvocationId,
     plan: Plan,
     next_step: Instant,
     started: Instant,
@@ -123,9 +123,9 @@ struct Active {
 pub enum Command {
     Move(Move),
 
-    SetHome { operation: OperationId },
+    SetHome { invocation: InvocationId },
 
-    Stop { operation: OperationId },
+    Stop { invocation: InvocationId },
 
     Reconfigure(Config),
 }
@@ -136,7 +136,7 @@ pub enum Outcome {
 
     Reached { requested_microdegrees: i32 },
 
-    Stopped { interrupted: Option<OperationId> },
+    Stopped { interrupted: Option<InvocationId> },
 
     Failed,
 }
@@ -182,12 +182,12 @@ impl Handle {
         self.commands.try_send(Command::Move(movement)).map_err(|_| Rejected)
     }
 
-    pub fn try_set_home(&self, operation: OperationId) -> Result<(), Rejected> {
-        self.commands.try_send(Command::SetHome { operation }).map_err(|_| Rejected)
+    pub fn try_set_home(&self, invocation: InvocationId) -> Result<(), Rejected> {
+        self.commands.try_send(Command::SetHome { invocation }).map_err(|_| Rejected)
     }
 
-    pub fn try_stop(&self, operation: OperationId) -> Result<(), Rejected> {
-        self.commands.try_send(Command::Stop { operation }).map_err(|_| Rejected)
+    pub fn try_stop(&self, invocation: InvocationId) -> Result<(), Rejected> {
+        self.commands.try_send(Command::Stop { invocation }).map_err(|_| Rejected)
     }
 
     #[must_use]
@@ -236,9 +236,9 @@ impl<D: StepperDriver> Stepper<D> {
     async fn handle(&mut self, command: Command) {
         if self.active.is_some() {
             match command {
-                Command::Stop { operation } => self.stop(operation).await,
-                Command::Move(Move { operation, .. }) | Command::SetHome { operation } => {
-                    self.complete(operation, Outcome::Failed, Timing::default()).await;
+                Command::Stop { invocation } => self.stop(invocation).await,
+                Command::Move(Move { invocation, .. }) | Command::SetHome { invocation } => {
+                    self.complete(invocation, Outcome::Failed, Timing::default()).await;
                 }
                 Command::Reconfigure(_) => defmt::warn!("reconfigure ignored mid-motion"),
             }
@@ -246,8 +246,8 @@ impl<D: StepperDriver> Stepper<D> {
         }
         match command {
             Command::Move(movement) => self.start_move(movement).await,
-            Command::SetHome { operation } => self.set_home(operation).await,
-            Command::Stop { operation } => self.stop(operation).await,
+            Command::SetHome { invocation } => self.set_home(invocation).await,
+            Command::Stop { invocation } => self.stop(invocation).await,
             Command::Reconfigure(config) => self.reconfigure(config),
         }
     }
@@ -258,23 +258,23 @@ impl<D: StepperDriver> Stepper<D> {
         self.mode_synchronized = false;
     }
 
-    async fn set_home(&mut self, operation: OperationId) {
+    async fn set_home(&mut self, invocation: InvocationId) {
         self.axis.set_position(0);
         let outcome = if self.settle().await { Outcome::Homed } else { Outcome::Failed };
-        self.complete(operation, outcome, Timing::default()).await;
+        self.complete(invocation, outcome, Timing::default()).await;
     }
 
-    async fn stop(&mut self, operation: OperationId) {
-        let interrupted = self.active.take().map(|active| active.operation);
+    async fn stop(&mut self, invocation: InvocationId) {
+        let interrupted = self.active.take().map(|active| active.invocation);
         let position = normalize_heading(self.axis.position_microdegrees());
         self.axis.set_position(position);
         let outcome = if self.settle().await { Outcome::Stopped { interrupted } } else { Outcome::Failed };
-        self.complete(operation, outcome, Timing::default()).await;
+        self.complete(invocation, outcome, Timing::default()).await;
     }
 
     async fn start_move(&mut self, movement: Move) {
         if !self.synchronize_mode().await {
-            self.complete(movement.operation, Outcome::Failed, Timing::default()).await;
+            self.complete(movement.invocation, Outcome::Failed, Timing::default()).await;
             return;
         }
         let plan = self.axis.plan_to(
@@ -292,17 +292,17 @@ impl<D: StepperDriver> Stepper<D> {
             } else {
                 Outcome::Failed
             };
-            self.complete(movement.operation, outcome, Timing::default()).await;
+            self.complete(movement.invocation, outcome, Timing::default()).await;
             return;
         }
         // Energize the windings at movement power before the first step.
         if self.driver.hold(Duty::percent(self.config.power.moving)).await.is_err() {
             let _ = self.driver.release().await;
-            self.complete(movement.operation, Outcome::Failed, Timing::default()).await;
+            self.complete(movement.invocation, Outcome::Failed, Timing::default()).await;
             return;
         }
         self.active = Some(Active {
-            operation: movement.operation,
+            invocation: movement.invocation,
             plan,
             next_step: movement.start,
             started: movement.start,
@@ -332,7 +332,7 @@ impl<D: StepperDriver> Stepper<D> {
                 return;
             };
             let _ = self.driver.release().await;
-            self.complete(active.operation, Outcome::Failed, active.timing).await;
+            self.complete(active.invocation, Outcome::Failed, active.timing).await;
             return;
         };
         let Some(active) = self.active.as_mut() else {
@@ -361,7 +361,7 @@ impl<D: StepperDriver> Stepper<D> {
         let mut timing = finished.timing;
         timing.duration_ms = u32::try_from(finished.started.elapsed().as_millis()).unwrap_or(u32::MAX);
         let outcome = if self.settle().await { Outcome::Reached { requested_microdegrees: requested } } else { Outcome::Failed };
-        self.complete(finished.operation, outcome, timing).await;
+        self.complete(finished.invocation, outcome, timing).await;
     }
 
     async fn settle(&mut self) -> bool {
@@ -383,10 +383,10 @@ impl<D: StepperDriver> Stepper<D> {
         self.mode_synchronized
     }
 
-    async fn complete(&mut self, operation: OperationId, outcome: Outcome, timing: Timing) {
+    async fn complete(&mut self, invocation: InvocationId, outcome: Outcome, timing: Timing) {
         self.completions
             .send(Completion {
-                operation,
+                invocation,
                 outcome,
                 position_microdegrees: normalize_heading(self.axis.position_microdegrees()),
                 timing,

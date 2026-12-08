@@ -43,15 +43,15 @@ from helios_mesh import (
     BusyError,
     DeviceSelector,
     GatewayNode,
+    InvocationFailedError,
+    InvocationStoppedError,
     NodeType,
-    OperationFailedError,
-    OperationStoppedError,
     RotatorNode,
     UnavailableError,
 )
 from helios_mesh.journal import Cursor
 from helios_mesh.motion import Axis, StepperConfig, Timing
-from helios_mesh.node import NodeId, Operation
+from helios_mesh.node import Invocation, NodeId
 
 # Type Checking Imports
 
@@ -370,7 +370,7 @@ def stop_on_sigint(loop: AbstractEventLoop, stop: Event) -> None:
         _ = signal(SIGINT, request_stop)
 
 
-async def submit_with_retry(axis: Axis, angle: float, speed: int, acceleration: int) -> Operation:
+async def submit_with_retry(axis: Axis, angle: float, speed: int, acceleration: int) -> Invocation:
     """Admit one relative move, retrying only on a transient failure.
 
     A collision on this axis's own busy motor (``BusyError``) is
@@ -409,9 +409,9 @@ async def next_timing(cursor: Cursor, node: RotatorNode) -> Timing | None:
 
 async def run_move(axis: Axis, node: RotatorNode, cursor: Cursor, angle: float, speed: int, acceleration: int) -> Timing | None:
     try:
-        operation = await submit_with_retry(axis, angle, speed, acceleration)
-        _ = await operation.completed()
-    except (OperationStoppedError, OperationFailedError) as error:
+        invocation = await submit_with_retry(axis, angle, speed, acceleration)
+        _ = await invocation.completed()
+    except (InvocationStoppedError, InvocationFailedError) as error:
         print(f"  warning: move did not complete cleanly ({type(error).__name__}: {error}); counting as a harness error for this move")
         return None
     return await next_timing(cursor, node)
@@ -436,7 +436,7 @@ def build_grid(args: Namespace) -> list[Profile]:
     (inner). The active stepper config's ``max_speed``/``max_acceleration``
     ceiling (see ``configuration_ceiling``/``stepper_configuration``) is a
     per-microsteps constant, so speed and acceleration vary through
-    per-operation settings without redundant reconfiguration. Moving power
+    per-invocation settings without redundant reconfiguration. Moving power
     remains part of the boot-local channel definition.
 
     Default grid size, with the documented default lists: 2 microsteps x

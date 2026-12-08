@@ -7,11 +7,11 @@
  * ***
  */
 
-// Stable wire identifiers for commands, responses, events and errors.
+// Stable wire identifiers for operations, responses, events and errors.
 //
 // Every value that crosses the wire starts with a one-byte identifier that is never reused. A schema change to
-// anything an command carries gives that command a new identifier, so unchanged commands keep working across
-// firmware versions, and a receiver answers an identifier it does not know with `Error::UnknownCommand`.
+// anything an operation carries gives that operation a new identifier, so unchanged operations keep working across
+// firmware versions, and a receiver answers an identifier it does not know with `Error::UnknownOperation`.
 
 /* === Modules === */
 
@@ -39,30 +39,30 @@ const RESPONSE_ERROR: u8 = 0x7F;
 
 /* === Macros === */
 
-macro_rules! commands {
-    ($($group:ident($module:ident)::$variant:ident = $id:literal, $path:literal, usb: $usb:literal, mesh: $mesh:literal, write: $write:literal;)*) => {
-        /// Every request command, in identifier order.
-        pub const COMMANDS: &[Command] = &[$(Command { id: $id, path: $path, usb: $usb, mesh: $mesh, write: $write }),*];
+macro_rules! operations {
+    ($($group:ident($module:ident)::$variant:ident = $id:literal, $name:literal, usb: $usb:literal, mesh: $mesh:literal, write: $write:literal;)*) => {
+        /// Every request operation, in identifier order.
+        pub const OPERATIONS: &[Operation] = &[$(Operation { id: $id, name: $name, usb: $usb, mesh: $mesh, write: $write }),*];
 
         $(
-            impl CommandBody for $module::$variant {
-                const COMMAND: &'static Command = match Command::find($id) {
-                    Some(command) => command,
-                    None => panic!("every command body has a table entry"),
+            impl OperationRequest for $module::$variant {
+                const OPERATION: &'static Operation = match Operation::find($id) {
+                    Some(operation) => operation,
+                    None => panic!("every operation body has a table entry"),
                 };
             }
         )*
 
         impl Request {
-            /// The stable command this request addresses.
+            /// The stable operation this request addresses.
             #[must_use]
-            pub const fn command(&self) -> &'static Command {
+            pub const fn operation(&self) -> &'static Operation {
                 // Exhaustive, so a request variant without an identifier fails to compile.
                 let id = match self {
                     $(Self::$group($module::Request::$variant(_)) => $id,)*
                 };
-                match Command::find(id) {
-                    Some(command) => command,
+                match Operation::find(id) {
+                    Some(operation) => operation,
                     None => panic!("every request variant has a table entry"),
                 }
             }
@@ -76,9 +76,9 @@ macro_rules! commands {
             }
         }
 
-        tagged_deserialize!(Request, "a request command", |id, seq| match id {
+        tagged_deserialize!(Request, "a request operation", |id, seq| match id {
             $($id => Ok(Request::$group($module::Request::$variant(body(&mut seq)?))),)*
-            _ => Err(de::Error::custom("unknown command")),
+            _ => Err(de::Error::custom("unknown operation")),
         });
     };
 }
@@ -117,12 +117,12 @@ macro_rules! tagged_deserialize {
 
 /* === Structs === */
 
-/// A request command: its frozen identifier, path and access rules.
+/// A request operation: its frozen identifier, name and access rules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Command {
+pub struct Operation {
     pub id: u8,
 
-    pub path: &'static str,
+    pub name: &'static str,
 
     pub usb: bool,
 
@@ -131,28 +131,28 @@ pub struct Command {
     pub write: bool,
 }
 
-/// The commands a node serves, one bit per identifier below [`CommandSet::LIMIT`].
+/// The operations a node serves, one bit per identifier below [`OperationSet::LIMIT`].
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
-pub struct CommandSet([u8; 16]);
+pub struct OperationSet([u8; 16]);
 
 /* === Enums === */
 
 /* === Traits === */
 
-/// A request body addressed by exactly one command.
-pub trait CommandBody {
-    const COMMAND: &'static Command;
+/// A request body addressed by exactly one operation.
+pub trait OperationRequest {
+    const OPERATION: &'static Operation;
 }
 
 /* === Implementations === */
 
-impl Command {
+impl Operation {
     #[must_use]
     pub const fn find(id: u8) -> Option<&'static Self> {
         let mut index = 0;
-        while index < COMMANDS.len() {
-            if COMMANDS[index].id == id {
-                return Some(&COMMANDS[index]);
+        while index < OPERATIONS.len() {
+            if OPERATIONS[index].id == id {
+                return Some(&OPERATIONS[index]);
             }
             index += 1;
         }
@@ -160,16 +160,16 @@ impl Command {
     }
 }
 
-impl CommandSet {
+impl OperationSet {
     pub const EMPTY: Self = Self([0; 16]);
 
-    /// Command identifiers stay below this so every command fits the set `node/describe` carries.
+    /// Operation identifiers stay below this so every operation fits the set `node/describe` carries.
     pub const LIMIT: u8 = 0x80;
 
     #[must_use]
-    pub const fn with(mut self, command: &Command) -> Self {
-        assert!(command.id < Self::LIMIT, "command identifiers stay below CommandSet::LIMIT");
-        self.0[(command.id / 8) as usize] |= 1 << (command.id % 8);
+    pub const fn with(mut self, operation: &Operation) -> Self {
+        assert!(operation.id < Self::LIMIT, "operation identifiers stay below OperationSet::LIMIT");
+        self.0[(operation.id / 8) as usize] |= 1 << (operation.id % 8);
         self
     }
 
@@ -184,35 +184,35 @@ impl CommandSet {
     }
 
     #[must_use]
-    pub const fn contains(&self, command: &Command) -> bool {
-        command.id < Self::LIMIT && self.0[(command.id / 8) as usize] & (1 << (command.id % 8)) != 0
+    pub const fn contains(&self, operation: &Operation) -> bool {
+        operation.id < Self::LIMIT && self.0[(operation.id / 8) as usize] & (1 << (operation.id % 8)) != 0
     }
 
-    /// The known commands in this set; identifiers this build does not define are skipped.
-    pub fn iter(&self) -> impl Iterator<Item = &'static Command> + '_ {
-        COMMANDS.iter().filter(|command| self.contains(command))
+    /// The known operations in this set; identifiers this build does not define are skipped.
+    pub fn iter(&self) -> impl Iterator<Item = &'static Operation> + '_ {
+        OPERATIONS.iter().filter(|operation| self.contains(operation))
     }
 }
 
-commands! {
-    Node(node)::Describe = 0x01, "node/describe", usb: true, mesh: true, write: false;
-    Node(node)::Status = 0x02, "node/status", usb: true, mesh: true, write: false;
-    Node(node)::Identify = 0x03, "node/identify", usb: true, mesh: true, write: false;
-    Node(node)::ReadDiagnostics = 0x04, "node/diagnostics", usb: true, mesh: true, write: false;
-    Node(node)::ReadJournal = 0x05, "node/journal", usb: true, mesh: true, write: false;
-    Node(node)::OperationStatus = 0x06, "node/operation-status", usb: true, mesh: true, write: false;
-    Node(node)::CancelOperation = 0x07, "node/cancel-operation", usb: true, mesh: true, write: true;
-    Node(node)::ConfigureAuxGpio = 0x08, "aux-gpio/configure", usb: true, mesh: true, write: true;
-    Node(node)::PulseAuxGpio = 0x09, "aux-gpio/pulse", usb: true, mesh: true, write: true;
-    Node(node)::Restart = 0x0A, "node/restart", usb: true, mesh: true, write: true;
-    Node(node)::Poll = 0x0B, "node/poll", usb: true, mesh: true, write: false;
-    Gateway(gateway)::Nodes = 0x20, "gateway/nodes", usb: true, mesh: false, write: false;
-    Motion(motion)::MoveTo = 0x30, "motion/move-to", usb: true, mesh: true, write: true;
-    Motion(motion)::MoveRelative = 0x31, "motion/move-relative", usb: true, mesh: true, write: true;
-    Motion(motion)::MoveTogether = 0x32, "motion/move-together", usb: true, mesh: true, write: true;
-    Motion(motion)::Stop = 0x33, "motion/stop", usb: true, mesh: true, write: true;
-    Motion(motion)::SetHome = 0x34, "motion/set-home", usb: true, mesh: true, write: true;
-    Motion(motion)::Configure = 0x35, "motion/configure", usb: true, mesh: true, write: true;
+operations! {
+    Node(node)::Describe = 0x01, "node.describe", usb: true, mesh: true, write: false;
+    Node(node)::Status = 0x02, "node.status", usb: true, mesh: true, write: false;
+    Node(node)::Identify = 0x03, "node.identify", usb: true, mesh: true, write: false;
+    Node(node)::ReadDiagnostics = 0x04, "node.diagnostics", usb: true, mesh: true, write: false;
+    Node(node)::ReadJournal = 0x05, "node.journal", usb: true, mesh: true, write: false;
+    Node(node)::InvocationStatus = 0x06, "node.invocation_status", usb: true, mesh: true, write: false;
+    Node(node)::CancelInvocation = 0x07, "node.cancel_invocation", usb: true, mesh: true, write: true;
+    Node(node)::ConfigureAuxGpio = 0x08, "aux_gpio.configure", usb: true, mesh: true, write: true;
+    Node(node)::PulseAuxGpio = 0x09, "aux_gpio.pulse", usb: true, mesh: true, write: true;
+    Node(node)::Restart = 0x0A, "node.restart", usb: true, mesh: true, write: true;
+    Node(node)::Poll = 0x0B, "node.poll", usb: true, mesh: true, write: false;
+    Gateway(gateway)::Nodes = 0x20, "gateway.nodes", usb: true, mesh: false, write: false;
+    Motion(motion)::MoveTo = 0x30, "motion.move_to", usb: true, mesh: true, write: true;
+    Motion(motion)::MoveRelative = 0x31, "motion.move_relative", usb: true, mesh: true, write: true;
+    Motion(motion)::MoveTogether = 0x32, "motion.move_together", usb: true, mesh: true, write: true;
+    Motion(motion)::Stop = 0x33, "motion.stop", usb: true, mesh: true, write: true;
+    Motion(motion)::SetHome = 0x34, "motion.set_home", usb: true, mesh: true, write: true;
+    Motion(motion)::Configure = 0x35, "motion.configure", usb: true, mesh: true, write: true;
 }
 
 impl Serialize for Response {
@@ -224,17 +224,17 @@ impl Serialize for Response {
             Self::Node(N::Identified) => tagged(serializer, 0x03, &()),
             Self::Node(N::Diagnostics(body)) => tagged(serializer, 0x04, body),
             Self::Node(N::Journal(body)) => tagged(serializer, 0x05, body),
-            Self::Node(N::OperationStatus(body)) => tagged(serializer, 0x06, body),
-            Self::Node(N::OperationCancelled(body)) => tagged(serializer, 0x07, body),
+            Self::Node(N::InvocationStatus(body)) => tagged(serializer, 0x06, body),
+            Self::Node(N::InvocationCancelled(body)) => tagged(serializer, 0x07, body),
             Self::Node(N::AuxGpioConfigured { gpio, mode }) => tagged(serializer, 0x08, &(gpio, mode)),
-            Self::Node(N::AuxGpioPulseScheduled { operation, gpio, duration_ms }) => {
-                tagged(serializer, 0x09, &(operation, gpio, duration_ms))
+            Self::Node(N::AuxGpioPulseScheduled { invocation, gpio, duration_ms }) => {
+                tagged(serializer, 0x09, &(invocation, gpio, duration_ms))
             }
             Self::Node(N::RestartScheduled { bootloader }) => tagged(serializer, 0x0A, bootloader),
             Self::Node(N::Polled) => tagged(serializer, 0x0B, &()),
             Self::Gateway(gateway::Response::Nodes(body)) => tagged(serializer, 0x20, body),
-            Self::Motion(motion::Response::Accepted { operation }) => tagged(serializer, 0x30, operation),
-            Self::Motion(motion::Response::AcceptedTogether { operations }) => tagged(serializer, 0x32, operations),
+            Self::Motion(motion::Response::Accepted { invocation }) => tagged(serializer, 0x30, invocation),
+            Self::Motion(motion::Response::AcceptedTogether { invocations }) => tagged(serializer, 0x32, invocations),
             Self::Motion(motion::Response::Configured) => tagged(serializer, 0x35, &()),
             Self::Error(error) => tagged(serializer, RESPONSE_ERROR, error),
         }
@@ -249,21 +249,21 @@ tagged_deserialize!(Response, "a response", |id, seq| {
         0x03 => N::Identified.into(),
         0x04 => N::Diagnostics(body(&mut seq)?).into(),
         0x05 => N::Journal(body(&mut seq)?).into(),
-        0x06 => N::OperationStatus(body(&mut seq)?).into(),
-        0x07 => N::OperationCancelled(body(&mut seq)?).into(),
+        0x06 => N::InvocationStatus(body(&mut seq)?).into(),
+        0x07 => N::InvocationCancelled(body(&mut seq)?).into(),
         0x08 => {
             let (gpio, mode) = body(&mut seq)?;
             N::AuxGpioConfigured { gpio, mode }.into()
         }
         0x09 => {
-            let (operation, gpio, duration_ms) = body(&mut seq)?;
-            N::AuxGpioPulseScheduled { operation, gpio, duration_ms }.into()
+            let (invocation, gpio, duration_ms) = body(&mut seq)?;
+            N::AuxGpioPulseScheduled { invocation, gpio, duration_ms }.into()
         }
         0x0A => N::RestartScheduled { bootloader: body(&mut seq)? }.into(),
         0x0B => N::Polled.into(),
         0x20 => gateway::Response::Nodes(body(&mut seq)?).into(),
-        0x30 => motion::Response::Accepted { operation: body(&mut seq)? }.into(),
-        0x32 => motion::Response::AcceptedTogether { operations: body(&mut seq)? }.into(),
+        0x30 => motion::Response::Accepted { invocation: body(&mut seq)? }.into(),
+        0x32 => motion::Response::AcceptedTogether { invocations: body(&mut seq)? }.into(),
         0x35 => motion::Response::Configured.into(),
         RESPONSE_ERROR => Response::Error(body(&mut seq)?),
         _ => return Err(de::Error::custom("unknown response")),
@@ -299,16 +299,16 @@ impl Serialize for EventPayload {
             .serialize(serializer);
         }
         match self {
-            Self::Motion(M::Homed { channel, operation }) => tagged(serializer, 0x30, &(channel, operation)),
+            Self::Motion(M::Homed { channel, invocation }) => tagged(serializer, 0x30, &(channel, invocation)),
             Self::Motion(M::PositionReached {
                 channel,
-                operation,
+                invocation,
                 requested,
                 actual,
                 timing,
-            }) => tagged(serializer, 0x31, &(channel, operation, requested, actual, timing)),
-            Self::Motion(M::Stopped { channel, operation }) => tagged(serializer, 0x32, &(channel, operation)),
-            Self::Motion(M::Failed { channel, operation }) => tagged(serializer, 0x33, &(channel, operation)),
+            }) => tagged(serializer, 0x31, &(channel, invocation, requested, actual, timing)),
+            Self::Motion(M::Stopped { channel, invocation }) => tagged(serializer, 0x32, &(channel, invocation)),
+            Self::Motion(M::Failed { channel, invocation }) => tagged(serializer, 0x33, &(channel, invocation)),
             Self::Unknown { kind } => tagged(serializer, *kind, &()),
         }
     }
@@ -318,26 +318,26 @@ tagged_deserialize!(EventPayload readable ReadableEvent, "an event", |kind, seq|
     use motion::Event as M;
     Ok(match kind {
         0x30 => {
-            let (channel, operation) = body(&mut seq)?;
-            EventPayload::Motion(M::Homed { channel, operation })
+            let (channel, invocation) = body(&mut seq)?;
+            EventPayload::Motion(M::Homed { channel, invocation })
         }
         0x31 => {
-            let (channel, operation, requested, actual, timing) = body(&mut seq)?;
+            let (channel, invocation, requested, actual, timing) = body(&mut seq)?;
             EventPayload::Motion(M::PositionReached {
                 channel,
-                operation,
+                invocation,
                 requested,
                 actual,
                 timing,
             })
         }
         0x32 => {
-            let (channel, operation) = body(&mut seq)?;
-            EventPayload::Motion(M::Stopped { channel, operation })
+            let (channel, invocation) = body(&mut seq)?;
+            EventPayload::Motion(M::Stopped { channel, invocation })
         }
         0x33 => {
-            let (channel, operation) = body(&mut seq)?;
-            EventPayload::Motion(M::Failed { channel, operation })
+            let (channel, invocation) = body(&mut seq)?;
+            EventPayload::Motion(M::Failed { channel, invocation })
         }
         kind => EventPayload::Unknown { kind },
     })
@@ -357,7 +357,7 @@ impl Serialize for Error {
             Self::Unavailable => tagged(serializer, 0x09, &()),
             Self::UnsupportedVersion => tagged(serializer, 0x0A, &()),
             Self::DuplicateRequestConflict => tagged(serializer, 0x0B, &()),
-            Self::UnknownCommand => tagged(serializer, 0x0C, &()),
+            Self::UnknownOperation => tagged(serializer, 0x0C, &()),
             Self::Unknown { code } => tagged(serializer, *code, &()),
         }
     }
@@ -379,7 +379,7 @@ tagged_deserialize!(Error, "an error", |code, seq| {
         0x09 => Error::Unavailable,
         0x0A => Error::UnsupportedVersion,
         0x0B => Error::DuplicateRequestConflict,
-        0x0C => Error::UnknownCommand,
+        0x0C => Error::UnknownOperation,
         // An Error Closes Its Frame, So A Newer Code's Payload Is Left Unread.
         code => Error::Unknown { code },
     })
@@ -387,10 +387,10 @@ tagged_deserialize!(Error, "an error", |code, seq| {
 
 /* === Public Functions === */
 
-/// Whether a request frame body starting with this byte names a known command.
+/// Whether a request frame body starting with this byte names a known operation.
 #[must_use]
-pub const fn is_known_command(id: u8) -> bool {
-    Command::find(id).is_some()
+pub const fn is_known_operation(id: u8) -> bool {
+    Operation::find(id).is_some()
 }
 
 /* === Private Functions === */
@@ -417,7 +417,7 @@ mod tests {
     use super::*;
     use crate::{
         codec::{RequestFrame, RequestHeader, decode_request_frame},
-        node::{AuxGpioId, NodeId, OperationId, RequestId},
+        node::{AuxGpioId, InvocationId, NodeId, RequestId},
         wire::{Event, PROTOCOL_VERSION, mesh},
     };
 
@@ -426,41 +426,47 @@ mod tests {
     }
 
     #[test]
-    fn command_table_frozen() {
-        let ids: std::vec::Vec<_> = COMMANDS.iter().map(|command| (command.id, command.path)).collect();
-        // Identifiers are never reused or renumbered; append new commands with fresh identifiers.
+    fn operation_table_frozen() {
+        let ids: std::vec::Vec<_> = OPERATIONS.iter().map(|operation| (operation.id, operation.name)).collect();
+        // Identifiers are never reused or renumbered; append new operations with fresh identifiers.
         assert_eq!(
             ids,
             [
-                (0x01, "node/describe"),
-                (0x02, "node/status"),
-                (0x03, "node/identify"),
-                (0x04, "node/diagnostics"),
-                (0x05, "node/journal"),
-                (0x06, "node/operation-status"),
-                (0x07, "node/cancel-operation"),
-                (0x08, "aux-gpio/configure"),
-                (0x09, "aux-gpio/pulse"),
-                (0x0A, "node/restart"),
-                (0x0B, "node/poll"),
-                (0x20, "gateway/nodes"),
-                (0x30, "motion/move-to"),
-                (0x31, "motion/move-relative"),
-                (0x32, "motion/move-together"),
-                (0x33, "motion/stop"),
-                (0x34, "motion/set-home"),
-                (0x35, "motion/configure"),
+                (0x01, "node.describe"),
+                (0x02, "node.status"),
+                (0x03, "node.identify"),
+                (0x04, "node.diagnostics"),
+                (0x05, "node.journal"),
+                (0x06, "node.invocation_status"),
+                (0x07, "node.cancel_invocation"),
+                (0x08, "aux_gpio.configure"),
+                (0x09, "aux_gpio.pulse"),
+                (0x0A, "node.restart"),
+                (0x0B, "node.poll"),
+                (0x20, "gateway.nodes"),
+                (0x30, "motion.move_to"),
+                (0x31, "motion.move_relative"),
+                (0x32, "motion.move_together"),
+                (0x33, "motion.stop"),
+                (0x34, "motion.set_home"),
+                (0x35, "motion.configure"),
             ]
         );
-        assert_eq!(COMMANDS.iter().map(|command| command.id).collect::<BTreeSet<_>>().len(), COMMANDS.len());
-        assert!(COMMANDS.iter().all(|command| command.id < 0x80 && command.id != RESPONSE_ERROR));
+        assert_eq!(OPERATIONS.iter().map(|operation| operation.id).collect::<BTreeSet<_>>().len(), OPERATIONS.len());
+        assert!(OPERATIONS.iter().all(|operation| operation.id < 0x80 && operation.id != RESPONSE_ERROR));
+        // Names Follow The Harmos Operation Grammar: Dotted `[a-z][a-z0-9_]*` Segments.
+        let segment = |part: &str| {
+            part.starts_with(|c: char| c.is_ascii_lowercase())
+                && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        };
+        assert!(OPERATIONS.iter().all(|operation| operation.name.split('.').all(segment)));
     }
 
     #[test]
-    fn requests_lead_with_command() {
+    fn requests_lead_with_operation() {
         let describe: Request = node::Describe.into();
         assert_eq!(encode(&describe), [0x01]);
-        assert_eq!(describe.command().path, "node/describe");
+        assert_eq!(describe.operation().name, "node.describe");
         let read: Request = node::ReadJournal { after_sequence: 5 }.into();
         assert_eq!(encode(&read)[0], 0x05);
         assert_eq!(postcard::from_bytes::<Request>(&encode(&read)).unwrap(), read);
@@ -480,14 +486,14 @@ mod tests {
     }
 
     #[test]
-    fn unknown_command_keeps_request_id() {
+    fn unknown_operation_keeps_request_id() {
         let mut frame = cobs_frame(&[PROTOCOL_VERSION, 0x09, 0x00, 0x7E, 0x01, 0x02]);
         let header = RequestHeader {
             version: PROTOCOL_VERSION,
             request_id: RequestId(9),
             destination: NodeId(0),
         };
-        assert_eq!(decode_request_frame(&mut frame), Ok(RequestFrame::Rejected { header, error: Error::UnknownCommand }));
+        assert_eq!(decode_request_frame(&mut frame), Ok(RequestFrame::Rejected { header, error: Error::UnknownOperation }));
 
         let mut malformed = cobs_frame(&[PROTOCOL_VERSION, 0x09, 0x00, 0x08]);
         assert_eq!(decode_request_frame(&mut malformed), Ok(RequestFrame::Rejected { header, error: Error::InvalidInput }));
@@ -498,8 +504,8 @@ mod tests {
     }
 
     #[test]
-    fn mesh_unknown_command_rejected() {
-        // Header, `Message::Request`, acknowledgment fields, then command 0x7E.
+    fn mesh_unknown_operation_rejected() {
+        // Header, `Message::Request`, acknowledgment fields, then operation 0x7E.
         let packet = [PROTOCOL_VERSION, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x7E];
         let header = mesh::Header {
             version: PROTOCOL_VERSION,
@@ -508,7 +514,7 @@ mod tests {
             destination: NodeId(3),
             request_id: RequestId(4),
         };
-        assert_eq!(mesh::decode_frame(&packet), Ok(mesh::Frame::Rejected { header, error: Error::UnknownCommand }));
+        assert_eq!(mesh::decode_frame(&packet), Ok(mesh::Frame::Rejected { header, error: Error::UnknownOperation }));
     }
 
     #[test]
@@ -537,22 +543,22 @@ mod tests {
     #[test]
     fn responses_roundtrip() {
         let responses: [Response; 5] = [
-            node::Response::OperationCancelled(node::OperationSnapshot {
-                id: OperationId(5),
+            node::Response::InvocationCancelled(node::InvocationSnapshot {
+                id: InvocationId(5),
                 channel: node::ChannelId(1),
-                state: node::OperationState::Stopped,
+                state: node::InvocationState::Stopped,
                 error: None,
                 cleanup_error: None,
             })
             .into(),
             node::Response::AuxGpioPulseScheduled {
-                operation: OperationId(1),
+                invocation: InvocationId(1),
                 gpio: AuxGpioId(2),
                 duration_ms: 3,
             }
             .into(),
             node::Response::RestartScheduled { bootloader: Some(node::Bootloader::Usb) }.into(),
-            motion::Response::Accepted { operation: OperationId(4) }.into(),
+            motion::Response::Accepted { invocation: InvocationId(4) }.into(),
             motion::Response::Configured.into(),
         ];
         for response in responses {
@@ -561,16 +567,16 @@ mod tests {
     }
 
     #[test]
-    fn command_set_frozen() {
-        let set = CommandSet::EMPTY.with(node::Describe::COMMAND).with(motion::MoveTo::COMMAND);
+    fn operation_set_frozen() {
+        let set = OperationSet::EMPTY.with(node::Describe::OPERATION).with(motion::MoveTo::OPERATION);
         // One Bit Per Identifier, Least Significant First, Always Sixteen Bytes.
         let mut expected = [0; 16];
         expected[0] = 0b10;
         expected[6] = 0b1;
         assert_eq!(encode(&set), expected);
-        assert!(set.contains(node::Describe::COMMAND) && !set.contains(node::Status::COMMAND));
-        assert_eq!(set.iter().map(|command| command.path).collect::<std::vec::Vec<_>>(), ["node/describe", "motion/move-to"]);
-        assert!(COMMANDS.iter().all(|command| command.id < CommandSet::LIMIT));
+        assert!(set.contains(node::Describe::OPERATION) && !set.contains(node::Status::OPERATION));
+        assert_eq!(set.iter().map(|operation| operation.name).collect::<std::vec::Vec<_>>(), ["node.describe", "motion.move_to"]);
+        assert!(OPERATIONS.iter().all(|operation| operation.id < OperationSet::LIMIT));
     }
 
     fn cobs_frame(raw: &[u8]) -> std::vec::Vec<u8> {

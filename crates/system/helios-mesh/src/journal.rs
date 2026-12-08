@@ -192,7 +192,7 @@ pub const fn event_name(event: &JournalEvent) -> &'static str {
         JournalEvent::MeshTransmit { .. } => "hnm.mesh.transmit",
         JournalEvent::NodeEvicted { .. } => "hnm.node.evicted",
         JournalEvent::SatelliteState { .. } => "hnm.satellite.state",
-        JournalEvent::OperationCacheSaturated { .. } => "hnm.operation-cache.saturated",
+        JournalEvent::InvocationCacheSaturated { .. } => "hnm.invocation-cache.saturated",
         JournalEvent::MotionStopped { .. } => "hnm.motion.stopped",
         JournalEvent::MotionCompleted { .. } => "hnm.motion.completed",
         JournalEvent::I2cBaudApplied { .. } => "hnm.i2c.baud-applied",

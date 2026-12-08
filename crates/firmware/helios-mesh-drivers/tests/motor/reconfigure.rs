@@ -7,7 +7,7 @@
  * ***
  */
 
-// Verify Reconfiguration Ownership While Motor Operations Run.
+// Verify Reconfiguration Ownership While Motor Invocations Run.
 
 /* === Modules === */
 
@@ -35,7 +35,7 @@ use embassy_time::{Duration, Instant, MockDriver, Timer};
 use helios_mesh_drivers::motor::*;
 use helios_mesh_protocol::{
     motion::{Mechanics, Microsteps, Power},
-    node::OperationId,
+    node::InvocationId,
 };
 
 /* === Constants === */
@@ -94,7 +94,7 @@ fn config(microsteps: Microsteps) -> Config {
 /* === Tests === */
 
 #[test]
-fn reconfigure_applies_operations() {
+fn reconfigure_applies_invocations() {
     let commands: &'static Commands = Box::leak(Box::new(Commands::new()));
     let completions: &'static Completions = Box::leak(Box::new(Completions::new()));
     let modes = Rc::new(RefCell::new(Vec::new()));
@@ -102,16 +102,16 @@ fn reconfigure_applies_operations() {
     let handle = Handle::new(commands);
 
     let script = async {
-        // An idle reconfigure applies before the next operation.
+        // An idle reconfigure applies before the next invocation.
         handle.try_reconfigure(config(Microsteps::Eight)).unwrap();
-        handle.try_set_home(OperationId(1)).unwrap();
+        handle.try_set_home(InvocationId(1)).unwrap();
         let homed = completions.receive().await;
         assert_eq!(homed.outcome, Outcome::Homed);
 
         // A reconfigure arriving mid-motion is ignored.
         handle
             .try_move(Move {
-                operation: OperationId(2),
+                invocation: InvocationId(2),
                 target_microdegrees: 90_000_000,
                 maximum_microdegrees_per_second: 3_600_000_000,
                 acceleration_microdegrees_per_second_squared: 3_600_000_000,
@@ -124,7 +124,7 @@ fn reconfigure_applies_operations() {
         assert!(matches!(reached.outcome, Outcome::Reached { .. }));
 
         // The ignored definition never resynchronizes the mode.
-        handle.try_set_home(OperationId(3)).unwrap();
+        handle.try_set_home(InvocationId(3)).unwrap();
         completions.receive().await;
     };
     let mut running = pin!(select(stepper.run(), script));

@@ -106,7 +106,7 @@ unchanged, including a high-impedance request to a reserved pin.
 The job reads the pin allocation: with `Pull::Up` it drives low, awaits its
 local timer, then cleanup releases to high impedance with a pulled-up high
 idle. With `Pull::None` or `Pull::Down`, it drives high then cleanup drives low. Admission
-returns an operation handle; `completed()` waits through cleanup. Closing the
+returns an invocation handle; `completed()` waits through cleanup. Closing the
 host or losing radio communication does not cancel the job.
 
 ```rust
@@ -117,8 +117,8 @@ let gateway = GatewayNode::connect(DeviceSelector::Only).await?;
 let ConnectedNode::Sidecar(sidecar) = gateway.connect_node(NodeId(123_456)).await? else {
     return Err(helios_mesh::Error::Unsupported);
 };
-let operation = sidecar.pulse_gpio(AuxGpioId(1), Duration::from_secs(1)).await?;
-let result = operation.completed().await?;
+let invocation = sidecar.pulse_gpio(AuxGpioId(1), Duration::from_secs(1)).await?;
+let result = invocation.completed().await?;
 assert!(result.cleanup_error.is_none());
 ```
 
@@ -131,7 +131,7 @@ The other pin remains independently controllable. After a pulse, including
 cancellation cleanup, the Sidecar pin returns to its pulled-up high-impedance
 idle; it does not restore the earlier mode.
 
-A replayed radio request returns its original operation ID without scheduling
+A replayed radio request returns its original invocation ID without scheduling
 another pulse. A host timeout leaves admission uncertain: a new request ID
 would create new work. Worker history is boot-local and bounded.
 
@@ -163,7 +163,7 @@ address `0x60` with Adafruit product 324 motors: 12 V, 350 mA, 200-step NEMA-17.
 Connect motor power to the FeatherWing motor-power terminal. Each channel holds
 its microstep mode, absolute speed and acceleration limits, movement and hold
 duty, and electrical direction for the current boot. The host pushes these
-definitions after connection. Individual operations may request lower speed
+definitions after connection. Individual invocations may request lower speed
 or acceleration without changing the active limits.
 
 Position is an open-loop estimate. Without encoders or limit switches, physical
@@ -260,7 +260,7 @@ composition return their owning crate's root error.
 `E` must implement `Debug` and be `'static` when wrapped at that boundary.
 `JobOutcome` keeps primary and cleanup outcomes separately. Its `into_result()`
 retains both failures in `Error::Job`, and reports a cleanup-only failure as
-`Error::Cleanup`; wire operation snapshots keep their existing state rules.
+`Error::Cleanup`; wire invocation snapshots keep their existing state rules.
 
 Published HAL and radio errors that expose only `Debug` remain typed terminal
 causes. Radio failures retain the original `lora_phy::RadioError` rather than
@@ -348,7 +348,7 @@ Live status rows are supplied through `Node::status()`.
 `Node::channels()` returns borrowed `helios_mesh::ChannelRef` views in declaration order.
 It neither allocates storage nor starts tasks. A node without channels returns
 an empty iterator. Each view exposes `id()`, the source field `name()`,
-`is_available()`, `is_idle()`, `queued()`, operation `status()`/`snapshot()`,
+`is_available()`, `is_idle()`, `queued()`, invocation `status()`/`snapshot()`,
 and `cancel()`/`cancel_all()`. The field name is diagnostic metadata, not a
 human-readable catalog label. Queue length excludes active work.
 
@@ -362,7 +362,7 @@ for channel in node.channels() {
 }
 ```
 
-Shared operation lookup and cancellation use this enumeration through the
+Shared invocation lookup and cancellation use this enumeration through the
 default Node methods. Submission remains typed, through the original fields.
 Different channels can accept different job catalogs and custom resource types:
 
@@ -388,7 +388,7 @@ The macro also generates `From<JobType>` for the catalog, so handlers submit
 job structs directly:
 
 ```rust
-let operation = self.channel(request.gpio)?
+let invocation = self.channel(request.gpio)?
     .submit(Pulse::new(request.duration_ms)?)?;
 ```
 
@@ -418,10 +418,10 @@ still holding the same resource lock. Cleanup receives the original result
 by reference; its error is retained separately and cannot overwrite that result.
 
 The channel's generated worker remains alive for the firmware lifetime. Cancel
-through the returned `JobOperation` or the host operation API; never abort the
+through the returned `JobInvocation` or the host invocation API; never abort the
 resident. `submit` returns immediately or refuses with `Busy`. Default capacity
 is four waiting jobs and 128 history records. Finished records are evictable only
-when no local operation handle retains them. Retaining every history slot causes
+when no local invocation handle retains them. Retaining every history slot causes
 new admission to return `Busy`; storage never grows dynamically.
 
 ### Resources And Direct Access
@@ -454,10 +454,10 @@ until reboot.
 
 ### Coordinating Independent Channels
 
-An admitted job returns a `JobOperation`. Its `id()` is used in wire responses;
+An admitted job returns a `JobInvocation`. Its `id()` is used in wire responses;
 its `finished()` future resolves after execution, cleanup, and resource release.
 Completion uses Embassy waker registration rather than timer polling. A retained
-operation handle pins its history result until that handle is dropped.
+invocation handle pins its history result until that handle is dropped.
 
 Inside a coordinator job, submit children through the runtime-owned context:
 
@@ -525,7 +525,7 @@ Expiry produces `JobError::Deadline`, drains scoped children, and runs cleanup.
 There are no automatic retries.
 
 Cleanup and child draining are not timed out or cancelled. A stuck cleanup keeps
-the channel busy and the operation nonterminal; software cannot safely assume
+the channel busy and the invocation nonterminal; software cannot safely assume
 the physical resource has stopped. The unchanged wire protocol reports deadline
 expiry as `Failed` with `Unavailable`, with cleanup errors separate.
 
@@ -562,9 +562,9 @@ supported. Forks can add concrete result types beside their wire catalogs.
 `Unsupported` when no route matches. Do not implement the generated
 `Request` type or `handle_request` manually in that impl.
 
-Describe, status, identify, diagnostics, journal, operation status,
+Describe, status, identify, diagnostics, journal, invocation status,
 cancellation, restart, and polling always enter through the runtime.
-Operation status and cancellation use the default Node methods to search
+Invocation status and cancellation use the default Node methods to search
 `Node::channels()`. Explicit custom hooks can override those defaults.
 GPIO and motion requests require explicit node routes. Sending a motion request
 to Sidecar therefore returns `Unsupported`.
@@ -623,11 +623,11 @@ mesh request cannot bypass USB-only restrictions; both are regression-tested.
 
 ### Shared Entry Points
 
-Describe, status, identify, diagnostics, journal, operation status, cancellation,
+Describe, status, identify, diagnostics, journal, invocation status, cancellation,
 restart, and polling belong to the runtime on every node. Describe takes metadata
 from the node's `NodeType` and the sealed boot report. Status includes board GPIO
 allocation separately from current modes. Job lookup and cancellation call the
-node's `operation_status` and `cancel_operation` hooks through these shared routes.
+node's `invocation_status` and `cancel_invocation` hooks through these shared routes.
 Their default implementations enumerate `Node::channels()`, independent of each
 channel's concrete job catalog or resources.
 
@@ -658,18 +658,18 @@ Non-broadcast radio requests are keyed by source node, source boot session, and
 request ID. A repeated identical request returns the cached response; reuse of
 the same identity for another payload returns `DuplicateRequestConflict`.
 Binding refresh precedes replay, so retries retain ownership without repeating
-physical effects. A pulse retry returns the original operation ID rather than
+physical effects. A pulse retry returns the original invocation ID rather than
 queuing another pulse. A host timeout still means admission is uncertain;
 a new request ID is new work, not a retry of the original admission.
 
 ### Jobs And Cancellation
 
 Routes validate input and call `Channel::submit`. This is immediate bounded
-admission: `Busy` means no work was queued. Submission returns a local `JobOperation`; routes return its `id()` on the
+admission: `Busy` means no work was queued. Submission returns a local `JobInvocation`; routes return its `id()` on the
 wire. Admission does not mean physical completion. The route then returns to the dispatcher
 while the worker waits for its resource, validates initialization, runs, and
-cleans up. Operation history belongs to the channel; no completion-event callback
-or second dispatcher operation ring is needed.
+cleans up. Invocation history belongs to the channel; no completion-event callback
+or second dispatcher invocation ring is needed.
 
 Each channel serializes its jobs. Sidecar's two pins and Rotator's
 two motor channels have separate workers. Queued jobs are cancelled without
@@ -680,13 +680,13 @@ The generated resident itself must stay alive for this guarantee. Local
 never cancels work. Use Embassy `join` from a separate coordinator workflow to
 wait for several channels without blocking request dispatch.
 
-Operation snapshots carry `state`, `error`, and `cleanup_error`. Successful work
+Invocation snapshots carry `state`, `error`, and `cleanup_error`. Successful work
 remains `Completed` even if cleanup failed; the cleanup failure is separately
 visible. Cancelled work reports `Stopped`. Rejected initialization or failed
-execution reports `Failed`. `Operation::status` exposes the full snapshot;
+execution reports `Failed`. `Invocation::status` exposes the full snapshot;
 `completed` and `settled` provide the host wait policies.
 
-The common cancellation request is available as `operation.cancel()` in Rust
+The common cancellation request is available as `invocation.cancel()` in Rust
 and Python. Disconnecting the host does not cancel admitted work. Firmware reboot
 loses queues and retained history, which are boot-local.
 
@@ -701,13 +701,13 @@ preflights both driver mailboxes while holding both resource locks.
 USB responses are correlated by request ID and use a bounded queue with
 oldest-response eviction. The independent writer has a timeout; a host that
 stops reading cannot wedge the dispatcher. Mesh uses its own reply path and a
-single half-duplex radio owner. Active remote operation status is fetched from
+single half-duplex radio owner. Active remote invocation status is fetched from
 the node; only terminal snapshots can be served from the gateway's cache.
 
 Journal records describe observed behavior for diagnosis. They are not a second
 authoring mechanism for advancing jobs. The mesh transport retains its generic
 piggyback/acknowledgment envelope, but current Sidecar and Rotator jobs reconcile
-through operation status and do not author completion events.
+through invocation status and do not author completion events.
 
 ## Runtime Topology
 
@@ -769,7 +769,7 @@ separate resource storage struct, or manual handle/runner splitting is required.
 
 A worker retains its channel resources for initialization, execution, and cleanup.
 Separate channels own separate resource bundles and can progress independently.
-Operation completion wakes registered observers after resources have been released.
+Invocation completion wakes registered observers after resources have been released.
 Ordinary futures and Embassy `join` express a workflow waiting for multiple channels.
 
 A coordinating workflow must run outside the request dispatcher, and must not
@@ -777,7 +777,7 @@ hold a channel while awaiting another job queued to that same channel. Awaiting
 completion alone does not make physical start times simultaneous. The job and
 driver decide when physical activity starts.
 
-Cancellation goes through an operation/channel API, never by aborting its worker.
+Cancellation goes through an invocation/channel API, never by aborting its worker.
 Dropping an observer future does not cancel the job. Cleanup retains ownership
 until it completes, while independent channels continue running.
 
@@ -786,7 +786,7 @@ until it completes, while independent channels continue running.
 
 The Node trait exposes initialized channels through `channels()`. Generated
 enumeration returns borrowed `ChannelRef` views for common management, including
-queue inspection, operation status, and cancellation. It has no startup side
+queue inspection, invocation status, and cancellation. It has no startup side
 effects. Typed channel fields retain job submission and resource access.
 
 The fixed `Node::NODE_TYPE` selects catalog metadata. Device identity remains

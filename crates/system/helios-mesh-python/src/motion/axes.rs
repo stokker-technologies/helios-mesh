@@ -23,7 +23,7 @@ use pyo3::prelude::*;
 
 // Local Imports
 use super::PyAxis;
-use crate::node::PyOperation;
+use crate::node::PyInvocation;
 use crate::runtime::awaitable;
 
 /* === Constants === */
@@ -63,15 +63,15 @@ impl PyAxesGuard {
         let guard = self.inner.clone();
         awaitable(py, async move {
             let snapshots = guard.turn_together(&degrees).await?;
-            Ok(snapshots.into_iter().map(crate::node::PyOperationSnapshot::wrap).collect::<Vec<_>>())
+            Ok(snapshots.into_iter().map(crate::node::PyInvocationSnapshot::wrap).collect::<Vec<_>>())
         })
     }
 
     fn start_turn_together<'py>(&self, py: Python<'py>, degrees: Vec<f64>) -> PyResult<Bound<'py, PyAny>> {
         let guard = self.inner.clone();
         awaitable(py, async move {
-            let operations = guard.start_turn_together(&degrees).await?;
-            Ok(operations.into_iter().map(PyOperation::wrap).collect::<Vec<_>>())
+            let invocations = guard.start_turn_together(&degrees).await?;
+            Ok(invocations.into_iter().map(PyInvocation::wrap).collect::<Vec<_>>())
         })
     }
 

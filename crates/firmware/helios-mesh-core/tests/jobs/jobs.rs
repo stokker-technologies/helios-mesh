@@ -205,16 +205,16 @@ fn independent_channels_observer() {
 fn work_survives_drop() {
     let channel = channel::<2, 4>(1);
     let finish = gate();
-    let operation = channel.submit(Work { run_gate: Some(finish), ..work() }).unwrap();
-    let id = operation.id();
+    let invocation = channel.submit(Work { run_gate: Some(finish), ..work() }).unwrap();
+    let id = invocation.id();
     let mut cx = Context::from_waker(Waker::noop());
     let mut worker = pin!(channel.run());
     assert_eq!(worker.as_mut().poll(&mut cx), Poll::Pending);
     {
-        let mut waiting = pin!(operation.finished());
+        let mut waiting = pin!(invocation.finished());
         assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Pending);
     }
-    drop(operation);
+    drop(invocation);
     assert_eq!(channel.status(id), Some(JobStatus::Running));
     finish.signal(());
     assert_eq!(worker.as_mut().poll(&mut cx), Poll::Pending);
@@ -226,7 +226,7 @@ fn work_survives_drop() {
 fn explicit_cancellation_failure() {
     let channel = channel::<2, 4>(1);
     let clean = gate();
-    let operation = channel
+    let invocation = channel
         .submit(Work {
             run_gate: Some(gate()),
             cleanup_gate: Some(clean),
@@ -237,12 +237,12 @@ fn explicit_cancellation_failure() {
     let mut cx = Context::from_waker(Waker::noop());
     let mut worker = pin!(channel.run());
     assert_eq!(worker.as_mut().poll(&mut cx), Poll::Pending);
-    operation.cancel().unwrap();
+    invocation.cancel().unwrap();
     assert_eq!(worker.as_mut().poll(&mut cx), Poll::Pending);
     assert!(channel.try_resources().is_err());
-    let mut finished = pin!(operation.finished());
+    let mut finished = pin!(invocation.finished());
     assert_eq!(finished.as_mut().poll(&mut cx), Poll::Pending);
-    operation.cancel().unwrap();
+    invocation.cancel().unwrap();
     clean.signal(());
     assert_eq!(worker.as_mut().poll(&mut cx), Poll::Pending);
     assert_eq!(
@@ -281,7 +281,7 @@ fn cancellation_purges_observers() {
     let channel = channel::<2, 4>(1);
     let first = channel.submit(work()).unwrap();
     let second = channel.submit(work()).unwrap();
-    let another = channel.operation(first.id()).unwrap();
+    let another = channel.invocation(first.id()).unwrap();
     let counter_a = Arc::new(WakeCount::default());
     let counter_b = Arc::new(WakeCount::default());
     let waker_a = Waker::from(counter_a.clone());
@@ -320,7 +320,7 @@ fn unavailable_board_rejected() {
 fn cleanup_preserves_primary() {
     for result in [Ok(()), Err(Error::Conflict)] {
         let channel = channel::<1, 2>(1);
-        let operation = channel
+        let invocation = channel
             .submit(Work {
                 result,
                 cleanup_result: Err(Error::Unavailable),
@@ -331,13 +331,13 @@ fn cleanup_preserves_primary() {
         let mut worker = pin!(channel.run());
         assert_eq!(worker.as_mut().poll(&mut cx), Poll::Pending);
         assert_eq!(
-            pin!(operation.finished()).as_mut().poll(&mut cx),
+            pin!(invocation.finished()).as_mut().poll(&mut cx),
             Poll::Ready(JobOutcome {
                 result: result.map_err(JobError::Rejected),
                 cleanup: Some(Err(Error::Unavailable))
             })
         );
-        let snapshot = channel.snapshot(operation.id()).unwrap();
+        let snapshot = channel.snapshot(invocation.id()).unwrap();
         assert_eq!(snapshot.error, result.err());
         assert_eq!(snapshot.cleanup_error, Some(Error::Unavailable));
     }
@@ -370,7 +370,7 @@ fn partial_admission_cancellation() {
 #[test]
 fn purge_drops_handles() {
     struct Holding {
-        _operation: Option<helios_mesh_core::jobs::JobOperation<Holding, Resources, 1, 4>>,
+        _invocation: Option<helios_mesh_core::jobs::JobInvocation<Holding, Resources, 1, 4>>,
     }
     impl Job for Holding {
         type Resources = Resources;
@@ -379,11 +379,11 @@ fn purge_drops_handles() {
         }
     }
     let channel = Box::leak(Box::new(ChannelStorage::<Holding, Resources, 1, 4>::new(1, Some(Resources::default())))).channel();
-    let operation = channel.submit(Holding { _operation: None }).unwrap();
+    let invocation = channel.submit(Holding { _invocation: None }).unwrap();
     let mut worker = pin!(channel.run());
     let mut cx = Context::from_waker(Waker::noop());
     assert_eq!(worker.as_mut().poll(&mut cx), Poll::Pending);
-    let nested = channel.submit(Holding { _operation: Some(operation) }).unwrap();
+    let nested = channel.submit(Holding { _invocation: Some(invocation) }).unwrap();
     channel.cancel_all();
     assert_eq!(
         pin!(nested.finished()).as_mut().poll(&mut cx),

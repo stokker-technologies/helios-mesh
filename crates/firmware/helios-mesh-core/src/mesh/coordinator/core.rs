@@ -24,7 +24,7 @@ use helios_mesh_protocol::{
     gateway::{NODE_PAGE_SIZE, NodePage},
     motion,
     node::{
-        self as wire_node, ChannelId, EventId, NodeDescription, NodeId, NodeSummary, OperationId, OperationSnapshot, OperationState,
+        self as wire_node, ChannelId, EventId, InvocationId, InvocationSnapshot, InvocationState, NodeDescription, NodeId, NodeSummary,
         RequestId, SessionId,
     },
     wire::{Event, Request},
@@ -34,7 +34,7 @@ use helios_mesh_protocol::{
 
 pub const MAX_MANAGED_NODES: usize = 16;
 pub const MAX_QUEUED_REQUESTS: usize = 32;
-pub const MAX_TRACKED_OPERATIONS: usize = MAX_MANAGED_NODES * 2 * 2;
+pub const MAX_TRACKED_INVOCATIONS: usize = MAX_MANAGED_NODES * 2 * 2;
 pub const DISCOVERY_SEARCH_INTERVAL_MS: u64 = 2_000;
 pub const DISCOVERY_SETTLED_INTERVAL_MS: u64 = 60_000;
 pub const DISCOVERY_SETTLE_WINDOW_MS: u64 = 30_000;
@@ -51,14 +51,14 @@ const RESERVED_EMERGENCY_SLOTS: usize = 2;
 /* === Structs === */
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct TrackedOperation {
+struct TrackedInvocation {
     node: NodeId,
-    status: OperationSnapshot,
+    status: InvocationSnapshot,
     updated_ms: u64,
 }
 
-pub struct OperationCache<const OPERATIONS: usize = MAX_TRACKED_OPERATIONS> {
-    operations: [Option<TrackedOperation>; OPERATIONS],
+pub struct InvocationCache<const INVOCATIONS: usize = MAX_TRACKED_INVOCATIONS> {
+    invocations: [Option<TrackedInvocation>; INVOCATIONS],
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -104,7 +104,7 @@ struct DiscoverySchedule {
 pub struct GatewayCore<const NODES: usize = MAX_MANAGED_NODES, const QUEUED: usize = MAX_QUEUED_REQUESTS> {
     nodes: [Option<NodeRecord>; NODES],
     requests: [Option<ScheduledRequest>; QUEUED],
-    operations: OperationCache,
+    invocations: InvocationCache,
     discovery: DiscoverySchedule,
     maintenance_interval_ms: u64,
     enqueue_order: u32,
@@ -119,7 +119,7 @@ pub enum Priority {
 
     Interactive,
 
-    Operation,
+    Invocation,
 
     Maintenance,
 
@@ -137,8 +137,8 @@ pub enum Error {
     #[error("request queue is full")]
     QueueFull,
 
-    #[error("operation registry is full")]
-    OperationRegistryFull,
+    #[error("invocation registry is full")]
+    InvocationRegistryFull,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -159,54 +159,54 @@ pub enum DiscoveryOutcome {
 
 /* === Implementations === */
 
-impl<const OPERATIONS: usize> OperationCache<OPERATIONS> {
+impl<const INVOCATIONS: usize> InvocationCache<INVOCATIONS> {
     #[must_use]
     pub const fn new() -> Self {
-        Self { operations: [None; OPERATIONS] }
+        Self { invocations: [None; INVOCATIONS] }
     }
 
-    pub fn accepted(&mut self, node: NodeId, operation: OperationId, channel: ChannelId, now_ms: u64) -> Result<(), Error> {
-        if let Some(existing) = self.find_mut(node, operation) {
-            existing.status = OperationSnapshot {
+    pub fn accepted(&mut self, node: NodeId, invocation: InvocationId, channel: ChannelId, now_ms: u64) -> Result<(), Error> {
+        if let Some(existing) = self.find_mut(node, invocation) {
+            existing.status = InvocationSnapshot {
                 error: None,
                 cleanup_error: None,
-                id: operation,
+                id: invocation,
                 channel,
-                state: OperationState::Active,
+                state: InvocationState::Active,
             };
             existing.updated_ms = now_ms;
             return Ok(());
         }
         let slot = self
-            .operations
+            .invocations
             .iter()
             .position(Option::is_none)
             .or_else(|| {
-                self.operations
+                self.invocations
                     .iter()
                     .enumerate()
                     .filter_map(|(index, tracked)| {
-                        tracked.filter(|tracked| tracked.status.state != OperationState::Active).map(|tracked| (index, tracked.updated_ms))
+                        tracked.filter(|tracked| tracked.status.state != InvocationState::Active).map(|tracked| (index, tracked.updated_ms))
                     })
                     .min_by_key(|(_, updated_ms)| *updated_ms)
                     .map(|(index, _)| index)
             })
-            .ok_or(Error::OperationRegistryFull)?;
-        self.operations[slot] = Some(TrackedOperation {
+            .ok_or(Error::InvocationRegistryFull)?;
+        self.invocations[slot] = Some(TrackedInvocation {
             node,
-            status: OperationSnapshot {
+            status: InvocationSnapshot {
                 error: None,
                 cleanup_error: None,
-                id: operation,
+                id: invocation,
                 channel,
-                state: OperationState::Active,
+                state: InvocationState::Active,
             },
             updated_ms: now_ms,
         });
         Ok(())
     }
 
-    pub fn observe(&mut self, node: NodeId, status: OperationSnapshot, now_ms: u64) {
+    pub fn observe(&mut self, node: NodeId, status: InvocationSnapshot, now_ms: u64) {
         if self.find_mut(node, status.id).is_none() {
             let _ = self.accepted(node, status.id, status.channel, now_ms);
         }
@@ -220,13 +220,13 @@ impl<const OPERATIONS: usize> OperationCache<OPERATIONS> {
 
     #[must_use]
     pub fn has_capacity_for(&self, needed: usize) -> bool {
-        self.operations.iter().filter(|tracked| tracked.is_none_or(|tracked| tracked.status.state != OperationState::Active)).count()
+        self.invocations.iter().filter(|tracked| tracked.is_none_or(|tracked| tracked.status.state != InvocationState::Active)).count()
             >= needed
     }
 
-    pub fn terminal(&mut self, node: NodeId, operation: OperationId, channel: ChannelId, state: OperationState, now_ms: u64) {
-        if let Some(tracked) = self.find_mut(node, operation) {
-            if tracked.status.state == OperationState::Active {
+    pub fn terminal(&mut self, node: NodeId, invocation: InvocationId, channel: ChannelId, state: InvocationState, now_ms: u64) {
+        if let Some(tracked) = self.find_mut(node, invocation) {
+            if tracked.status.state == InvocationState::Active {
                 tracked.status.state = state;
                 tracked.updated_ms = now_ms;
             }
@@ -234,36 +234,36 @@ impl<const OPERATIONS: usize> OperationCache<OPERATIONS> {
             // Freshly created as `Active` by `accepted()`, so the guard
             // above cannot have anything to reject yet: this unconditional
             // write is what actually lands the terminal state for an
-            // operation the cache never tracked until this very fact.
-            let _ = self.accepted(node, operation, channel, now_ms);
-            if let Some(tracked) = self.find_mut(node, operation) {
+            // invocation the cache never tracked until this very fact.
+            let _ = self.accepted(node, invocation, channel, now_ms);
+            if let Some(tracked) = self.find_mut(node, invocation) {
                 tracked.status.state = state;
             }
         }
     }
 
     #[must_use]
-    pub fn status(&self, node: NodeId, operation: OperationId) -> Option<OperationSnapshot> {
-        self.operations
+    pub fn status(&self, node: NodeId, invocation: InvocationId) -> Option<InvocationSnapshot> {
+        self.invocations
             .iter()
             .flatten()
-            .find(|tracked| tracked.node == node && tracked.status.id == operation)
+            .find(|tracked| tracked.node == node && tracked.status.id == invocation)
             .map(|tracked| tracked.status)
     }
 
     #[must_use]
     pub fn has_active(&self, node: NodeId) -> bool {
-        self.operations.iter().flatten().any(|tracked| tracked.node == node && tracked.status.state == OperationState::Active)
+        self.invocations.iter().flatten().any(|tracked| tracked.node == node && tracked.status.state == InvocationState::Active)
     }
 
     #[must_use]
-    pub fn stale_active(&self, node: NodeId, now_ms: u64) -> Option<OperationId> {
-        self.operations
+    pub fn stale_active(&self, node: NodeId, now_ms: u64) -> Option<InvocationId> {
+        self.invocations
             .iter()
             .flatten()
             .filter(|tracked| {
                 tracked.node == node
-                    && tracked.status.state == OperationState::Active
+                    && tracked.status.state == InvocationState::Active
                     && now_ms.saturating_sub(tracked.updated_ms) >= RECONCILE_AFTER_MS
             })
             .min_by_key(|tracked| tracked.updated_ms)
@@ -271,19 +271,19 @@ impl<const OPERATIONS: usize> OperationCache<OPERATIONS> {
     }
 
     pub fn clear_node(&mut self, node: NodeId) {
-        for slot in &mut self.operations {
+        for slot in &mut self.invocations {
             if slot.is_some_and(|tracked| tracked.node == node) {
                 *slot = None;
             }
         }
     }
 
-    fn find_mut(&mut self, node: NodeId, operation: OperationId) -> Option<&mut TrackedOperation> {
-        self.operations.iter_mut().flatten().find(|tracked| tracked.node == node && tracked.status.id == operation)
+    fn find_mut(&mut self, node: NodeId, invocation: InvocationId) -> Option<&mut TrackedInvocation> {
+        self.invocations.iter_mut().flatten().find(|tracked| tracked.node == node && tracked.status.id == invocation)
     }
 }
 
-impl<const OPERATIONS: usize> Default for OperationCache<OPERATIONS> {
+impl<const INVOCATIONS: usize> Default for InvocationCache<INVOCATIONS> {
     fn default() -> Self {
         Self::new()
     }
@@ -338,7 +338,7 @@ impl<const NODES: usize, const QUEUED: usize> GatewayCore<NODES, QUEUED> {
         Self {
             nodes: [const { None }; NODES],
             requests: [const { None }; QUEUED],
-            operations: OperationCache::new(),
+            invocations: InvocationCache::new(),
             discovery: DiscoverySchedule::new(),
             maintenance_interval_ms,
             enqueue_order: 1,
@@ -347,12 +347,12 @@ impl<const NODES: usize, const QUEUED: usize> GatewayCore<NODES, QUEUED> {
     }
 
     #[must_use]
-    pub const fn operations(&self) -> &OperationCache {
-        &self.operations
+    pub const fn invocations(&self) -> &InvocationCache {
+        &self.invocations
     }
 
-    pub const fn operations_mut(&mut self) -> &mut OperationCache {
-        &mut self.operations
+    pub const fn invocations_mut(&mut self) -> &mut InvocationCache {
+        &mut self.invocations
     }
 
     #[must_use]
@@ -511,7 +511,7 @@ impl<const NODES: usize, const QUEUED: usize> GatewayCore<NODES, QUEUED> {
             return Ok(FailureOutcome::Retained);
         }
         self.nodes[index] = None;
-        self.operations.clear_node(node);
+        self.invocations.clear_node(node);
         Ok(FailureOutcome::Evicted)
     }
 
@@ -578,8 +578,8 @@ impl<const NODES: usize, const QUEUED: usize> GatewayCore<NODES, QUEUED> {
 
     pub fn enqueue_checked(&mut self, request: ScheduledRequest) -> Result<(), Error> {
         let needed = motion_admission_capacity(&request.request);
-        if needed > 0 && !self.operations.has_capacity_for(needed) {
-            return Err(Error::OperationRegistryFull);
+        if needed > 0 && !self.invocations.has_capacity_for(needed) {
+            return Err(Error::InvocationRegistryFull);
         }
         self.enqueue(request)
     }
@@ -673,7 +673,7 @@ mod tests {
         NodeDescription {
             info: info(id),
             satellites: heapless::Vec::new(),
-            commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
+            operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
         }
     }
 
@@ -682,74 +682,74 @@ mod tests {
     }
 
     #[test]
-    fn operation_cache_events() {
+    fn invocation_cache_events() {
         let node = NodeId(566_114);
         let channel = ChannelId(1);
-        let operation = OperationId(42);
-        let mut cache = OperationCache::<2>::new();
-        cache.accepted(node, operation, channel, 10).unwrap();
+        let invocation = InvocationId(42);
+        let mut cache = InvocationCache::<2>::new();
+        cache.accepted(node, invocation, channel, 10).unwrap();
         assert!(cache.has_active(node));
         assert_eq!(
-            cache.status(node, operation),
-            Some(OperationSnapshot {
+            cache.status(node, invocation),
+            Some(InvocationSnapshot {
                 error: None,
                 cleanup_error: None,
-                id: operation,
+                id: invocation,
                 channel,
-                state: OperationState::Active
+                state: InvocationState::Active
             })
         );
-        cache.terminal(node, operation, channel, OperationState::Completed, 20);
+        cache.terminal(node, invocation, channel, InvocationState::Completed, 20);
         assert!(!cache.has_active(node));
-        assert_eq!(cache.status(node, operation).unwrap().state, OperationState::Completed);
+        assert_eq!(cache.status(node, invocation).unwrap().state, InvocationState::Completed);
     }
 
     #[test]
-    fn terminal_operations_operations() {
+    fn terminal_invocations_invocations() {
         let node = NodeId(566_114);
-        let mut cache = OperationCache::<2>::new();
-        cache.accepted(node, OperationId(1), ChannelId(1), 1).unwrap();
-        cache.accepted(node, OperationId(2), ChannelId(2), 2).unwrap();
-        cache.terminal(node, OperationId(1), ChannelId(1), OperationState::Completed, 3);
-        cache.accepted(node, OperationId(3), ChannelId(1), 4).unwrap();
-        assert!(cache.status(node, OperationId(1)).is_none());
-        assert!(cache.status(node, OperationId(2)).is_some());
-        assert!(cache.status(node, OperationId(3)).is_some());
+        let mut cache = InvocationCache::<2>::new();
+        cache.accepted(node, InvocationId(1), ChannelId(1), 1).unwrap();
+        cache.accepted(node, InvocationId(2), ChannelId(2), 2).unwrap();
+        cache.terminal(node, InvocationId(1), ChannelId(1), InvocationState::Completed, 3);
+        cache.accepted(node, InvocationId(3), ChannelId(1), 4).unwrap();
+        assert!(cache.status(node, InvocationId(1)).is_none());
+        assert!(cache.status(node, InvocationId(2)).is_some());
+        assert!(cache.status(node, InvocationId(3)).is_some());
     }
 
     #[test]
     fn capacity_pressure_active() {
         let node = NodeId(566_114);
-        let mut cache = OperationCache::<MAX_TRACKED_OPERATIONS>::new();
+        let mut cache = InvocationCache::<MAX_TRACKED_INVOCATIONS>::new();
 
         // The two channels a real sweep drives concurrently: accepted first
         // and never completed for the rest of this test.
-        let active_a = OperationId(1);
-        let active_b = OperationId(2);
+        let active_a = InvocationId(1);
+        let active_b = InvocationId(2);
         cache.accepted(node, active_a, ChannelId(1), 0).unwrap();
         cache.accepted(node, active_b, ChannelId(2), 0).unwrap();
 
         // Fill every remaining slot with terminal churn from "earlier
         // cycles", each stamped with a distinct `updated_ms` so eviction
         // order is meaningful.
-        for id in 3..=u32::try_from(MAX_TRACKED_OPERATIONS).unwrap() {
-            let operation = OperationId(id);
-            cache.accepted(node, operation, ChannelId(1), u64::from(id)).unwrap();
-            cache.terminal(node, operation, ChannelId(1), OperationState::Completed, u64::from(id));
+        for id in 3..=u32::try_from(MAX_TRACKED_INVOCATIONS).unwrap() {
+            let invocation = InvocationId(id);
+            cache.accepted(node, invocation, ChannelId(1), u64::from(id)).unwrap();
+            cache.terminal(node, invocation, ChannelId(1), InvocationState::Completed, u64::from(id));
         }
 
         // The cache is now completely full. Accepting far more than
         // capacity again must keep succeeding by evicting terminal
         // entries -- never the two still-Active ones, and never failing
         // with the registry full.
-        let next = u32::try_from(MAX_TRACKED_OPERATIONS).unwrap() + 1;
+        let next = u32::try_from(MAX_TRACKED_INVOCATIONS).unwrap() + 1;
         for id in next..next + 200 {
-            let operation = OperationId(id);
-            cache.accepted(node, operation, ChannelId(1), u64::from(id)).unwrap();
-            cache.terminal(node, operation, ChannelId(1), OperationState::Completed, u64::from(id));
+            let invocation = InvocationId(id);
+            cache.accepted(node, invocation, ChannelId(1), u64::from(id)).unwrap();
+            cache.terminal(node, invocation, ChannelId(1), InvocationState::Completed, u64::from(id));
 
-            assert_eq!(cache.status(node, active_a).unwrap().state, OperationState::Active, "operation {id} evicted an active entry");
-            assert_eq!(cache.status(node, active_b).unwrap().state, OperationState::Active, "operation {id} evicted an active entry");
+            assert_eq!(cache.status(node, active_a).unwrap().state, InvocationState::Active, "invocation {id} evicted an active entry");
+            assert_eq!(cache.status(node, active_b).unwrap().state, InvocationState::Active, "invocation {id} evicted an active entry");
         }
         assert!(cache.has_active(node));
     }
@@ -761,13 +761,13 @@ mod tests {
         coordinator.register(description(node.0), 0).unwrap();
 
         // Saturate every slot but one with still-active entries, leaving
-        // exactly one free -- enough for a single-operation admission, not
+        // exactly one free -- enough for a single-invocation admission, not
         // enough for MoveTogether's two.
-        for id in 1..u32::try_from(MAX_TRACKED_OPERATIONS).unwrap() {
-            coordinator.operations_mut().accepted(node, OperationId(id), ChannelId(1), 0).unwrap();
+        for id in 1..u32::try_from(MAX_TRACKED_INVOCATIONS).unwrap() {
+            coordinator.invocations_mut().accepted(node, InvocationId(id), ChannelId(1), 0).unwrap();
         }
-        assert!(coordinator.operations().has_capacity_for(1));
-        assert!(!coordinator.operations().has_capacity_for(2));
+        assert!(coordinator.invocations().has_capacity_for(1));
+        assert!(!coordinator.invocations().has_capacity_for(2));
 
         let move_together = ScheduledRequest::new(
             node,
@@ -778,14 +778,14 @@ mod tests {
         );
         assert_eq!(
             coordinator.enqueue_checked(move_together),
-            Err(Error::OperationRegistryFull),
+            Err(Error::InvocationRegistryFull),
             "a MoveTogether needing two slots must be refused with only one free"
         );
 
         // The node never sees this exchange at all: nothing was queued.
         assert!(coordinator.take_next(0).is_none(), "a refused admission must never reach the scheduling queue");
 
-        // A single-operation admission still fits in the one free slot.
+        // A single-invocation admission still fits in the one free slot.
         let move_to = ScheduledRequest::new(
             node,
             Request::Motion(motion::Request::MoveTo(motion::MoveTo {
@@ -887,7 +887,7 @@ mod tests {
                     id: EventId(9),
                     payload: helios_mesh_protocol::wire::EventPayload::Motion(motion::Event::Stopped {
                         channel: ChannelId(1),
-                        operation: OperationId(1),
+                        invocation: InvocationId(1),
                     }),
                 }),
                 5,
@@ -938,7 +938,7 @@ mod tests {
         let mut coordinator = GatewayCore::<2, 4>::new(30_000);
         coordinator.register(description(node.0), 0).unwrap();
         coordinator.observe_cursor(node, SessionId(42), EventId(7), 0).unwrap();
-        coordinator.operations_mut().accepted(node, OperationId(1), ChannelId(1), 0).unwrap();
+        coordinator.invocations_mut().accepted(node, InvocationId(1), ChannelId(1), 0).unwrap();
         // A prior failed exchange, still below the eviction threshold: a
         // heard broadcast reply is proof of life and should clear it.
         coordinator.observe_failure(node, 1).unwrap();
@@ -955,10 +955,10 @@ mod tests {
             "the event cursor must be untouched by a broadcast echo"
         );
         assert!(
-            coordinator.operations().status(node, OperationId(1)).is_some(),
-            "a broadcast echo from an already-registered node must not clear its tracked operations"
+            coordinator.invocations().status(node, InvocationId(1)).is_some(),
+            "a broadcast echo from an already-registered node must not clear its tracked invocations"
         );
-        assert!(coordinator.operations().has_active(node));
+        assert!(coordinator.invocations().has_active(node));
         assert_eq!(coordinator.node(node).unwrap().last_seen_ms, 2_000);
         assert_eq!(coordinator.node(node).unwrap().consecutive_failures, 0);
     }
@@ -1101,13 +1101,13 @@ mod tests {
     #[test]
     fn rapid_fire_evict() {
         // Simulates the real fast path this eviction bound must survive: an
-        // active tracked operation is re-polled roughly every 250ms under
+        // active tracked invocation is re-polled roughly every 250ms under
         // the INTERACTIVE policy's ~680ms failed-exchange budget, so the
         // failure count alone would cross the threshold within seconds.
         let node = NodeId(100_001);
         let mut coordinator = GatewayCore::<2, 4>::new(30_000);
         coordinator.register(description(node.0), 0).unwrap();
-        coordinator.operations_mut().accepted(node, OperationId(1), ChannelId(1), 0).unwrap();
+        coordinator.invocations_mut().accepted(node, InvocationId(1), ChannelId(1), 0).unwrap();
 
         let mut now_ms = 0;
         for _ in 0..50 {
@@ -1118,10 +1118,10 @@ mod tests {
         // 50 * 680ms is ~34s, far past the failure-count threshold but far
         // short of EVICTION_SILENCE_MS: the node stays registered, so a
         // caller still gets Unavailable (retryable) rather than a NotFound
-        // it can never recover from mid-operation.
+        // it can never recover from mid-invocation.
         assert!(now_ms < EVICTION_SILENCE_MS);
         assert!(coordinator.contains(node));
-        assert!(coordinator.operations().has_active(node));
+        assert!(coordinator.invocations().has_active(node));
     }
 
     #[test]
@@ -1157,7 +1157,7 @@ mod tests {
         let node = NodeId(100_001);
         let mut coordinator = GatewayCore::<2, 4>::new(MAINTENANCE_INTERVAL_MS);
         coordinator.register(description(node.0), 0).unwrap();
-        coordinator.operations_mut().accepted(node, OperationId(1), ChannelId(1), 0).unwrap();
+        coordinator.invocations_mut().accepted(node, InvocationId(1), ChannelId(1), 0).unwrap();
 
         let mut now_ms = 0;
         for _ in 0..CONSECUTIVE_FAILURE_EVICTION_THRESHOLD - 1 {
@@ -1170,8 +1170,8 @@ mod tests {
         assert_eq!(coordinator.observe_failure(node, now_ms).unwrap(), FailureOutcome::Evicted);
         assert!(!coordinator.contains(node));
         assert_eq!(coordinator.node_count(), 0);
-        assert!(coordinator.operations().status(node, OperationId(1)).is_none());
-        assert!(!coordinator.operations().has_active(node));
+        assert!(coordinator.invocations().status(node, InvocationId(1)).is_none());
+        assert!(!coordinator.invocations().has_active(node));
 
         // The freed identity is unregistered, not merely unreachable.
         assert_eq!(coordinator.observe_failure(node, now_ms), Err(Error::UnknownNode));
@@ -1186,49 +1186,49 @@ mod tests {
     #[test]
     fn freshly_accepted_reconciliation() {
         let node = NodeId(566_114);
-        let operation = OperationId(1);
+        let invocation = InvocationId(1);
         let mut coordinator = GatewayCore::<2, 4>::new(30_000);
-        coordinator.operations_mut().accepted(node, operation, ChannelId(1), 0).unwrap();
+        coordinator.invocations_mut().accepted(node, invocation, ChannelId(1), 0).unwrap();
 
-        assert_eq!(coordinator.operations().stale_active(node, RECONCILE_AFTER_MS - 1), None);
+        assert_eq!(coordinator.invocations().stale_active(node, RECONCILE_AFTER_MS - 1), None);
     }
 
     #[test]
-    fn operation_active_due() {
+    fn invocation_active_due() {
         let node = NodeId(566_114);
-        let operation = OperationId(1);
+        let invocation = InvocationId(1);
         let mut coordinator = GatewayCore::<2, 4>::new(30_000);
-        coordinator.operations_mut().accepted(node, operation, ChannelId(1), 0).unwrap();
+        coordinator.invocations_mut().accepted(node, invocation, ChannelId(1), 0).unwrap();
 
-        assert_eq!(coordinator.operations().stale_active(node, RECONCILE_AFTER_MS), Some(operation));
+        assert_eq!(coordinator.invocations().stale_active(node, RECONCILE_AFTER_MS), Some(invocation));
     }
 
     #[test]
-    fn reconciling_operation_clock() {
+    fn reconciling_invocation_clock() {
         let node = NodeId(566_114);
-        let operation = OperationId(1);
+        let invocation = InvocationId(1);
         let channel = ChannelId(1);
         let mut coordinator = GatewayCore::<2, 4>::new(30_000);
-        coordinator.operations_mut().accepted(node, operation, channel, 0).unwrap();
-        assert_eq!(coordinator.operations().stale_active(node, RECONCILE_AFTER_MS), Some(operation));
+        coordinator.invocations_mut().accepted(node, invocation, channel, 0).unwrap();
+        assert_eq!(coordinator.invocations().stale_active(node, RECONCILE_AFTER_MS), Some(invocation));
 
         // A reconciliation attempt -- successful or not -- that confirms
-        // the operation is still Active touches `updated_ms`, so it does
+        // the invocation is still Active touches `updated_ms`, so it does
         // not fire again on every single tick while genuinely still moving.
-        coordinator.operations_mut().accepted(node, operation, channel, RECONCILE_AFTER_MS).unwrap();
-        assert_eq!(coordinator.operations().stale_active(node, RECONCILE_AFTER_MS + 1), None);
-        assert_eq!(coordinator.operations().stale_active(node, RECONCILE_AFTER_MS + RECONCILE_AFTER_MS), Some(operation));
+        coordinator.invocations_mut().accepted(node, invocation, channel, RECONCILE_AFTER_MS).unwrap();
+        assert_eq!(coordinator.invocations().stale_active(node, RECONCILE_AFTER_MS + 1), None);
+        assert_eq!(coordinator.invocations().stale_active(node, RECONCILE_AFTER_MS + RECONCILE_AFTER_MS), Some(invocation));
     }
 
     #[test]
-    fn terminal_operation_never() {
+    fn terminal_invocation_never() {
         let node = NodeId(566_114);
-        let operation = OperationId(1);
+        let invocation = InvocationId(1);
         let channel = ChannelId(1);
         let mut coordinator = GatewayCore::<2, 4>::new(30_000);
-        coordinator.operations_mut().accepted(node, operation, channel, 0).unwrap();
-        coordinator.operations_mut().terminal(node, operation, channel, OperationState::Completed, 0);
+        coordinator.invocations_mut().accepted(node, invocation, channel, 0).unwrap();
+        coordinator.invocations_mut().terminal(node, invocation, channel, InvocationState::Completed, 0);
 
-        assert_eq!(coordinator.operations().stale_active(node, RECONCILE_AFTER_MS * 10), None);
+        assert_eq!(coordinator.invocations().stale_active(node, RECONCILE_AFTER_MS * 10), None);
     }
 }

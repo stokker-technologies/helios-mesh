@@ -39,6 +39,10 @@ from helios_mesh._native import Bootloader as Bootloader
 from helios_mesh._native import ChannelId as ChannelId
 from helios_mesh._native import DeviceSelector as DeviceSelector
 from helios_mesh._native import FirmwareVersion as FirmwareVersion
+from helios_mesh._native import Invocation as Invocation
+from helios_mesh._native import InvocationId as InvocationId
+from helios_mesh._native import InvocationSnapshot as InvocationSnapshot
+from helios_mesh._native import InvocationState as InvocationState
 from helios_mesh._native import JournalEntry as JournalEntry
 from helios_mesh._native import JournalEvent as JournalEvent
 from helios_mesh._native import JournalPage as JournalPage
@@ -49,10 +53,6 @@ from helios_mesh._native import NodeHandle as NodeHandle
 from helios_mesh._native import NodeId as NodeId
 from helios_mesh._native import NodeInfo as NodeInfo
 from helios_mesh._native import NodeStatus as NodeStatus
-from helios_mesh._native import Operation as Operation
-from helios_mesh._native import OperationId as OperationId
-from helios_mesh._native import OperationSnapshot as OperationSnapshot
-from helios_mesh._native import OperationState as OperationState
 from helios_mesh._native import RequestDiagnostics as RequestDiagnostics
 from helios_mesh._native import SatelliteName as SatelliteName
 from helios_mesh._native import SatelliteReport as SatelliteReport
@@ -75,6 +75,10 @@ __all__ = [
     "ChannelId",
     "DeviceSelector",
     "FirmwareVersion",
+    "Invocation",
+    "InvocationId",
+    "InvocationSnapshot",
+    "InvocationState",
     "JournalEntry",
     "JournalEvent",
     "JournalPage",
@@ -85,10 +89,6 @@ __all__ = [
     "NodeId",
     "NodeInfo",
     "NodeStatus",
-    "Operation",
-    "OperationId",
-    "OperationSnapshot",
-    "OperationState",
     "RequestDiagnostics",
     "SatelliteName",
     "SatelliteReport",

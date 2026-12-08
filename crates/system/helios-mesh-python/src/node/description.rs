@@ -147,10 +147,10 @@ impl PyNodeDescription {
         self.inner.satellites.iter().map(|satellite| PySatelliteReport { inner: *satellite }).collect()
     }
 
-    /// The paths of the commands this node serves, such as `motion/move-to`.
+    /// The names of the operations this node serves, such as `motion.move_to`.
     #[getter]
-    fn commands(&self) -> Vec<&'static str> {
-        self.inner.commands.iter().map(|command| command.path).collect()
+    fn operations(&self) -> Vec<&'static str> {
+        self.inner.operations.iter().map(|operation| operation.name).collect()
     }
 
     fn __repr__(&self) -> String {

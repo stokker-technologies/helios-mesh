@@ -240,7 +240,9 @@ mod tests {
 
     fn envelope_with_event(timing: helios_mesh_protocol::motion::Timing) -> Envelope {
         use helios_mesh_protocol::motion::{Event as MotionEvent, Target};
-        use helios_mesh_protocol::node::{AuxGpioMode, ChannelId, EventId, FIRMWARE_VERSION, NodeInfo, NodeStatus, OperationId, RequestId};
+        use helios_mesh_protocol::node::{
+            AuxGpioMode, ChannelId, EventId, FIRMWARE_VERSION, InvocationId, NodeInfo, NodeStatus, RequestId,
+        };
         use helios_mesh_protocol::wire::{Event, EventPayload, Response};
         let status = NodeStatus {
             info: NodeInfo {
@@ -263,7 +265,7 @@ mod tests {
                     id: EventId(63),
                     payload: EventPayload::Motion(MotionEvent::PositionReached {
                         channel: ChannelId(2),
-                        operation: OperationId(63),
+                        invocation: InvocationId(63),
                         requested: Target::Rotational { microdegrees: -45_000_000 },
                         actual: Target::Rotational { microdegrees: -45_000_000 },
                         timing,

@@ -21,7 +21,7 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use helios_mesh::node::{AuxGpioAccess, AuxGpioError, AuxGpioMode, Bootloader, OperationState, SatelliteName, SatelliteState};
+use helios_mesh::node::{AuxGpioAccess, AuxGpioError, AuxGpioMode, Bootloader, InvocationState, SatelliteName, SatelliteState};
 
 /* === Constants === */
 
@@ -62,7 +62,7 @@ unit_enum!(
 );
 
 unit_enum!(
-    PyOperationState, OperationState, "OperationState", "helios_mesh.node" {
+    PyInvocationState, InvocationState, "InvocationState", "helios_mesh.node" {
         Active => ACTIVE, "active";
         Completed => COMPLETED, "completed";
         Stopped => STOPPED, "stopped";
@@ -70,7 +70,7 @@ unit_enum!(
     }
     methods {
                 const fn is_terminal(&self) -> bool {
-            !matches!(self.inner, OperationState::Active)
+            !matches!(self.inner, InvocationState::Active)
         }
     }
 );
@@ -120,10 +120,10 @@ pub(crate) struct PyBootloader {
     pub(crate) inner: Bootloader,
 }
 
-#[pyclass(name = "OperationState", module = "helios_mesh.node", frozen, skip_from_py_object)]
+#[pyclass(name = "InvocationState", module = "helios_mesh.node", frozen, skip_from_py_object)]
 #[derive(Clone)]
-pub(crate) struct PyOperationState {
-    pub(crate) inner: OperationState,
+pub(crate) struct PyInvocationState {
+    pub(crate) inner: InvocationState,
 }
 
 #[pyclass(name = "SatelliteName", module = "helios_mesh.node", frozen, skip_from_py_object)]

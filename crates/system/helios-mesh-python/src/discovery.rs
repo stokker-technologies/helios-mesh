@@ -139,7 +139,7 @@ impl PySidecarNode {
     fn pulse_gpio<'py>(&self, py: Python<'py>, gpio: &PyAuxGpioId, duration: std::time::Duration) -> PyResult<Bound<'py, PyAny>> {
         let node = self.inner.clone();
         let gpio = gpio.inner;
-        awaitable(py, async move { node.pulse_gpio(gpio, duration).await.map(crate::node::PyOperation::wrap) })
+        awaitable(py, async move { node.pulse_gpio(gpio, duration).await.map(crate::node::PyInvocation::wrap) })
     }
 }
 

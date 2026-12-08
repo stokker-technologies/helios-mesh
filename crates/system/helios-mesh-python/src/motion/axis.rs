@@ -23,7 +23,7 @@ use pyo3::prelude::*;
 // Local Imports
 use super::PyDescription;
 use crate::node::PyChannelId;
-use crate::node::PyOperation;
+use crate::node::PyInvocation;
 use crate::runtime::awaitable;
 
 /* === Constants === */
@@ -67,29 +67,29 @@ impl PyAxis {
     #[pyo3(signature = (degrees, *, speed = None, acceleration = None))]
     fn turn<'py>(&self, py: Python<'py>, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> PyResult<Bound<'py, PyAny>> {
         let axis = self.inner.clone();
-        awaitable(py, async move { axis.turn(degrees, speed, acceleration).await.map(crate::node::PyOperationSnapshot::wrap) })
+        awaitable(py, async move { axis.turn(degrees, speed, acceleration).await.map(crate::node::PyInvocationSnapshot::wrap) })
     }
 
     #[pyo3(signature = (degrees, *, speed = None, acceleration = None))]
     fn move_to<'py>(&self, py: Python<'py>, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> PyResult<Bound<'py, PyAny>> {
         let axis = self.inner.clone();
-        awaitable(py, async move { axis.move_to(degrees, speed, acceleration).await.map(crate::node::PyOperationSnapshot::wrap) })
+        awaitable(py, async move { axis.move_to(degrees, speed, acceleration).await.map(crate::node::PyInvocationSnapshot::wrap) })
     }
 
     fn zero<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let axis = self.inner.clone();
-        awaitable(py, async move { axis.zero().await.map(crate::node::PyOperationSnapshot::wrap) })
+        awaitable(py, async move { axis.zero().await.map(crate::node::PyInvocationSnapshot::wrap) })
     }
 
     fn stop<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let axis = self.inner.clone();
-        awaitable(py, async move { axis.stop().await.map(crate::node::PyOperationSnapshot::wrap) })
+        awaitable(py, async move { axis.stop().await.map(crate::node::PyInvocationSnapshot::wrap) })
     }
 
     #[pyo3(signature = (degrees, *, speed = None, acceleration = None))]
     fn start_turn<'py>(&self, py: Python<'py>, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> PyResult<Bound<'py, PyAny>> {
         let axis = self.inner.clone();
-        awaitable(py, async move { axis.start_turn(degrees, speed, acceleration).await.map(PyOperation::wrap) })
+        awaitable(py, async move { axis.start_turn(degrees, speed, acceleration).await.map(PyInvocation::wrap) })
     }
 
     #[pyo3(signature = (degrees, *, speed = None, acceleration = None))]
@@ -97,17 +97,17 @@ impl PyAxis {
         &self, py: Python<'py>, degrees: f64, speed: Option<u16>, acceleration: Option<u16>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let axis = self.inner.clone();
-        awaitable(py, async move { axis.start_move_to(degrees, speed, acceleration).await.map(PyOperation::wrap) })
+        awaitable(py, async move { axis.start_move_to(degrees, speed, acceleration).await.map(PyInvocation::wrap) })
     }
 
     fn start_zero<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let axis = self.inner.clone();
-        awaitable(py, async move { axis.start_zero().await.map(PyOperation::wrap) })
+        awaitable(py, async move { axis.start_zero().await.map(PyInvocation::wrap) })
     }
 
     fn start_stop<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let axis = self.inner.clone();
-        awaitable(py, async move { axis.start_stop().await.map(PyOperation::wrap) })
+        awaitable(py, async move { axis.start_stop().await.map(PyInvocation::wrap) })
     }
 
     fn __repr__(&self) -> String {

@@ -118,7 +118,7 @@ pub(crate) async fn move_to(node: &NodeHandle, channel: u8, degrees: f64, relati
     let guard = helios_mesh::RotatorNode::from_handle(node.clone()).await?.axes(Some(&[ChannelId(channel)])).await?;
     let axis = &guard.axes()[0];
     let snapshot = if relative { axis.turn(degrees, None, None).await } else { axis.move_to(degrees, None, None).await }?;
-    println!("node={:06} channel={} operation={} state={:?}", node.id().0, channel, snapshot.id.0, snapshot.state);
+    println!("node={:06} channel={} invocation={} state={:?}", node.id().0, channel, snapshot.id.0, snapshot.state);
     Ok(())
 }
 

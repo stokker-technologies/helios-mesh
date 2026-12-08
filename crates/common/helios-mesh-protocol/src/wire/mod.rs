@@ -13,11 +13,11 @@
 
 #[macro_use]
 mod conversion;
-pub mod command;
 pub mod gateway;
 pub mod mesh;
 pub mod motion;
 pub mod node;
+pub mod operation;
 
 /* === Re-Exports === */
 
@@ -73,7 +73,7 @@ pub struct Event {
 
 /* === Enums === */
 
-// Requests, Responses And Event Payloads Encode As A Stable One-Byte Identifier And A Body; See `command`.
+// Requests, Responses And Event Payloads Encode As A Stable One-Byte Identifier And A Body; See `operation`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Request {
     Node(node::Request),

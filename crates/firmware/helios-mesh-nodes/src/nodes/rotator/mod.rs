@@ -31,7 +31,7 @@ use {embassy_executor::Spawner, helios_mesh::BootReport, helios_mesh::SatelliteN
 // Local Imports
 use helios_mesh::Diagnostics;
 use helios_mesh::motor;
-use helios_mesh::{Channel, Context, Node, NodeType, OperationId, RequestError as Error};
+use helios_mesh::{Channel, Context, InvocationId, Node, NodeType, RequestError as Error};
 use helios_mesh::{ChannelId, JournalEvent, motion};
 use jobs::{Home, Jobs, Stop, Turn};
 
@@ -93,11 +93,11 @@ impl MotorChannel {
         }
     }
 
-    async fn completion(&mut self, operation: OperationId, timeout: Duration) -> Result<(), Error> {
+    async fn completion(&mut self, invocation: InvocationId, timeout: Duration) -> Result<(), Error> {
         let completion = with_timeout(timeout, async {
             loop {
                 let completion = self.completions.receive().await;
-                if completion.operation == operation {
+                if completion.invocation == invocation {
                     break completion;
                 }
             }
@@ -111,7 +111,7 @@ impl MotorChannel {
                 if let Some(diagnostics) = self.diagnostics {
                     diagnostics.record(JournalEvent::MotionCompleted {
                         channel: self.channel,
-                        operation,
+                        invocation,
                         requested: motion::Target::Rotational { microdegrees: requested_microdegrees },
                         actual: motion::Target::Rotational { microdegrees: self.position },
                         timing: completion.timing,
@@ -123,7 +123,7 @@ impl MotorChannel {
                 if let Some(diagnostics) = self.diagnostics {
                     diagnostics.record(JournalEvent::MotionStopped {
                         channel: self.channel,
-                        operation,
+                        invocation,
                         interrupted,
                     });
                 }
@@ -139,7 +139,7 @@ impl MotorChannel {
     async fn settle_after_cancel(&mut self) -> Result<(), Error> {
         let already_faulted = self.faulted;
         self.faulted = true;
-        let stop = OperationId(0);
+        let stop = InvocationId(0);
         self.motor.try_stop(stop).map_err(|_| Error::Busy)?;
         self.completion(stop, Duration::from_secs(30)).await?;
         self.faulted = already_faulted;
@@ -200,9 +200,9 @@ impl Rotator {
     ) -> Result<helios_mesh::MotionAccepted, Error> {
         let index = self.index(channel)?;
         let target = self.channel(index).try_resources()?.validate(requested, settings)?;
-        let operation = self.channel(index).submit(Turn { requested, settings, start, active: None })?;
-        record_admission(cx, channel, operation.id(), target);
-        Ok(helios_mesh::MotionAccepted { operation: operation.id() })
+        let invocation = self.channel(index).submit(Turn { requested, settings, start, active: None })?;
+        record_admission(cx, channel, invocation.id(), target);
+        Ok(helios_mesh::MotionAccepted { invocation: invocation.id() })
     }
 }
 
@@ -290,8 +290,8 @@ impl Node for Rotator {
         if self.channel(index).try_resources()?.configuration.is_none() {
             return Err(Error::Conflict);
         }
-        let operation = self.channel(index).submit(Home { active: false })?;
-        Ok(helios_mesh::MotionAccepted { operation: operation.id() })
+        let invocation = self.channel(index).submit(Home { active: false })?;
+        Ok(helios_mesh::MotionAccepted { invocation: invocation.id() })
     }
 
     #[helios_mesh::route]
@@ -303,8 +303,8 @@ impl Node for Rotator {
     async fn stop(&mut self, _cx: &mut Context<'_, Self>, request: motion::Stop) -> Result<helios_mesh::MotionAccepted, Error> {
         let index = self.index(request.channel)?;
         self.channel(index).cancel_all();
-        let operation = self.channel(index).submit(Stop { active: false })?;
-        Ok(helios_mesh::MotionAccepted { operation: operation.id() })
+        let invocation = self.channel(index).submit(Stop { active: false })?;
+        Ok(helios_mesh::MotionAccepted { invocation: invocation.id() })
     }
 
     #[helios_mesh::route]
@@ -330,20 +330,20 @@ impl Node for Rotator {
             self.channel(index).try_resources()?.validate(Requested::Absolute(microdegrees), movement.settings)?;
             self.channel(index).can_submit()?;
         }
-        let mut operations = heapless::Vec::new();
+        let mut invocations = heapless::Vec::new();
         for (index, movement) in request.moves.iter().enumerate() {
             let motion::Target::Rotational { microdegrees } = movement.target else { unreachable!() };
             let target = self.channel(index).try_resources()?.validate(Requested::Absolute(microdegrees), movement.settings)?;
-            let operation = self.channel(index).submit(Turn {
+            let invocation = self.channel(index).submit(Turn {
                 requested: Requested::Absolute(microdegrees),
                 settings: movement.settings,
                 start,
                 active: None,
             })?;
-            record_admission(cx, movement.channel, operation.id(), target);
-            let _ = operations.push(operation.id());
+            record_admission(cx, movement.channel, invocation.id(), target);
+            let _ = invocations.push(invocation.id());
         }
-        Ok(helios_mesh::MotionAcceptedTogether { operations })
+        Ok(helios_mesh::MotionAcceptedTogether { invocations })
     }
 }
 
@@ -351,13 +351,13 @@ impl Node for Rotator {
 
 /* === Private Functions === */
 
-fn record_admission(cx: &Context<'_, Rotator>, channel: ChannelId, operation: OperationId, microdegrees: i32) {
+fn record_admission(cx: &Context<'_, Rotator>, channel: ChannelId, invocation: InvocationId, microdegrees: i32) {
     if let (Some(helios_mesh::Origin::Lora { peer, .. }), Some(request_id)) = (cx.origin(), cx.request_id()) {
         cx.diagnostics().record(JournalEvent::MotionAccepted {
             peer,
             request_id,
             channel,
-            operation,
+            invocation,
             target: motion::Target::Rotational { microdegrees },
         });
     }
@@ -391,10 +391,10 @@ mod tests {
 
     #[test]
     fn routes_list_motion() {
-        let paths: std::vec::Vec<_> = Rotator::ROUTES.iter().map(|command| command.path).collect();
+        let paths: std::vec::Vec<_> = Rotator::ROUTES.iter().map(|command| command.name).collect();
         assert_eq!(
             paths,
-            ["motion/move-to", "motion/move-relative", "motion/move-together", "motion/stop", "motion/set-home", "motion/configure"]
+            ["motion.move_to", "motion.move_relative", "motion.move_together", "motion.stop", "motion.set_home", "motion.configure"]
         );
     }
 
@@ -407,7 +407,7 @@ mod tests {
             channel.configuration = Some(configuration());
             channel.homed = true;
             let handle = std::boxed::Box::leak(std::boxed::Box::new(ChannelStorage::<Jobs, MotorChannel>::new(1, Some(channel)))).channel();
-            let operation = handle
+            let invocation = handle
                 .submit(Turn {
                     requested: Requested::Absolute(90_000_000),
                     settings: motion::Settings::default(),
@@ -415,17 +415,17 @@ mod tests {
                     active: None,
                 })
                 .unwrap();
-            let id = operation.id();
+            let id = invocation.id();
             let mut future = pin!(handle.run());
             let mut cx = TaskContext::from_waker(Waker::noop());
             assert_eq!(future.as_mut().poll(&mut cx), Poll::Pending);
             assert!(matches!(commands.try_receive(), Ok(motor::Command::Move(_))));
             handle.cancel(id).unwrap();
             assert_eq!(future.as_mut().poll(&mut cx), Poll::Pending);
-            assert!(matches!(commands.try_receive(), Ok(motor::Command::Stop { operation: OperationId(0) })));
+            assert!(matches!(commands.try_receive(), Ok(motor::Command::Stop { invocation: InvocationId(0) })));
             completions
                 .try_send(motor::Completion {
-                    operation: id,
+                    invocation: id,
                     outcome: motor::Outcome::Reached { requested_microdegrees: 90_000_000 },
                     position_microdegrees: 90_000_000,
                     timing: motion::Timing::default(),
@@ -435,7 +435,7 @@ mod tests {
             assert!(handle.try_resources().is_err());
             completions
                 .try_send(motor::Completion {
-                    operation: OperationId(0),
+                    invocation: InvocationId(0),
                     outcome: if failed_stop { motor::Outcome::Failed } else { motor::Outcome::Stopped { interrupted: Some(id) } },
                     position_microdegrees: 45_000_000,
                     timing: motion::Timing::default(),
@@ -514,18 +514,18 @@ mod tests {
         assert!(!views[1].is_available());
         assert!(views.iter().all(helios_mesh::ChannelRef::is_idle));
 
-        let operation = flag.submit(SetFlag).unwrap();
+        let invocation = flag.submit(SetFlag).unwrap();
         assert_eq!(views[0].queued(), 1);
         assert!(!views[0].is_idle());
-        assert_eq!(views[0].status(operation.id()), Some(helios_mesh::JobStatus::Queued));
+        assert_eq!(views[0].status(invocation.id()), Some(helios_mesh::JobStatus::Queued));
         views[0].cancel_all();
         assert_eq!(views[0].queued(), 0);
         assert!(views[0].is_idle());
         assert!(!*flag.try_resources().unwrap());
         drop(views);
-        assert_eq!(node.operation_status(operation.id()).unwrap().channel, ChannelId(1));
-        node.cancel_operation(operation.id()).unwrap();
-        assert_eq!(node.cancel_operation(OperationId(u32::MAX)), Err(Error::NotFound));
+        assert_eq!(node.invocation_status(invocation.id()).unwrap().channel, ChannelId(1));
+        node.cancel_invocation(invocation.id()).unwrap();
+        assert_eq!(node.cancel_invocation(InvocationId(u32::MAX)), Err(Error::NotFound));
 
         assert_eq!(crate::nodes::gateway::Gateway.channels().count(), 0);
     }
@@ -546,15 +546,15 @@ mod tests {
             channel_2: channel(2),
         };
         for (index, channel) in node.motor_channels().into_iter().enumerate() {
-            let operation = channel.submit(Jobs::Home(Home { active: false })).unwrap();
-            let snapshot = node.operation_status(operation.id()).unwrap();
+            let invocation = channel.submit(Jobs::Home(Home { active: false })).unwrap();
+            let snapshot = node.invocation_status(invocation.id()).unwrap();
             assert_eq!(snapshot.channel, CHANNELS[index]);
-            node.cancel_operation(operation.id()).unwrap();
+            node.cancel_invocation(invocation.id()).unwrap();
             let mut worker = pin!(channel.run());
             let mut cx = TaskContext::from_waker(Waker::noop());
             assert_eq!(worker.as_mut().poll(&mut cx), Poll::Pending);
-            assert_eq!(node.operation_status(operation.id()).unwrap().state, helios_mesh::OperationState::Stopped);
+            assert_eq!(node.invocation_status(invocation.id()).unwrap().state, helios_mesh::InvocationState::Stopped);
         }
-        assert_eq!(node.cancel_operation(OperationId(u32::MAX)), Err(Error::NotFound));
+        assert_eq!(node.cancel_invocation(InvocationId(u32::MAX)), Err(Error::NotFound));
     }
 }

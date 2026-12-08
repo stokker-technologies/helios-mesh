@@ -33,6 +33,11 @@ from helios_mesh._native import GatewayNode as GatewayNode
 from helios_mesh._native import HeliosMeshError as HeliosMeshError
 from helios_mesh._native import InvalidArgumentError as InvalidArgumentError
 from helios_mesh._native import InvalidInputError as InvalidInputError
+from helios_mesh._native import Invocation as Invocation
+from helios_mesh._native import InvocationFailedError as InvocationFailedError
+from helios_mesh._native import InvocationSnapshot as InvocationSnapshot
+from helios_mesh._native import InvocationState as InvocationState
+from helios_mesh._native import InvocationStoppedError as InvocationStoppedError
 from helios_mesh._native import NodeDescription as NodeDescription
 from helios_mesh._native import NodeHandle as NodeHandle
 from helios_mesh._native import NodeId as NodeId
@@ -41,11 +46,6 @@ from helios_mesh._native import NodeStatus as NodeStatus
 from helios_mesh._native import NodeType as NodeType
 from helios_mesh._native import NodeUnreachableError as NodeUnreachableError
 from helios_mesh._native import NotFoundError as NotFoundError
-from helios_mesh._native import Operation as Operation
-from helios_mesh._native import OperationFailedError as OperationFailedError
-from helios_mesh._native import OperationSnapshot as OperationSnapshot
-from helios_mesh._native import OperationState as OperationState
-from helios_mesh._native import OperationStoppedError as OperationStoppedError
 from helios_mesh._native import ProtocolMismatchError as ProtocolMismatchError
 from helios_mesh._native import RotatorNode as RotatorNode
 from helios_mesh._native import SidecarNode as SidecarNode
@@ -81,6 +81,11 @@ __all__ = [
     "HeliosMeshError",
     "InvalidArgumentError",
     "InvalidInputError",
+    "Invocation",
+    "InvocationFailedError",
+    "InvocationSnapshot",
+    "InvocationState",
+    "InvocationStoppedError",
     "NodeDescription",
     "NodeHandle",
     "NodeId",
@@ -89,11 +94,6 @@ __all__ = [
     "NodeType",
     "NodeUnreachableError",
     "NotFoundError",
-    "Operation",
-    "OperationFailedError",
-    "OperationSnapshot",
-    "OperationState",
-    "OperationStoppedError",
     "ProtocolMismatchError",
     "RotatorNode",
     "SidecarNode",

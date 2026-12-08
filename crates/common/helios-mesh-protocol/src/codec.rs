@@ -25,7 +25,7 @@ use serde::Deserialize;
 use crate::{
     error::Error,
     node::{NodeId, RequestId},
-    wire::{PROTOCOL_VERSION, Request, RequestEnvelope, ResponseEnvelope, command},
+    wire::{PROTOCOL_VERSION, Request, RequestEnvelope, ResponseEnvelope, operation},
 };
 
 /* === Constants === */
@@ -77,7 +77,7 @@ pub fn decode_request(buffer: &mut [u8]) -> Result<RequestEnvelope, CodecError> 
     postcard::from_bytes_cobs(buffer).map_err(|_| CodecError::InvalidFrame)
 }
 
-/// Decodes the frozen header first, so a frame from another version or for an unknown command still gets an answer.
+/// Decodes the frozen header first, so a frame from another version or for an unknown operation still gets an answer.
 pub fn decode_request_frame(buffer: &mut [u8]) -> Result<RequestFrame, CodecError> {
     let length = cobs::decode_in_place(buffer).map_err(|_| CodecError::InvalidFrame)?;
     let (header, body) = postcard::take_from_bytes::<RequestHeader>(&buffer[..length]).map_err(|_| CodecError::InvalidFrame)?;
@@ -98,8 +98,8 @@ pub fn decode_body(version: u8, body: &[u8]) -> Result<Request, Error> {
         return Err(Error::UnsupportedVersion);
     }
     match body.first() {
-        Some(&id) if command::is_known_command(id) => postcard::from_bytes(body).map_err(|_| Error::InvalidInput),
-        Some(_) => Err(Error::UnknownCommand),
+        Some(&id) if operation::is_known_operation(id) => postcard::from_bytes(body).map_err(|_| Error::InvalidInput),
+        Some(_) => Err(Error::UnknownOperation),
         None => Err(Error::InvalidInput),
     }
 }
@@ -247,7 +247,7 @@ mod tests {
             version: PROTOCOL_VERSION,
             request_id: request.request_id,
             response: crate::node::Response::AuxGpioPulseScheduled {
-                operation: crate::node::OperationId(1),
+                invocation: crate::node::InvocationId(1),
                 gpio: AuxGpioId(2),
                 duration_ms: 60_000,
             }
