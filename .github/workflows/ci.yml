@@ -8,6 +8,11 @@ run-name: CI / Validation
   workflow_dispatch: {}
 permissions:
   contents: read
+env:
+  MISE_LOCKED: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -20,12 +25,17 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
-    - id: impact
-      uses: ./.github/actions/plan-impact
+        persist-credentials: false
+    - uses: ./.github/actions/setup
       with:
-        plan: '{"dependencies":{"check":[],"build_product":[],"build_tests":[],"generated":["build_product"],"package":["build_product"],"test":["build_product","build_tests"]},"rules":[{"include":["docs/.*",".*\\.md"],"exclude":[],"jobs":["check"]}]}'
-        target: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
-        scope: ${{ github.event_name == 'push' && 'build' || '' }}
+        platform: unix
+    - id: impact
+      run: mise run ci:impact
+      env:
+        IMPACT_TARGET: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        IMPACT_SCOPE: ${{ github.event_name == 'push' && 'build' || '' }}
+    env:
+      MISE_ENABLE_TOOLS: python,uv
     outputs:
       jobs: ${{ steps.impact.outputs.jobs }}
   check:
@@ -104,7 +114,13 @@ jobs:
     - test
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-    - name: Require Selected Jobs
-      run: python .github/actions/plan-impact/gate.py
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup
+      with:
+        platform: unix
+    - run: mise run ci:required
       env:
         RESULTS: ${{ toJSON(needs) }}
+    env:
+      MISE_ENABLE_TOOLS: python,uv

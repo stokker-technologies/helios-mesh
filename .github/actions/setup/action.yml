@@ -17,6 +17,10 @@ inputs:
     description: Tools
     required: false
     default: ""
+  prepare-arguments:
+    description: Arguments for Project Preparation
+    required: false
+    default: ""
   cache-backend:
     description: Cache-backend
     required: false
@@ -25,10 +29,6 @@ inputs:
     description: Cache-mode
     required: false
     default: ""
-  free-disk:
-    description: Remove unused preinstalled toolchains on GitHub-hosted Linux runners before heavy builds
-    required: false
-    default: "false"
 outputs:
   bench_baselines-path:
     description: Resolved bench_baselines path
@@ -105,18 +105,17 @@ outputs:
 runs:
   using: composite
   steps:
+  - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+    with:
+      python-version: '3.13'
   - shell: python
-    run: |-
-      import os, runpy
-      runpy.run_path(os.path.join(os.environ['GITHUB_ACTION_PATH'], 'run.py'), run_name='__main__')
+    run: import runpy; runpy.run_path('tools/python/src/helios_mesh_tools/ci/native.py', run_name='__main__')
     id: native
     env:
       SETUP_PLATFORM: ${{ inputs.platform }}
       CACHE_PLAN: ${{ inputs.caches }}
-      SETUP_BOOTSTRAP: ${{ inputs.bootstrap }}
       COMPILER_CACHE_BACKEND: ${{ inputs.cache-backend }}
       COMPILER_CACHE_MODE: ${{ inputs.cache-mode }}
-      FREE_RUNNER_DISK: ${{ inputs.free-disk }}
   - id: bench_baselines
     name: Cache / bench-baselines
     if: steps.native.outputs.bench_baselines-path != ''
@@ -192,3 +191,15 @@ runs:
       install_args: ${{ inputs.tools }}
       cache: false
       mise_dir: ${{ env.MISE_DATA_DIR }}
+  - name: Prepare Native Project Prerequisites
+    shell: bash
+    run: mise run ci:bootstrap
+    env:
+      SETUP_BOOTSTRAP: ${{ inputs.bootstrap }}
+  - name: Prepare Project
+    shell: bash
+    run: |
+      read -r -a prepare_arguments <<< "$PREPARE_ARGUMENTS"
+      mise run prepare -- "${prepare_arguments[@]}"
+    env:
+      PREPARE_ARGUMENTS: ${{ inputs.prepare-arguments }}

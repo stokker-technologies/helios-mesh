@@ -1,3 +1,10 @@
+# ***
+#
+# Helios Mesh
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# ***
 """Prepare Native Tools And Stable Toolchain Roots Before Mise."""
 
 # === Imports === #
@@ -11,7 +18,6 @@ import http.client
 import json
 import os
 import random
-import re
 import runpy
 import shlex
 import shutil
@@ -33,7 +39,8 @@ from pathlib import Path
 
 # === Constants === #
 
-spawn_flags = runpy.run_path(str(Path(__file__).resolve().parents[1] / "process.py"))["spawn_flags"]
+# Mise Has Not Installed the Tools Package Yet, So Load the Shared Process Policy by Path.
+spawn_flags = runpy.run_path(str(Path(__file__).resolve().parents[1] / "process/__init__.py"))["spawn_flags"]
 
 ZSTD_URL = "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-v1.5.7-win64.zip"
 ZSTD_SHA256 = "acb4e8111511749dc7a3ebedca9b04190e37a17afeb73f55d4425dbf0b90fad9"
@@ -42,15 +49,6 @@ MISE_SHA256 = "07a552fd755664057bc58cd4fabb8a9fedde77d6b68fcbc81b23714ac0ca034a"
 DOWNLOAD_ATTEMPTS = 6
 DOWNLOAD_TIMEOUT = 120
 EXPORTED = {}
-# Preinstalled GitHub-Hosted Linux Toolchains No Job Uses; Heavy Builds Reclaim Their Space.
-UNUSED_RUNNER_PATHS = (
-    "/usr/local/lib/android",
-    "/usr/share/dotnet",
-    "/opt/ghc",
-    "/usr/local/.ghcup",
-    "/opt/hostedtoolcache/CodeQL",
-    "/usr/share/swift",
-)
 
 # === Types === #
 
@@ -309,7 +307,7 @@ def unix():
     if atomic:
         missing |= not atomic_available()
     if missing:
-        elevate = [] if os.geteuid() == 0 else ["sudo", "-n"]
+        elevate = [] if getattr(os, "geteuid", lambda: 0)() == 0 else ["sudo", "-n"]
         if shutil.which("apt-get"):
             packages = (
                 ["tar", "zstd", "unzip", "zip"]
@@ -333,26 +331,6 @@ def unix():
         raise RuntimeError("GNU tar is required")
 
 
-def free_disk():
-    """Report And Reclaim Root Disk Space On A GitHub-Hosted Linux Runner."""
-
-    def available():
-        return shutil.disk_usage("/").free / 2**30
-
-    before, started = available(), time.monotonic()
-    elevate = [] if os.geteuid() == 0 else ["sudo", "-n"]
-    paths = [str(path) for pattern in UNUSED_RUNNER_PATHS for path in sorted(Path("/").glob(pattern.lstrip("/")))]
-    if paths:
-        subprocess.run([*elevate, "rm", "-rf", *paths], check=True, creationflags=spawn_flags())
-    if shutil.which("docker"):
-        subprocess.run(["docker", "image", "prune", "--all", "--force"], check=True, stdout=sys.stderr, creationflags=spawn_flags())
-    print(
-        f"Free Disk: {before:.1f} GiB Before, {available():.1f} GiB After, In {time.monotonic() - started:.1f} s",
-        file=sys.stderr,
-        flush=True,
-    )
-
-
 def atomic_available():
     if shutil.which("ldconfig"):
         result = subprocess.run(["ldconfig", "-p"], check=False, capture_output=True, text=True, creationflags=spawn_flags())
@@ -365,8 +343,9 @@ def atomic_available():
 def rustup():
     # Mise Reuses The Existing Rustup Installation Instead Of Bootstrapping A Competing One.
     proxies = Path(os.environ["CARGO_HOME"]) / "bin"
-    if not (proxies / ("rustup.exe" if os.name == "nt" else "rustup")).is_file() and shutil.which("rustup"):
-        existing = Path(shutil.which("rustup")).resolve()
+    located = shutil.which("rustup")
+    if not (proxies / ("rustup.exe" if os.name == "nt" else "rustup")).is_file() and located:
+        existing = Path(located).resolve()
         proxies.mkdir(parents=True, exist_ok=True)
         for name in ("rustup", "cargo", "rustc", "rustdoc", "rustfmt", "cargo-clippy", "clippy-driver"):
             filename = name + (".exe" if os.name == "nt" else "")
@@ -377,20 +356,6 @@ def rustup():
     if rustup.is_file() and not (Path(os.environ["RUSTUP_HOME"]) / "settings.toml").is_file():
         subprocess.run([str(rustup), "set", "profile", "default"], check=True, stdout=sys.stderr, creationflags=spawn_flags())
     export({"PATH": os.pathsep.join([str(proxies), os.environ["PATH"]])})
-
-
-def glab(version):
-    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is None:
-        raise ValueError("GitLab CLI bootstrap requires an exact version")
-    # This Explicit CI Tool Is Outside The Project Lock; Project Installs Remain Locked.
-    subprocess.run(
-        ["mise", "install", "--yes", f"glab@{version}"],
-        env=os.environ | {"MISE_LOCKED": "0", "MISE_ENABLE_TOOLS": "glab"},
-        stdout=sys.stderr,
-        creationflags=spawn_flags(),
-        check=True,
-    )
-    export({"MISE_GLAB_VERSION": version})
 
 
 def cache_plan(caches, environment):
@@ -418,11 +383,7 @@ def main():
     )
     parser.add_argument("--roots-only", action="store_true")
     parser.add_argument("--emit-shell", action="store_true")
-    parser.add_argument("--glab-version")
     options = parser.parse_args()
-    if options.glab_version:
-        glab(options.glab_version)
-        return
     workspace = Path.cwd()
     if options.platform == "windows":
         temporary_root(workspace)
@@ -443,17 +404,9 @@ def main():
                         stream.write(f"{name}-{field}<<CACHE_VALUE\n{value}\nCACHE_VALUE\n")
     if options.roots_only:
         return
-    hosted = os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and options.platform == "unix"
-    if os.environ.get("FREE_RUNNER_DISK") == "true" and hosted:
-        with group("Free Runner Disk"):
-            free_disk()
     with group("Native Prerequisites"):
         windows(workspace) if options.platform == "windows" else unix()
     subprocess.run(["zstd", "--version"], check=True, stdout=sys.stderr, creationflags=spawn_flags())
-    with group("Project Bootstrap"):
-        shell = ["pwsh", "-NoProfile", "-NonInteractive", "-Command"] if os.name == "nt" else ["bash", "-eo", "pipefail", "-c"]
-        for command in json.loads(os.environ.get("SETUP_BOOTSTRAP", "[]")):
-            subprocess.run([*shell, command], check=True, stdout=sys.stderr, creationflags=spawn_flags())
 
 
 # === Private Functions === #

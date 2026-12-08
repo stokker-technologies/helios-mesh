@@ -17,6 +17,9 @@ name: Release
 permissions:
   contents: read
 env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
   PROFILE: release
   MISE_LOCKED: '1'
   CARGO_INCREMENTAL: '0'
@@ -38,8 +41,6 @@ jobs:
       SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache
       SCCACHE_CACHE_SIZE: 8G
     steps:
-    - name: Configure Checkout Git
-      run: git config --global core.longpaths true
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
@@ -55,33 +56,36 @@ jobs:
         cache-backend: disk
         cache-mode: READ_WRITE
         bootstrap: '[]'
-        free-disk: 'true'
     - run: mise run release:prepare
       env:
         RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-    - run: mise exec -- uv run --locked --project tools/python python -m helios_mesh_tools.release.run review
+    - run: mise run ci:release-review
       env:
         RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit != 'true'
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit
+        != 'true' && steps.setup.outputs.mise-path != ''
       with:
-        key: ${{ steps.setup.outputs.mise-cache-primary-key }}
         path: ${{ steps.setup.outputs.mise-path }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.cargo_downloads-cache-hit != 'true'
+        key: ${{ steps.setup.outputs.mise-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.cargo_downloads-cache-hit
+        != 'true' && steps.setup.outputs.cargo_downloads-path != ''
       with:
-        key: ${{ steps.setup.outputs.cargo_downloads-cache-primary-key }}
         path: ${{ steps.setup.outputs.cargo_downloads-path }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.uv-cache-hit != 'true'
+        key: ${{ steps.setup.outputs.cargo_downloads-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.uv-cache-hit
+        != 'true' && steps.setup.outputs.uv-path != ''
       with:
-        key: ${{ steps.setup.outputs.uv-cache-primary-key }}
         path: ${{ steps.setup.outputs.uv-path }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.sccache-cache-hit != 'true'
+        key: ${{ steps.setup.outputs.uv-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.sccache-cache-hit
+        != 'true' && steps.setup.outputs.sccache-path != ''
       with:
-        key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
         path: ${{ steps.setup.outputs.sccache-path }}
+        key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
     environment: release
     permissions:
       contents: write
@@ -99,8 +103,6 @@ jobs:
       SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache
       SCCACHE_CACHE_SIZE: 8G
     steps:
-    - name: Configure Checkout Git
-      run: git config --global core.longpaths true
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
@@ -116,35 +118,38 @@ jobs:
         cache-backend: disk
         cache-mode: READ_WRITE
         bootstrap: '[]'
-        free-disk: 'true'
     - id: review
-      uses: ./.github/actions/review-release
-      with:
-        required: 'true'
-        release: 'true'
-        packages: '["package-rust-PROFILE-unix", "package-rust-PROFILE-windows", "package-python-PROFILE-unix", "package-python-PROFILE-windows"]'
+      run: mise run ci:review
       env:
         GH_TOKEN: ${{ github.token }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit != 'true'
+        REVIEW_REQUIRED: 'true'
+        REVIEW_RELEASE: 'true'
+        REVIEW_PACKAGES: '["package-PROFILE-rust-unix", "package-PROFILE-rust-windows", "package-PROFILE-python-unix", "package-PROFILE-python-windows"]'
+        REVIEW_BUILDS: '[]'
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit
+        != 'true' && steps.setup.outputs.mise-path != ''
       with:
-        key: ${{ steps.setup.outputs.mise-cache-primary-key }}
         path: ${{ steps.setup.outputs.mise-path }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.cargo_downloads-cache-hit != 'true'
+        key: ${{ steps.setup.outputs.mise-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.cargo_downloads-cache-hit
+        != 'true' && steps.setup.outputs.cargo_downloads-path != ''
       with:
-        key: ${{ steps.setup.outputs.cargo_downloads-cache-primary-key }}
         path: ${{ steps.setup.outputs.cargo_downloads-path }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.uv-cache-hit != 'true'
+        key: ${{ steps.setup.outputs.cargo_downloads-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.uv-cache-hit
+        != 'true' && steps.setup.outputs.uv-path != ''
       with:
-        key: ${{ steps.setup.outputs.uv-cache-primary-key }}
         path: ${{ steps.setup.outputs.uv-path }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.sccache-cache-hit != 'true'
+        key: ${{ steps.setup.outputs.uv-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.sccache-cache-hit
+        != 'true' && steps.setup.outputs.sccache-path != ''
       with:
-        key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
         path: ${{ steps.setup.outputs.sccache-path }}
+        key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
     permissions:
       contents: read
       pull-requests: read
@@ -184,8 +189,6 @@ jobs:
       SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache
       SCCACHE_CACHE_SIZE: 8G
     steps:
-    - name: Configure Checkout Git
-      run: git config --global core.longpaths true
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
@@ -201,9 +204,8 @@ jobs:
         cache-backend: disk
         cache-mode: READ_WRITE
         bootstrap: '[]'
-        free-disk: 'true'
     - name: Verify Exact Commit CI
-      run: mise exec -- uv run --locked --project tools/python python .github/actions/review-release/checks.py
+      run: mise run ci:green
       env:
         GH_TOKEN: ${{ github.token }}
         RELEASE_TARGET_SHA: ${{ github.sha }}
@@ -216,26 +218,30 @@ jobs:
         CARGO_REGISTRY_TOKEN: ${{ env.CARGO_REGISTRY_TOKEN != '' && env.CARGO_REGISTRY_TOKEN || steps.crates.outputs.token }}
         GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         GITHUB_TOKEN: ${{ github.token }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit != 'true'
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit
+        != 'true' && steps.setup.outputs.mise-path != ''
       with:
-        key: ${{ steps.setup.outputs.mise-cache-primary-key }}
         path: ${{ steps.setup.outputs.mise-path }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.cargo_downloads-cache-hit != 'true'
+        key: ${{ steps.setup.outputs.mise-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.cargo_downloads-cache-hit
+        != 'true' && steps.setup.outputs.cargo_downloads-path != ''
       with:
-        key: ${{ steps.setup.outputs.cargo_downloads-cache-primary-key }}
         path: ${{ steps.setup.outputs.cargo_downloads-path }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.uv-cache-hit != 'true'
+        key: ${{ steps.setup.outputs.cargo_downloads-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.uv-cache-hit
+        != 'true' && steps.setup.outputs.uv-path != ''
       with:
-        key: ${{ steps.setup.outputs.uv-cache-primary-key }}
         path: ${{ steps.setup.outputs.uv-path }}
-    - uses: ./.github/actions/save-caches
-      if: success() && github.event_name != 'pull_request' && steps.setup.outputs.sccache-cache-hit != 'true'
+        key: ${{ steps.setup.outputs.uv-cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.sccache-cache-hit
+        != 'true' && steps.setup.outputs.sccache-path != ''
       with:
-        key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
         path: ${{ steps.setup.outputs.sccache-path }}
+        key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
     environment: release
     permissions:
       contents: write
@@ -296,22 +302,22 @@ jobs:
         bootstrap: '[]'
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: package-python-${{ env.PROFILE }}-unix
+        name: package-${{ env.PROFILE }}-python-unix
         path: target/ci
         run-id: ${{ needs.review.outputs.run }}
         github-token: ${{ github.token }}
     - name: Extract Output
-      run: mise exec -- uv run --locked --project tools/python python -m helios_mesh_tools.ci.artifacts extract --archive target/ci/package-python-${{
-        env.PROFILE }}-unix.tar.zst --profile ${{ env.PROFILE }}
+      run: mise run ci:artifacts -- extract --archive target/ci/package-${{
+        env.PROFILE }}-python-unix.tar.zst --profile ${{ env.PROFILE }}
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        name: package-python-${{ env.PROFILE }}-windows
+        name: package-${{ env.PROFILE }}-python-windows
         path: target/ci
         run-id: ${{ needs.review.outputs.run }}
         github-token: ${{ github.token }}
     - name: Extract Output
-      run: mise exec -- uv run --locked --project tools/python python -m helios_mesh_tools.ci.artifacts extract --archive target/ci/package-python-${{
-        env.PROFILE }}-windows.tar.zst --profile ${{ env.PROFILE }}
+      run: mise run ci:artifacts -- extract --archive target/ci/package-${{
+        env.PROFILE }}-python-windows.tar.zst --profile ${{ env.PROFILE }}
     - run: mise run release:publish:python
   verify:
     name: Release / Verify

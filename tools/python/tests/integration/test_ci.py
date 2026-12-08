@@ -11,10 +11,10 @@
 # === Imports === #
 
 # Standard Library Imports
+import argparse
 import copy
 import json
 import os
-import runpy
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +22,7 @@ from unittest.mock import patch
 # Third Party Imports
 
 # Local Imports
+from helios_mesh_tools.ci import impact, required, tasks
 from helios_mesh_tools.ci import nightly
 from helios_mesh_tools.package import product
 
@@ -40,13 +41,13 @@ ROOT = Path(__file__).resolve().parents[4]
 
 class ImpactTests(unittest.TestCase):
     def test_scope_keeps_only_quick_checks_and_product(self):
-        action = runpy.run_path(str(ROOT / ".github/actions/plan-impact/run.py"))
+        action = vars(impact)
         selected = {"check", "build_product", "build_tests", "test", "package"}
-        self.assertEqual(action["scope"]({}, selected, "build"), {"check", "build_product"})
-        self.assertEqual(action["scope"]({}, selected), selected)
+        self.assertEqual(action["scope"](selected, "build"), {"check", "build_product"})
+        self.assertEqual(action["scope"](selected), selected)
 
     def test_selected_jobs_cannot_silently_skip(self):
-        action = runpy.run_path(str(ROOT / ".github/actions/plan-impact/gate.py"))
+        action = vars(required)
         results = {
             "impact": {"result": "success", "outputs": {"jobs": json.dumps(["check", "build_product"])}},
             "check": {"result": "success"},
@@ -62,6 +63,51 @@ class ImpactTests(unittest.TestCase):
         del results["build_product"]
         with self.assertRaises(ValueError):
             action["validate"](results)
+
+
+class TaskSelectionTests(unittest.TestCase):
+    def select(self, *arguments: str) -> list[list[str]]:
+        parser = argparse.Namespace(
+            language=None,
+            layer=None,
+            profile="dev",
+            artifact="product",
+            check=False,
+            coverage=False,
+            extended=False,
+            compatibility=False,
+            hardware_unknown=False,
+        )
+        options = vars(parser)
+        operation, *rest = arguments
+        for argument in rest:
+            key, _, value = argument.removeprefix("--").partition("=")
+            options[key.replace("-", "_")] = value or True
+        return tasks.plan(operation, argparse.Namespace(**options))
+
+    def test_every_language_and_layer_by_default(self):
+        self.assertEqual(
+            self.select("test"),
+            [
+                ["test:python:acceptance", "--profile", "dev"],
+                ["test:python:integration", "--profile", "dev"],
+                ["test:rust:acceptance", "--profile", "dev"],
+                ["test:rust:integration", "--profile", "dev"],
+                ["test:rust:unit", "--profile", "dev"],
+            ],
+        )
+
+    def test_layer_skips_languages_without_it(self):
+        self.assertEqual(self.select("test", "--layer=unit"), [["test:rust:unit", "--profile", "dev"]])
+        with self.assertRaises(ValueError):
+            self.select("test", "--language=python", "--layer=unit")
+
+    def test_selections_reach_hidden_steps(self):
+        self.assertEqual(
+            self.select("format", "--check"), [["format:toml", "--check"], ["format:rust", "--check"], ["format:python", "--check"]]
+        )
+        self.assertEqual(self.select("build", "--profile=release", "--artifact=tests"), [["build:rust:tests", "--profile", "release"]])
+        self.assertEqual(self.select("check", "--language=repository"), [["check:repository"]])
 
 
 class WheelInventoryTests(unittest.TestCase):

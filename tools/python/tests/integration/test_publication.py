@@ -18,7 +18,6 @@ import hashlib
 import io
 import json
 import os
-import runpy
 import subprocess
 import tempfile
 import unittest
@@ -29,6 +28,7 @@ from unittest.mock import patch
 
 # Third Party Imports
 # Local Imports
+from helios_mesh_tools.ci import nightly_freshness
 from helios_mesh_tools import policy
 from helios_mesh_tools.release import nightly, registry
 
@@ -50,7 +50,7 @@ LATER = "c" * 40
 
 class FreshnessTests(unittest.TestCase):
     def test_only_a_complete_published_current_nightly_is_fresh(self):
-        action = runpy.run_path(str(ROOT / ".github/actions/nightly-freshness/run.py"))
+        action = vars(nightly_freshness)
         release: dict = {
             "draft": False,
             "prerelease": True,
@@ -78,7 +78,7 @@ class FreshnessTests(unittest.TestCase):
         self.assertFalse(action["fresh"](mismatched, NEW, NEW))
 
     def test_missing_release_builds_and_api_errors_fail(self):
-        action = runpy.run_path(str(ROOT / ".github/actions/nightly-freshness/run.py"))
+        action = vars(nightly_freshness)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         output = Path(temporary.name) / "output"
@@ -94,7 +94,7 @@ class FreshnessTests(unittest.TestCase):
             action["main"]()
 
     def test_stale_release_builds_without_querying_queued_runs(self):
-        action = runpy.run_path(str(ROOT / ".github/actions/nightly-freshness/run.py"))
+        action = vars(nightly_freshness)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         output = Path(temporary.name) / "output"
