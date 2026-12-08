@@ -22,6 +22,7 @@ pub(crate) use connection::EXTENDED_TIMEOUT;
 #[cfg(any(test, feature = "testing"))]
 pub use connection::MAX_IN_FLIGHT;
 pub use connection::{Connection, DEFAULT_TIMEOUT};
+pub(crate) use device::touch_bootloader;
 pub use device::{UsbDevice, usb_devices};
 
 /* === Imports === */

@@ -24,7 +24,7 @@ use tokio_serial::{SerialPortInfo, SerialPortType};
 use crate::{Error, Result};
 use helios_mesh_protocol::{
     node::NodeId,
-    usb::{PRODUCT_ID, PRODUCT_PREFIX, VENDOR_ID},
+    usb::{BOOTLOADER_TOUCH_BAUD, PRODUCT_ID, PRODUCT_PREFIX, VENDOR_ID},
 };
 
 /* === Constants === */
@@ -55,6 +55,16 @@ pub struct UsbDevice {
 pub fn usb_devices() -> Result<Vec<UsbDevice>> {
     let ports = tokio_serial::available_ports().map_err(|error| Error::Device(error.to_string()))?;
     Ok(ports.iter().filter_map(device_from_port).collect())
+}
+
+/// Opens and closes the port at the maintenance contract's touch rate, which boards since contract v1 answer by
+/// entering the USB bootloader without speaking the wire protocol.
+pub(crate) async fn touch_bootloader(port: &str) -> Result<()> {
+    let owned = port.to_owned();
+    tokio::task::spawn_blocking(move || tokio_serial::new(&owned, BOOTLOADER_TOUCH_BAUD).open().map(drop))
+        .await
+        .map_err(|error| Error::Device(format!("bootloader touch on {port}: task failed: {error}")))?
+        .map_err(|error| Error::Device(format!("bootloader touch on {port}: {error}")))
 }
 
 /* === Private Functions === */

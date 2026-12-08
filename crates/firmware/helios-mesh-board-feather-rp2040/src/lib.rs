@@ -31,6 +31,9 @@ mod board;
 mod display;
 
 #[cfg(target_arch = "arm")]
+mod maintenance;
+
+#[cfg(target_arch = "arm")]
 mod pad_plan;
 
 #[cfg(target_arch = "arm")]

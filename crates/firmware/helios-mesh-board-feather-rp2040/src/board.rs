@@ -44,6 +44,7 @@ use static_cell::StaticCell;
 use crate::{
     display::{OledResources, TftResources},
     hardware::ValidatedHardware,
+    maintenance,
     pad_plan::{I2cPads, PadPlan, SpiPads},
     platform::Platform,
     radio::Interface,
@@ -145,6 +146,7 @@ impl Board {
     #[allow(clippy::too_many_lines, reason = "explicit physical construction order is safety-critical")]
     #[expect(clippy::unused_async_trait_impl, reason = "Keep hardware initialization lazy within the asynchronous board boot sequence.")]
     pub async fn start(spawner: Spawner, product: &'static str, hardware: ValidatedHardware) -> Self {
+        maintenance::check_double_reset();
         let peripherals = embassy_rp::init(embassy_rp::config::Config::default());
 
         let (spi_pads, i2c_pads, mut header) = PadPlan::quiesce(
@@ -185,9 +187,10 @@ impl Board {
         let pixel = PioWs2812::new(&mut common, sm0, peripherals.DMA_CH0, Irqs, peripherals.PIN_4, &program);
         spawner.spawn(defmt::unwrap!(status_led::run(pixel, led_listener)));
         spawner.spawn(defmt::unwrap!(restart::run(peripherals.WATCHDOG, &RESTART_REQUESTS)));
+        spawner.spawn(defmt::unwrap!(maintenance::disarm_double_reset()));
 
         let driver = Driver::new(peripherals.USB, Irqs);
-        let (device, usb) = usb::build(driver, identity.node, product);
+        let (device, usb) = usb::build(driver, identity.node, product, &RESTART_REQUESTS);
         spawner.spawn(defmt::unwrap!(usb::device_task(device)));
 
         let mut radio_config = SpiConfig::default();

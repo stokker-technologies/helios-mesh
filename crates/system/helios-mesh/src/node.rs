@@ -401,6 +401,16 @@ impl Operation {
 
 /* === Public Functions === */
 
+/// Asks the selected USB node to enter its bootloader through maintenance contract v1, without the wire protocol.
+///
+/// Boards flashed before the contract ignore the touch, so callers fall back to a protocol restart when no
+/// bootloader appears.
+pub async fn touch_bootloader(selector: DeviceSelector) -> Result<UsbDevice> {
+    let device = select_device(usb_devices()?, &selector)?;
+    crate::transport::touch_bootloader(&device.port).await?;
+    Ok(device)
+}
+
 /* === Private Functions === */
 
 fn select_device(mut devices: Vec<UsbDevice>, selector: &DeviceSelector) -> Result<UsbDevice> {

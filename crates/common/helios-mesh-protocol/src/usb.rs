@@ -32,6 +32,12 @@ pub const MANUFACTURER: &str = "Helios";
 pub const PRODUCT_PREFIX: &str = "Helios Node Mesh";
 pub const MAX_PRODUCT: usize = PRODUCT_PREFIX.len() + 1 + MAX_NODE_LABEL;
 
+// Maintenance Contract v1 Is Frozen Independently Of The Wire Protocol Version.
+pub const MAINTENANCE_CONTRACT: u8 = 1;
+
+// Setting The CDC Line Coding To This Rate Enters The USB Bootloader (Arduino And Pico SDK Convention).
+pub const BOOTLOADER_TOUCH_BAUD: u32 = 1200;
+
 /* === Macros === */
 
 /* === Type Aliases === */
@@ -60,6 +66,12 @@ pub fn product(label: &str) -> heapless::String<MAX_PRODUCT> {
     product
 }
 
+/// Whether a CDC `SET_LINE_CODING` payload requests the USB bootloader.
+#[must_use]
+pub fn requests_bootloader(line_coding: &[u8]) -> bool {
+    line_coding.get(..4).and_then(|rate| rate.try_into().ok()).map(u32::from_le_bytes) == Some(BOOTLOADER_TOUCH_BAUD)
+}
+
 /* === Private Functions === */
 
 /* === Tests === */
@@ -67,6 +79,20 @@ pub fn product(label: &str) -> heapless::String<MAX_PRODUCT> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maintenance_contract_frozen() {
+        assert_eq!(MAINTENANCE_CONTRACT, 1);
+        assert_eq!(BOOTLOADER_TOUCH_BAUD, 1200);
+        assert_eq!((VENDOR_ID, PRODUCT_ID), (0xC0DE, 0x484E));
+    }
+
+    #[test]
+    fn bootloader_touch_line_coding() {
+        assert!(requests_bootloader(&[0xB0, 0x04, 0, 0, 0, 0, 8]));
+        assert!(!requests_bootloader(&[0x00, 0xC2, 0x01, 0, 0, 0, 8]));
+        assert!(!requests_bootloader(&[0xB0, 0x04]));
+    }
 
     #[test]
     fn product_string_name() {

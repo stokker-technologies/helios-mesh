@@ -57,7 +57,7 @@ pub use gateway::{GatewayNode, NODE_PAGE_SIZE, NodePage, NodeTarget};
 pub use motion::{AxesGuard, Axis, StepperConfig};
 
 #[cfg(feature = "host")]
-pub use node::{DeviceSelector, NodeHandle, Operation};
+pub use node::{DeviceSelector, NodeHandle, Operation, touch_bootloader};
 
 #[cfg(feature = "host")]
 pub use transport::{UsbDevice, usb_devices};
