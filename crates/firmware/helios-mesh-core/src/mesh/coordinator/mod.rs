@@ -682,7 +682,8 @@ fn observe_operation_response(
             }
             saturated.then(|| Error::Busy.into())
         }
-        (Request::Node(wire_node::Request::OperationStatus(_)), Response::Node(wire_node::Response::OperationStatus(status))) => {
+        (Request::Node(wire_node::Request::CancelOperation(_)), Response::Node(wire_node::Response::OperationCancelled(status)))
+        | (Request::Node(wire_node::Request::OperationStatus(_)), Response::Node(wire_node::Response::OperationStatus(status))) => {
             // Already-real information from the node itself (its true
             // current state), forwarded unchanged either way: whether the
             // cache can retain it only affects whether the *next* poll is a
@@ -760,6 +761,8 @@ mod tests {
             },
 
             satellites: heapless::Vec::new(),
+
+            commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
         }
     }
 
@@ -814,6 +817,8 @@ mod tests {
             },
 
             satellites: heapless::Vec::new(),
+
+            commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
         };
 
         assert_eq!(

@@ -318,7 +318,8 @@ impl NodeHandle {
 }
 
 impl Operation {
-    pub async fn cancel(&self) -> Result<()> {
+    /// Requests cancellation and returns the operation as cancellation left it; await `settled` for its final state.
+    pub async fn cancel(&self) -> Result<OperationSnapshot> {
         self.node.request(node::CancelOperation { operation: self.id }).await
     }
 
@@ -461,7 +462,11 @@ mod tests {
     fn description(coordinator: bool) -> NodeDescription {
         let mut info = testing::info(NodeId(0));
         info.node_type = if coordinator { crate::NodeType::Gateway } else { crate::NodeType::Sidecar };
-        NodeDescription { info, satellites: heapless::Vec::new() }
+        NodeDescription {
+            info,
+            satellites: heapless::Vec::new(),
+            commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
+        }
     }
 
     #[test]

@@ -76,6 +76,7 @@ fn describe_response(_descriptions: &[Description]) -> Response {
     node::Response::Description(node::NodeDescription {
         info: testing::info(NODE),
         satellites: heapless::Vec::new(),
+        commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
     })
     .into()
 }

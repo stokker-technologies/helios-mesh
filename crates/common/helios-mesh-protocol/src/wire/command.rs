@@ -7,11 +7,11 @@
  * ***
  */
 
-// Stable wire identifiers for endpoints, responses, events and errors.
+// Stable wire identifiers for commands, responses, events and errors.
 //
 // Every value that crosses the wire starts with a one-byte identifier that is never reused. A schema change to
-// anything an endpoint carries gives that endpoint a new identifier, so unchanged endpoints keep working across
-// firmware versions, and a receiver answers an identifier it does not know with `Error::UnknownEndpoint`.
+// anything an command carries gives that command a new identifier, so unchanged commands keep working across
+// firmware versions, and a receiver answers an identifier it does not know with `Error::UnknownCommand`.
 
 /* === Modules === */
 
@@ -39,21 +39,30 @@ const RESPONSE_ERROR: u8 = 0x7F;
 
 /* === Macros === */
 
-macro_rules! endpoints {
+macro_rules! commands {
     ($($group:ident($module:ident)::$variant:ident = $id:literal, $path:literal, usb: $usb:literal, mesh: $mesh:literal, write: $write:literal;)*) => {
-        /// Every request endpoint, in identifier order.
-        pub const ENDPOINTS: &[Endpoint] = &[$(Endpoint { id: $id, path: $path, usb: $usb, mesh: $mesh, write: $write }),*];
+        /// Every request command, in identifier order.
+        pub const COMMANDS: &[Command] = &[$(Command { id: $id, path: $path, usb: $usb, mesh: $mesh, write: $write }),*];
+
+        $(
+            impl CommandBody for $module::$variant {
+                const COMMAND: &'static Command = match Command::find($id) {
+                    Some(command) => command,
+                    None => panic!("every command body has a table entry"),
+                };
+            }
+        )*
 
         impl Request {
-            /// The stable endpoint this request addresses.
+            /// The stable command this request addresses.
             #[must_use]
-            pub const fn endpoint(&self) -> &'static Endpoint {
+            pub const fn command(&self) -> &'static Command {
                 // Exhaustive, so a request variant without an identifier fails to compile.
                 let id = match self {
                     $(Self::$group($module::Request::$variant(_)) => $id,)*
                 };
-                match Endpoint::find(id) {
-                    Some(endpoint) => endpoint,
+                match Command::find(id) {
+                    Some(command) => command,
                     None => panic!("every request variant has a table entry"),
                 }
             }
@@ -67,9 +76,9 @@ macro_rules! endpoints {
             }
         }
 
-        tagged_deserialize!(Request, "a request endpoint", |id, seq| match id {
+        tagged_deserialize!(Request, "a request command", |id, seq| match id {
             $($id => Ok(Request::$group($module::Request::$variant(body(&mut seq)?))),)*
-            _ => Err(de::Error::custom("unknown endpoint")),
+            _ => Err(de::Error::custom("unknown command")),
         });
     };
 }
@@ -108,9 +117,9 @@ macro_rules! tagged_deserialize {
 
 /* === Structs === */
 
-/// A request endpoint: its frozen identifier, path and access rules.
+/// A request command: its frozen identifier, path and access rules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Endpoint {
+pub struct Command {
     pub id: u8,
 
     pub path: &'static str,
@@ -122,19 +131,28 @@ pub struct Endpoint {
     pub write: bool,
 }
 
+/// The commands a node serves, one bit per identifier below [`CommandSet::LIMIT`].
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+pub struct CommandSet([u8; 16]);
+
 /* === Enums === */
 
 /* === Traits === */
 
+/// A request body addressed by exactly one command.
+pub trait CommandBody {
+    const COMMAND: &'static Command;
+}
+
 /* === Implementations === */
 
-impl Endpoint {
+impl Command {
     #[must_use]
     pub const fn find(id: u8) -> Option<&'static Self> {
         let mut index = 0;
-        while index < ENDPOINTS.len() {
-            if ENDPOINTS[index].id == id {
-                return Some(&ENDPOINTS[index]);
+        while index < COMMANDS.len() {
+            if COMMANDS[index].id == id {
+                return Some(&COMMANDS[index]);
             }
             index += 1;
         }
@@ -142,7 +160,41 @@ impl Endpoint {
     }
 }
 
-endpoints! {
+impl CommandSet {
+    pub const EMPTY: Self = Self([0; 16]);
+
+    /// Command identifiers stay below this so every command fits the set `node/describe` carries.
+    pub const LIMIT: u8 = 0x80;
+
+    #[must_use]
+    pub const fn with(mut self, command: &Command) -> Self {
+        assert!(command.id < Self::LIMIT, "command identifiers stay below CommandSet::LIMIT");
+        self.0[(command.id / 8) as usize] |= 1 << (command.id % 8);
+        self
+    }
+
+    #[must_use]
+    pub const fn union(mut self, other: Self) -> Self {
+        let mut index = 0;
+        while index < self.0.len() {
+            self.0[index] |= other.0[index];
+            index += 1;
+        }
+        self
+    }
+
+    #[must_use]
+    pub const fn contains(&self, command: &Command) -> bool {
+        command.id < Self::LIMIT && self.0[(command.id / 8) as usize] & (1 << (command.id % 8)) != 0
+    }
+
+    /// The known commands in this set; identifiers this build does not define are skipped.
+    pub fn iter(&self) -> impl Iterator<Item = &'static Command> + '_ {
+        COMMANDS.iter().filter(|command| self.contains(command))
+    }
+}
+
+commands! {
     Node(node)::Describe = 0x01, "node/describe", usb: true, mesh: true, write: false;
     Node(node)::Status = 0x02, "node/status", usb: true, mesh: true, write: false;
     Node(node)::Identify = 0x03, "node/identify", usb: true, mesh: true, write: false;
@@ -173,7 +225,7 @@ impl Serialize for Response {
             Self::Node(N::Diagnostics(body)) => tagged(serializer, 0x04, body),
             Self::Node(N::Journal(body)) => tagged(serializer, 0x05, body),
             Self::Node(N::OperationStatus(body)) => tagged(serializer, 0x06, body),
-            Self::Node(N::OperationCancelled) => tagged(serializer, 0x07, &()),
+            Self::Node(N::OperationCancelled(body)) => tagged(serializer, 0x07, body),
             Self::Node(N::AuxGpioConfigured { gpio, mode }) => tagged(serializer, 0x08, &(gpio, mode)),
             Self::Node(N::AuxGpioPulseScheduled { operation, gpio, duration_ms }) => {
                 tagged(serializer, 0x09, &(operation, gpio, duration_ms))
@@ -198,7 +250,7 @@ tagged_deserialize!(Response, "a response", |id, seq| {
         0x04 => N::Diagnostics(body(&mut seq)?).into(),
         0x05 => N::Journal(body(&mut seq)?).into(),
         0x06 => N::OperationStatus(body(&mut seq)?).into(),
-        0x07 => N::OperationCancelled.into(),
+        0x07 => N::OperationCancelled(body(&mut seq)?).into(),
         0x08 => {
             let (gpio, mode) = body(&mut seq)?;
             N::AuxGpioConfigured { gpio, mode }.into()
@@ -305,7 +357,7 @@ impl Serialize for Error {
             Self::Unavailable => tagged(serializer, 0x09, &()),
             Self::UnsupportedVersion => tagged(serializer, 0x0A, &()),
             Self::DuplicateRequestConflict => tagged(serializer, 0x0B, &()),
-            Self::UnknownEndpoint => tagged(serializer, 0x0C, &()),
+            Self::UnknownCommand => tagged(serializer, 0x0C, &()),
             Self::Unknown { code } => tagged(serializer, *code, &()),
         }
     }
@@ -327,7 +379,7 @@ tagged_deserialize!(Error, "an error", |code, seq| {
         0x09 => Error::Unavailable,
         0x0A => Error::UnsupportedVersion,
         0x0B => Error::DuplicateRequestConflict,
-        0x0C => Error::UnknownEndpoint,
+        0x0C => Error::UnknownCommand,
         // An Error Closes Its Frame, So A Newer Code's Payload Is Left Unread.
         code => Error::Unknown { code },
     })
@@ -335,10 +387,10 @@ tagged_deserialize!(Error, "an error", |code, seq| {
 
 /* === Public Functions === */
 
-/// Whether a request frame body starting with this byte names a known endpoint.
+/// Whether a request frame body starting with this byte names a known command.
 #[must_use]
-pub const fn is_known_endpoint(id: u8) -> bool {
-    Endpoint::find(id).is_some()
+pub const fn is_known_command(id: u8) -> bool {
+    Command::find(id).is_some()
 }
 
 /* === Private Functions === */
@@ -374,9 +426,9 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_table_frozen() {
-        let ids: std::vec::Vec<_> = ENDPOINTS.iter().map(|endpoint| (endpoint.id, endpoint.path)).collect();
-        // Identifiers are never reused or renumbered; append new endpoints with fresh identifiers.
+    fn command_table_frozen() {
+        let ids: std::vec::Vec<_> = COMMANDS.iter().map(|command| (command.id, command.path)).collect();
+        // Identifiers are never reused or renumbered; append new commands with fresh identifiers.
         assert_eq!(
             ids,
             [
@@ -400,15 +452,15 @@ mod tests {
                 (0x35, "motion/configure"),
             ]
         );
-        assert_eq!(ENDPOINTS.iter().map(|endpoint| endpoint.id).collect::<BTreeSet<_>>().len(), ENDPOINTS.len());
-        assert!(ENDPOINTS.iter().all(|endpoint| endpoint.id < 0x80 && endpoint.id != RESPONSE_ERROR));
+        assert_eq!(COMMANDS.iter().map(|command| command.id).collect::<BTreeSet<_>>().len(), COMMANDS.len());
+        assert!(COMMANDS.iter().all(|command| command.id < 0x80 && command.id != RESPONSE_ERROR));
     }
 
     #[test]
-    fn requests_lead_with_endpoint() {
+    fn requests_lead_with_command() {
         let describe: Request = node::Describe.into();
         assert_eq!(encode(&describe), [0x01]);
-        assert_eq!(describe.endpoint().path, "node/describe");
+        assert_eq!(describe.command().path, "node/describe");
         let read: Request = node::ReadJournal { after_sequence: 5 }.into();
         assert_eq!(encode(&read)[0], 0x05);
         assert_eq!(postcard::from_bytes::<Request>(&encode(&read)).unwrap(), read);
@@ -428,14 +480,14 @@ mod tests {
     }
 
     #[test]
-    fn unknown_endpoint_keeps_request_id() {
+    fn unknown_command_keeps_request_id() {
         let mut frame = cobs_frame(&[PROTOCOL_VERSION, 0x09, 0x00, 0x7E, 0x01, 0x02]);
         let header = RequestHeader {
             version: PROTOCOL_VERSION,
             request_id: RequestId(9),
             destination: NodeId(0),
         };
-        assert_eq!(decode_request_frame(&mut frame), Ok(RequestFrame::Rejected { header, error: Error::UnknownEndpoint }));
+        assert_eq!(decode_request_frame(&mut frame), Ok(RequestFrame::Rejected { header, error: Error::UnknownCommand }));
 
         let mut malformed = cobs_frame(&[PROTOCOL_VERSION, 0x09, 0x00, 0x08]);
         assert_eq!(decode_request_frame(&mut malformed), Ok(RequestFrame::Rejected { header, error: Error::InvalidInput }));
@@ -446,8 +498,8 @@ mod tests {
     }
 
     #[test]
-    fn mesh_unknown_endpoint_rejected() {
-        // Header, `Message::Request`, acknowledgment fields, then endpoint 0x7E.
+    fn mesh_unknown_command_rejected() {
+        // Header, `Message::Request`, acknowledgment fields, then command 0x7E.
         let packet = [PROTOCOL_VERSION, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x7E];
         let header = mesh::Header {
             version: PROTOCOL_VERSION,
@@ -456,7 +508,7 @@ mod tests {
             destination: NodeId(3),
             request_id: RequestId(4),
         };
-        assert_eq!(mesh::decode_frame(&packet), Ok(mesh::Frame::Rejected { header, error: Error::UnknownEndpoint }));
+        assert_eq!(mesh::decode_frame(&packet), Ok(mesh::Frame::Rejected { header, error: Error::UnknownCommand }));
     }
 
     #[test]
@@ -484,7 +536,15 @@ mod tests {
 
     #[test]
     fn responses_roundtrip() {
-        let responses: [Response; 4] = [
+        let responses: [Response; 5] = [
+            node::Response::OperationCancelled(node::OperationSnapshot {
+                id: OperationId(5),
+                channel: node::ChannelId(1),
+                state: node::OperationState::Stopped,
+                error: None,
+                cleanup_error: None,
+            })
+            .into(),
             node::Response::AuxGpioPulseScheduled {
                 operation: OperationId(1),
                 gpio: AuxGpioId(2),
@@ -498,6 +558,19 @@ mod tests {
         for response in responses {
             assert_eq!(postcard::from_bytes::<Response>(&encode(&response)).unwrap(), response);
         }
+    }
+
+    #[test]
+    fn command_set_frozen() {
+        let set = CommandSet::EMPTY.with(node::Describe::COMMAND).with(motion::MoveTo::COMMAND);
+        // One Bit Per Identifier, Least Significant First, Always Sixteen Bytes.
+        let mut expected = [0; 16];
+        expected[0] = 0b10;
+        expected[6] = 0b1;
+        assert_eq!(encode(&set), expected);
+        assert!(set.contains(node::Describe::COMMAND) && !set.contains(node::Status::COMMAND));
+        assert_eq!(set.iter().map(|command| command.path).collect::<std::vec::Vec<_>>(), ["node/describe", "motion/move-to"]);
+        assert!(COMMANDS.iter().all(|command| command.id < CommandSet::LIMIT));
     }
 
     fn cobs_frame(raw: &[u8]) -> std::vec::Vec<u8> {

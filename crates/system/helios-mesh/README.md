@@ -36,7 +36,7 @@ its node catalog without changing those identities. Unknown identifiers are
 rejected: a host must include the definitions for the firmware it controls.
 Requests, responses, event payloads, and errors encode as a one-byte
 identifier followed by a body, never as an enum position; see
-[Endpoints](#endpoints).
+[Commands](#commands).
 
 The Rust catalog locations are:
 
@@ -44,7 +44,7 @@ The Rust catalog locations are:
 | --- | --- | --- |
 | Node types | `helios-mesh-protocol/src/nodes/mod.rs` | `sidecar.rs`, `gateway.rs`, `rotator.rs` |
 | Requests and responses | `helios-mesh-protocol/src/wire/mod.rs` | `node.rs`, `gateway.rs`, `motion/mod.rs` |
-| Endpoint identifiers | `helios-mesh-protocol/src/wire/endpoint.rs` | One table row per request |
+| Command identifiers | `helios-mesh-protocol/src/wire/command.rs` | One table row per request |
 | Sidecar jobs | `helios-mesh-nodes/src/nodes/sidecar/jobs/mod.rs` | `pulse.rs` |
 | Rotator jobs | `helios-mesh-nodes/src/nodes/rotator/jobs/mod.rs` | `turn.rs`, `home.rs`, `stop.rs` |
 | FeatherWings | `helios-mesh-board-feather-rp2040/src/wings/mod.rs` | Wing-specific wiring files |
@@ -54,18 +54,27 @@ registration in each outer enum plus its sibling implementation. There is no
 separate capability catalog: the selected node type exposes its typed API,
 and firmware routing decides support. An unmatched request returns `Unsupported`.
 
-### Endpoints
+### Commands
 
-Every request is an endpoint with a frozen identifier, a path such as
-`motion/move-to`, and its USB, mesh, and write rules. `wire::endpoint::ENDPOINTS`
-lists them; firmware admission reads the same table. Wire version 15 freezes
-the frame header (version, request ID, destination) and these identifiers:
+A command is what a host calls: a frozen identifier, a path such as
+`motion/move-to`, and its USB, mesh, and write rules. An operation is the
+work a command starts and reports on later, such as a move, identified by its
+`OperationId`. `wire::command::COMMANDS` lists the commands; firmware
+admission reads the same table, and `#[helios_mesh::node]` derives a node's
+routed commands from its route signatures. `node/describe` returns the set a
+node serves (`NodeDescription::commands`, `description.commands` in Python),
+so a host can check support before calling. `node/cancel-operation` answers
+with the operation's snapshot as cancellation left it: terminal, or still
+`Active` while its cleanup runs. Wire version 15 freezes the frame header
+(version, request ID, destination) and these identifiers:
 
 - A new command is a new table row with an unused identifier. Older firmware
-  answers it with `UnknownEndpoint` instead of failing the whole frame, so the
+  answers it with `UnknownCommand` instead of failing the whole frame, so the
   host reports `Unsupported`.
-- A change to anything an endpoint carries gives it a new identifier. Never
-  reuse or renumber one; the `endpoint_table_frozen` test pins the table.
+- Command identifiers stay below `0x80`, so every command fits the
+  sixteen-byte set `node/describe` carries.
+- A change to anything a command carries gives it a new identifier. Never
+  reuse or renumber one; the `command_table_frozen` test pins the table.
 - A frame from another wire version, or with an unreadable body, is answered
   with `UnsupportedVersion` or `InvalidInput` carrying its request ID, over
   USB and over the mesh.
@@ -73,7 +82,7 @@ the frame header (version, request ID, destination) and these identifiers:
   on: a host decodes an unknown code as `Error::Unknown` and an unknown event
   as `EventPayload::Unknown`, which still advances the event cursor.
 
-The Gateway decodes what it forwards, so a new endpoint still needs Gateway
+The Gateway decodes what it forwards, so a new command still needs Gateway
 firmware that knows it. Node types remain closed by identifier, as above.
 
 ## Rust Host API
@@ -185,7 +194,8 @@ Source builds do not require a published package.
 `RotatorNode` owns `configure` and `axes`; `SidecarNode` owns `set_gpio` and
 `pulse_gpio`. Python operations are native awaitables, so independent channels
 can run with `asyncio.gather`. `operation.cancel()` requests cleanup without
-terminating the worker. Disconnecting the host does not cancel admitted work.
+terminating the worker and returns the snapshot cancellation left; await
+`settled()` for the final state. Disconnecting the host does not cancel admitted work.
 Execution and cleanup failures remain distinct in operation snapshots.
 
 Universal requests live on the typed handle's `node()` accessor in Rust and

@@ -80,7 +80,11 @@ fn device(id: u32, name: &str) -> UsbDevice {
 fn description(coordinator: bool) -> NodeDescription {
     let mut info = testing::info(NodeId(0));
     info.node_type = if coordinator { NodeType::Gateway } else { NodeType::Sidecar };
-    NodeDescription { info, satellites: heapless::Vec::new() }
+    NodeDescription {
+        info,
+        satellites: heapless::Vec::new(),
+        commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
+    }
 }
 
 #[tokio::test(start_paused = true)]

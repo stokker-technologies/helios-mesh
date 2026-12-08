@@ -79,7 +79,7 @@ where
             match self.link.receive_frame_timeout(RECEIVE_SLICE).await {
                 Ok(Frame::Rejected { header, error }) => {
                     // The Frozen Header Names The Sender And Request, So A Request This Firmware Cannot Serve
-                    // (Another Wire Version Or An Unknown Endpoint) Still Gets A Clean Answer.
+                    // (Another Wire Version Or An Unknown Command) Still Gets A Clean Answer.
                     if !header.source.is_device() || header.destination != node_id {
                         continue;
                     }

@@ -154,7 +154,7 @@ impl PyOperation {
 impl PyOperation {
     fn cancel<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let operation = self.inner.clone();
-        awaitable(py, async move { operation.cancel().await })
+        awaitable(py, async move { operation.cancel().await.map(PyOperationSnapshot::wrap) })
     }
 
     #[getter]

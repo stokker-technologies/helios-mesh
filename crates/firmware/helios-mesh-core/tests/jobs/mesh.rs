@@ -138,6 +138,7 @@ impl Leaf {
                     firmware: FIRMWARE_VERSION,
                 },
                 satellites: heapless::Vec::new(),
+                commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
             })
             .into(),
             Request::Node(node::Request::Status(_)) => node::Response::Status(node::NodeStatus {

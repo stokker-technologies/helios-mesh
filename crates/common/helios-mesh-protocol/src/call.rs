@@ -65,7 +65,8 @@ call!(node::ReadDiagnostics => NodeDiagnostics,
 call!(node::ReadJournal => JournalPage,
     wire::Response::Node(node::Response::Journal(page)) => page);
 
-call!(node::CancelOperation => (), wire::Response::Node(node::Response::OperationCancelled) => ());
+call!(node::CancelOperation => OperationSnapshot,
+    wire::Response::Node(node::Response::OperationCancelled(snapshot)) => snapshot);
 
 call!(node::OperationStatus => OperationSnapshot,
     wire::Response::Node(node::Response::OperationStatus(snapshot)) => snapshot);

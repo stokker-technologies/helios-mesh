@@ -133,6 +133,9 @@ pub struct NodeDescription {
     pub info: NodeInfo,
 
     pub satellites: heapless::Vec<SatelliteReport, MAX_SATELLITES>,
+
+    /// The commands this node serves; anything else is answered with `Unsupported` or `UnknownCommand`.
+    pub commands: super::command::CommandSet,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -298,13 +301,23 @@ pub enum Response {
 
     OperationStatus(OperationSnapshot),
 
-    OperationCancelled,
+    /// The operation as cancellation left it: terminal, or still `Active` while its cleanup runs.
+    OperationCancelled(OperationSnapshot),
 
-    AuxGpioConfigured { gpio: AuxGpioId, mode: AuxGpioMode },
+    AuxGpioConfigured {
+        gpio: AuxGpioId,
+        mode: AuxGpioMode,
+    },
 
-    AuxGpioPulseScheduled { operation: OperationId, gpio: AuxGpioId, duration_ms: u32 },
+    AuxGpioPulseScheduled {
+        operation: OperationId,
+        gpio: AuxGpioId,
+        duration_ms: u32,
+    },
 
-    RestartScheduled { bootloader: Option<Bootloader> },
+    RestartScheduled {
+        bootloader: Option<Bootloader>,
+    },
 
     Polled,
 }

@@ -59,11 +59,28 @@ use helios_mesh_protocol::{
     diagnostics::JournalEvent,
     error::Error,
     node::{self as wire_node, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary, RequestId, SessionId},
+    nodes::NodeType,
     satellite::{MAX_SATELLITES, SatelliteReport},
-    wire::{self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope},
+    wire::{
+        self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope,
+        command::{CommandBody, CommandSet},
+        gateway,
+    },
 };
 
 /* === Constants === */
+
+// Node Commands The Runtime Answers For Every Node Type; Auxiliary GPIO Commands Belong To The Node's Routes.
+const RUNTIME_COMMANDS: CommandSet = CommandSet::EMPTY
+    .with(wire_node::Describe::COMMAND)
+    .with(wire_node::Status::COMMAND)
+    .with(wire_node::Identify::COMMAND)
+    .with(wire_node::ReadDiagnostics::COMMAND)
+    .with(wire_node::ReadJournal::COMMAND)
+    .with(wire_node::OperationStatus::COMMAND)
+    .with(wire_node::CancelOperation::COMMAND)
+    .with(wire_node::Restart::COMMAND)
+    .with(wire_node::Poll::COMMAND);
 
 const TICK: Duration = Duration::from_millis(250);
 const INPUT_CAPACITY: usize = 8;
@@ -520,8 +537,14 @@ where
             wire_node::Request::ReadJournal(request) => {
                 wire_node::Response::Journal(self.shared.diagnostics.page(request.after_sequence)).into()
             }
+            // Cleanup Can Outlast A Radio Reply, So This Answers With The State Cancellation Left; A Still Active
+            // Operation Reports Its Terminal State Through Its Event And `node/operation-status`.
             wire_node::Request::CancelOperation(request) => match self.inner.role.cancel_operation(request.operation) {
-                Ok(()) => wire_node::Response::OperationCancelled.into(),
+                Ok(()) => self
+                    .inner
+                    .role
+                    .operation_status(request.operation)
+                    .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::OperationCancelled(snapshot).into()),
                 Err(error) => error.into(),
             },
             wire_node::Request::OperationStatus(request) => self
@@ -675,15 +698,15 @@ pub(crate) fn node_summary<R: Node>(node: NodeId) -> NodeSummary {
 /* === Private Functions === */
 
 const fn origin_allows(origin: Origin, request: &wire::Request) -> bool {
-    let endpoint = request.endpoint();
+    let command = request.command();
     match origin {
-        Origin::Usb => endpoint.usb,
-        Origin::Lora { .. } => endpoint.mesh,
+        Origin::Usb => command.usb,
+        Origin::Lora { .. } => command.mesh,
     }
 }
 
 const fn is_write(request: &wire::Request) -> bool {
-    request.endpoint().write
+    request.command().write
 }
 
 fn admit_write_binding(binding: &mut Binding, origin: Origin, request: &wire::Request, now_ms: u64) -> Result<(), Error> {
@@ -694,7 +717,17 @@ fn admit_write_binding(binding: &mut Binding, origin: Origin, request: &wire::Re
 }
 
 fn node_description<R: Node>(node: NodeId, satellites: heapless::Vec<SatelliteReport, MAX_SATELLITES>) -> NodeDescription {
-    NodeDescription { info: node_info::<R>(node), satellites }
+    NodeDescription {
+        info: node_info::<R>(node),
+        satellites,
+        commands: node_commands::<R>(),
+    }
+}
+
+fn node_commands<R: Node>() -> CommandSet {
+    let commands = RUNTIME_COMMANDS.union(R::ROUTES);
+    // The Gateway's Coordinator Answers Node Listings Ahead Of The Node's Own Routes.
+    if R::NODE_TYPE == NodeType::Gateway { commands.with(gateway::Nodes::COMMAND) } else { commands }
 }
 
 /* === Tests === */
@@ -753,6 +786,24 @@ mod tests {
         assert!(!origin_allows(lora(), &nodes));
         assert!(origin_allows(Origin::Usb, &describe));
         assert!(origin_allows(lora(), &describe));
+    }
+
+    #[test]
+    fn describe_lists_commands() {
+        struct GatewayRole;
+        impl Node for GatewayRole {
+            type Request = wire::Request;
+            type Config = ();
+            const NODE_TYPE: NodeType = NodeType::Gateway;
+            fn handle_request(&mut self, _cx: &mut Ctx<'_, Self>, _request: Self::Request) -> impl Future<Output = Outcome> {
+                core::future::ready(Outcome::reply(Error::Unsupported))
+            }
+        }
+
+        let sidecar = node_commands::<WedgeRole>();
+        assert!(sidecar.contains(wire_node::Describe::COMMAND) && sidecar.contains(wire_node::CancelOperation::COMMAND));
+        assert!(!sidecar.contains(wire_node::PulseAuxGpio::COMMAND) && !sidecar.contains(gateway::Nodes::COMMAND));
+        assert!(node_commands::<GatewayRole>().contains(gateway::Nodes::COMMAND));
     }
 
     #[test]

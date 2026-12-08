@@ -74,6 +74,9 @@ pub trait Node: Sized {
 
     const NODE_TYPE: helios_mesh_protocol::nodes::NodeType;
 
+    /// The commands `handle_request` serves; `#[helios_mesh::node]` derives it from the routes.
+    const ROUTES: helios_mesh_protocol::wire::command::CommandSet = helios_mesh_protocol::wire::command::CommandSet::EMPTY;
+
     fn channels(&self) -> impl Iterator<Item = crate::jobs::ChannelRef<'_>> {
         core::iter::empty()
     }

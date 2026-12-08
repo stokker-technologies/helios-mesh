@@ -45,6 +45,7 @@ pub use helios_mesh_macros::{jobs, node, node_catalog, route};
 pub use helios_mesh_protocol::error::Error as RequestError;
 pub use helios_mesh_protocol::node::{AuxGpioConfigured, AuxGpioId, AuxGpioMode, AuxGpioPulseScheduled, ConfigureAuxGpio, PulseAuxGpio};
 pub use helios_mesh_protocol::nodes::{NodeDefinition, NodeType};
+pub use helios_mesh_protocol::wire::command::{Command, CommandBody, CommandSet};
 pub use helios_mesh_protocol::wire::{Request, Response};
 
 #[cfg(feature = "host")]

@@ -673,6 +673,7 @@ mod tests {
         NodeDescription {
             info: info(id),
             satellites: heapless::Vec::new(),
+            commands: helios_mesh_protocol::wire::command::CommandSet::EMPTY,
         }
     }
 

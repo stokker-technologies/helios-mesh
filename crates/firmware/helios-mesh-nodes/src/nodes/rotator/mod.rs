@@ -390,6 +390,15 @@ mod tests {
     }
 
     #[test]
+    fn routes_list_motion() {
+        let paths: std::vec::Vec<_> = Rotator::ROUTES.iter().map(|command| command.path).collect();
+        assert_eq!(
+            paths,
+            ["motion/move-to", "motion/move-relative", "motion/move-together", "motion/stop", "motion/set-home", "motion/configure"]
+        );
+    }
+
+    #[test]
     fn cancellation_waits_failure() {
         for failed_stop in [false, true] {
             let commands = std::boxed::Box::leak(std::boxed::Box::new(motor::Commands::new()));

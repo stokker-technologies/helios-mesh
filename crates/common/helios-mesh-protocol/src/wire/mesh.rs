@@ -454,6 +454,10 @@ mod tests {
                 firmware: FIRMWARE_VERSION,
             },
             satellites: current_rotator_satellites(),
+            // Every command, so the set's size is its worst case.
+            commands: crate::wire::command::COMMANDS
+                .iter()
+                .fold(crate::wire::command::CommandSet::EMPTY, crate::wire::command::CommandSet::with),
         };
         let envelope = Envelope {
             version: PROTOCOL_VERSION,
