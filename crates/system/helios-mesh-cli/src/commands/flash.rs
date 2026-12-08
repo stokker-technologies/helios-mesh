@@ -40,6 +40,8 @@ use helios_mesh::{
 /* === Constants === */
 
 const VOLUME_TIMEOUT: Duration = Duration::from_secs(30);
+// Boards On Maintenance Contract v1 Mount Their Bootloader Volume Well Within This After The Touch.
+const TOUCH_TIMEOUT: Duration = Duration::from_secs(8);
 const REENUMERATION_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const HEARTBEAT_TICKS: u32 = 10;
@@ -76,6 +78,12 @@ enum VolumePoll {
     NotYet(Option<Error>),
 }
 
+enum VolumeWait {
+    Found(PathBuf),
+
+    TimedOut(Option<Error>),
+}
+
 /* === Traits === */
 
 /* === Implementations === */
@@ -103,6 +111,37 @@ async fn trigger_and_flash(target: &Target, uf2: &Path) -> Result<()> {
             volume.display()
         )));
     }
+    let (id, volume) = match touch_bootloader(target).await? {
+        Some(touched) => touched,
+        None => restart_via_protocol(target).await?,
+    };
+    flash_volume(uf2, &volume)?;
+    let node = wait_for_node(id).await?;
+    node_action::status(&node).await
+}
+
+// Maintenance Contract v1 Enters The Bootloader Without The Wire Protocol, So Any Host Reaches Any Newer Board.
+async fn touch_bootloader(target: &Target) -> Result<Option<(NodeId, PathBuf)>> {
+    let device = match helios_mesh::touch_bootloader(target.selector()).await {
+        Ok(device) => device,
+        Err(error) => {
+            eprintln!("bootloader touch failed ({error}); restarting through the protocol instead");
+            return Ok(None);
+        }
+    };
+    match wait_for_volume_within(TOUCH_TIMEOUT, Progress::Silent).await? {
+        VolumeWait::Found(volume) => Ok(Some((device.id, volume))),
+        VolumeWait::TimedOut(_) => {
+            eprintln!(
+                "node {:06} did not answer the bootloader touch (its firmware predates maintenance contract v1);                  restarting it through the protocol instead",
+                device.id.0
+            );
+            Ok(None)
+        }
+    }
+}
+
+async fn restart_via_protocol(target: &Target) -> Result<(NodeId, PathBuf)> {
     let node = target.connect().await?;
     let id = node.id();
     let restart = node_action::restart(&node, Some(Bootloader::Usb)).await;
@@ -113,10 +152,7 @@ async fn trigger_and_flash(target: &Target, uf2: &Path) -> Result<()> {
             Progress::Announce
         }
     };
-    let volume = wait_for_volume(progress).await?;
-    flash_volume(uf2, &volume)?;
-    let node = wait_for_node(id).await?;
-    node_action::status(&node).await
+    Ok((id, wait_for_volume(progress).await?))
 }
 
 fn classify_restart(result: Result<()>) -> Result<RestartOutcome> {
@@ -164,7 +200,15 @@ fn classify_volume_poll(outcome: Result<Vec<PathBuf>>) -> VolumePoll {
 }
 
 async fn wait_for_volume(progress: Progress) -> Result<PathBuf> {
-    let deadline = Instant::now() + VOLUME_TIMEOUT;
+    match wait_for_volume_within(VOLUME_TIMEOUT, progress).await? {
+        VolumeWait::Found(volume) => Ok(volume),
+        VolumeWait::TimedOut(last_error) => Err(last_error
+            .unwrap_or_else(|| Error::Flash(format!("no RPI-RP2 BOOTSEL volume appeared within {} seconds", VOLUME_TIMEOUT.as_secs())))),
+    }
+}
+
+async fn wait_for_volume_within(timeout: Duration, progress: Progress) -> Result<VolumeWait> {
+    let deadline = Instant::now() + timeout;
     // Sticky: once discovery reports a diagnostic (for example `udisksctl`
     // racing the automounter), keep it through later empty-but-error-free
     // polls, so a timeout after the race clears still explains what raced.
@@ -172,13 +216,11 @@ async fn wait_for_volume(progress: Progress) -> Result<PathBuf> {
     let mut tick = 0_u32;
     loop {
         last_error = match classify_volume_poll(bootsel::discover()) {
-            VolumePoll::Ready(result) => return result,
+            VolumePoll::Ready(result) => return result.map(VolumeWait::Found),
             VolumePoll::NotYet(error) => error.or(last_error),
         };
         if Instant::now() >= deadline {
-            return Err(last_error.unwrap_or_else(|| {
-                Error::Flash(format!("no RPI-RP2 BOOTSEL volume appeared within {} seconds", VOLUME_TIMEOUT.as_secs()))
-            }));
+            return Ok(VolumeWait::TimedOut(last_error));
         }
         maybe_heartbeat(progress, tick, "a BOOTSEL volume");
         tick += 1;

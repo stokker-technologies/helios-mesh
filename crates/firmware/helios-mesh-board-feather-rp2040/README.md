@@ -220,10 +220,32 @@ mise run dev:cli -- flash target/package/firmware/helios-mesh-node-sidecar.uf2
 
 The CLI refuses to copy unless exactly one BOOTSEL volume is mounted.
 `mise run dev:cli -- --device <id> flash <image.uf2>` combines the selected
-node's bootloader restart, volume wait, copy, and post-flash status check.
+node's bootloader entry, volume wait, copy, and post-flash status check. It
+uses the maintenance contract below first and falls back to the protocol
+restart only for boards flashed before it.
 After flashing, inspect `status`, `describe`, and, for a Gateway, `nodes`.
 Protocol changes require matching hosts and firmware on every board; see
 [Flashing Across A Protocol Bump](#flashing-across-a-protocol-bump).
+
+### Maintenance Contract
+
+Maintenance contract v1 keeps bootloader entry independent of the wire
+protocol and of the request dispatcher, so any host can flash any board that
+carries it. It is versioned separately from `PROTOCOL_VERSION`, and every image
+must keep it unchanged:
+
+- **Identity.** USB vendor `0xC0DE`, product `0x484E`, the `Helios Node Mesh`
+  product prefix, and the six-digit node ID as the serial number.
+- **1200 baud touch.** Setting the CDC line coding to 1200 baud enters the USB
+  bootloader about 100 ms later. Opening and closing the port at 1200 baud is
+  enough; the USB device stack handles it before any frame is decoded.
+- **Double-tap reset.** Pressing RESET twice within 500 ms enters the USB
+  bootloader. A marker in RAM that boot leaves uninitialized carries across
+  the first press.
+
+The constants live in `helios_mesh_protocol::usb`. Boards running firmware
+from before the contract need one last flash through the protocol restart or
+the BOOTSEL button; every later flash needs neither.
 
 ## Authoring A Node
 
@@ -867,12 +889,13 @@ is the one that produces flashable UF2 images. `helios-mesh flash <uf2> --device
 <id>` (or `helios-mesh --device <id> flash <uf2>`) schedules the bootloader restart
 and copies the image.
 
-Crossing a `PROTOCOL_VERSION` bump mid-fleet needs a bridge: the CLI itself
-speaks the protocol, so a CLI binary already built against the new version
-cannot cleanly `restart --bootloader` a board still running the old one.
-Either keep a copy of the CLI built against the prior version around as a
-bridge for that one command, or hold BOOTSEL manually while plugging the
-board in -- that path never depends on the protocol at all.
+Boards on the [maintenance contract](#maintenance-contract) cross a
+`PROTOCOL_VERSION` bump without help: `flash` enters their bootloader with the
+1200 baud touch, which never speaks the protocol. Only `restart --bootloader`
+and the fallback for older boards speak it, so a CLI built against a new
+version cannot restart a board that predates the contract and still runs the
+old version. For those boards, keep a CLI built against the prior version as a
+bridge, double-tap RESET, or hold BOOTSEL while plugging the board in.
 
 ### Known Failure Signatures
 

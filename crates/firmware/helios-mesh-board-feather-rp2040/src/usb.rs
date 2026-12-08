@@ -27,6 +27,7 @@ use embassy_usb::{
 use static_cell::StaticCell;
 
 // Local Imports
+use crate::{maintenance::BootloaderTouch, restart::Requests};
 use helios_mesh_core::{
     identity,
     transport::{FrameRead, FrameWrite},
@@ -47,6 +48,7 @@ static CONFIG_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
 static BOS_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
 static CONTROL: StaticCell<[u8; 64]> = StaticCell::new();
 static CDC_STATE: StaticCell<State<'static>> = StaticCell::new();
+static BOOTLOADER_TOUCH: StaticCell<BootloaderTouch> = StaticCell::new();
 
 /* === Macros === */
 
@@ -99,7 +101,9 @@ impl FrameWrite for UsbWriter {
 
 /* === Public Functions === */
 
-pub(crate) fn build(driver: UsbDriver, node_id: NodeId, product_name: &str) -> (UsbDevice<'static, UsbDriver>, (UsbReader, UsbWriter)) {
+pub(crate) fn build(
+    driver: UsbDriver, node_id: NodeId, product_name: &str, restart: &'static Requests,
+) -> (UsbDevice<'static, UsbDriver>, (UsbReader, UsbWriter)) {
     let mut config = Config::new(VENDOR_ID, PRODUCT_ID);
     config.manufacturer = Some(MANUFACTURER);
     config.product = Some(PRODUCT.init(product(product_name)).as_str());
@@ -110,6 +114,8 @@ pub(crate) fn build(driver: UsbDriver, node_id: NodeId, product_name: &str) -> (
 
     let mut builder =
         Builder::new(driver, config, CONFIG_DESCRIPTOR.init([0; 256]), BOS_DESCRIPTOR.init([0; 256]), &mut [], CONTROL.init([0; 64]));
+    // Registered Before The CDC Class So It Sees Every Line Coding Change First.
+    builder.handler(BOOTLOADER_TOUCH.init(BootloaderTouch::new(restart)));
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), CDC_PACKET_SIZE);
     let device = builder.build();
     let (sender, receiver) = class.split();

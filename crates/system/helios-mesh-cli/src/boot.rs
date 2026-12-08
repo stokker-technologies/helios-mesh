@@ -70,7 +70,7 @@ impl Target {
         })
     }
 
-    fn selector(&self) -> DeviceSelector {
+    pub(crate) fn selector(&self) -> DeviceSelector {
         if let Some(port) = &self.port {
             DeviceSelector::Port(port.clone())
         } else if let Some(device) = self.device {
