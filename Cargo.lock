@@ -1151,7 +1151,6 @@ version = "0.1.5"
 dependencies = [
  "cobs",
  "heapless",
- "helios-mesh-macros",
  "postcard",
  "postcard-schema",
  "serde",

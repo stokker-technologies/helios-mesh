@@ -20,7 +20,6 @@ std = ["postcard/use-std", "postcard-schema/use-std", "serde/std"]
 
 [dependencies]
 # Local
-helios-mesh-macros = { workspace = true }
 
 # Git
 
