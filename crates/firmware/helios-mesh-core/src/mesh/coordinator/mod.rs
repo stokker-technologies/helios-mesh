@@ -43,7 +43,7 @@ use crate::{
 use helios_mesh_protocol::{
     diagnostics::JournalEvent,
     error::Error,
-    gateway, motion,
+    gateway,
     node::{self as wire_node, ChannelId, EventId, InvocationId, InvocationState, NodeDescription, NodeId, NodeInfo, RequestId, SessionId},
     wire::{
         Event, EventPayload, PROTOCOL_VERSION, Request, RequestEnvelope, Response, ResponseEnvelope,
@@ -267,7 +267,11 @@ where
 
         let destination = envelope.destination;
         let priority = if self.inner.core.contains(destination) {
-            if matches!(envelope.request, Request::Motion(motion::Request::Stop(_))) { Priority::Emergency } else { Priority::Interactive }
+            if matches!(&envelope.request, Request::Module(request) if request.admission.is_urgent()) {
+                Priority::Emergency
+            } else {
+                Priority::Interactive
+            }
         } else if matches!(envelope.request, Request::Node(wire_node::Request::Describe(_))) {
             Priority::Discovery
         } else {
@@ -557,7 +561,7 @@ where
         };
         node.observe_nearby(peers::Record {
             id,
-            label: record.description.info.label().try_into().expect("catalog label fits"),
+            label: record.description.info.kind.as_str().try_into().expect("node kinds fit node labels"),
             last_seen_ms: record.last_seen_ms,
         })
         .await;
@@ -606,8 +610,13 @@ fn observe_event(
         return;
     }
     cursor.event = event.id;
-    observe_invocation_event(core, source, event, Instant::now().as_millis());
-    diagnostics.record(JournalEvent::CapabilityEventReturned { peer: source, request_id, event });
+    diagnostics.record(JournalEvent::EventReturned {
+        peer: source,
+        request_id,
+        event: event.id,
+        kind: event.payload.kind(),
+    });
+    observe_invocation_event(core, source, &event, Instant::now().as_millis());
 }
 
 fn absorb_broadcast_response(
@@ -661,22 +670,12 @@ fn observe_invocation_response(
         // existing stale-invocation reconciliation (`stale_active`,
         // `RECONCILE_AFTER_MS`) instead of a same-instant guess that can be
         // wrong for an invocation the stop never touched.
-        (
-            Request::Motion(
-                motion::Request::MoveTo(motion::MoveTo { channel, .. })
-                | motion::Request::MoveRelative(motion::MoveRelative { channel, .. })
-                | motion::Request::SetHome(motion::SetHome { channel, .. })
-                | motion::Request::Stop(motion::Stop { channel, .. }),
-            ),
-            Response::Motion(motion::Response::Accepted { invocation }),
-        ) => (!track(invocations, *invocation, *channel)).then(|| Error::Busy.into()),
-        (
-            Request::Motion(motion::Request::MoveTogether(request)),
-            Response::Motion(motion::Response::AcceptedTogether { invocations: accepted }),
-        ) => {
+        // Module operations report what they started in the runtime's own
+        // `Accepted` response, so this gateway tracks them without the module.
+        (Request::Module(_), Response::Accepted(accepted)) => {
             let mut saturated = false;
-            for (movement, invocation) in request.moves.iter().zip(accepted.iter()) {
-                if !track(invocations, *invocation, movement.channel) {
+            for started in &accepted.invocations {
+                if !track(invocations, started.invocation, started.channel) {
                     saturated = true;
                 }
             }
@@ -721,17 +720,15 @@ fn observe_invocation_response(
     }
 }
 
-fn observe_invocation_event(core: &mut GatewayCore, node: NodeId, event: Event, now_ms: u64) {
-    let (channel, invocation, state) = match event.payload {
-        EventPayload::Motion(motion::Event::Homed { channel, invocation } | motion::Event::PositionReached { channel, invocation, .. }) => {
-            (channel, invocation, InvocationState::Completed)
-        }
-        EventPayload::Motion(motion::Event::Stopped { channel, invocation }) => (channel, invocation, InvocationState::Stopped),
-        EventPayload::Motion(motion::Event::Failed { channel, invocation }) => (channel, invocation, InvocationState::Failed),
-        // A Kind From Newer Firmware Names No Invocation This Gateway Tracks; Its Cursor Still Advances.
-        EventPayload::Unknown { .. } => return,
+fn observe_invocation_event(core: &mut GatewayCore, node: NodeId, event: &Event, now_ms: u64) {
+    // Module Events Are Opaque Here, And A Kind From Newer Firmware Names No Invocation This Gateway Tracks; Either
+    // Way The Cursor Still Advances.
+    let EventPayload::Invocation(update) = &event.payload else {
+        return;
     };
-    core.invocations_mut().terminal(node, invocation, channel, state, now_ms);
+    if update.state.is_terminal() {
+        core.invocations_mut().terminal(node, update.invocation, update.channel, update.state, now_ms);
+    }
 }
 
 fn advance(request_id: &mut RequestId) {
@@ -745,6 +742,8 @@ mod tests {
     use helios_mesh_protocol::node::{ChannelId, FIRMWARE_VERSION, InvocationId, InvocationSnapshot};
 
     use super::*;
+    use crate::testing::motion_request;
+    use helios_mesh_protocol::{motion, node::Accepted};
 
     #[test]
     fn failed_exchange_retryable() {
@@ -755,7 +754,7 @@ mod tests {
     fn describe(id: u32) -> NodeDescription {
         NodeDescription {
             info: NodeInfo {
-                node_type: helios_mesh_protocol::nodes::NodeType::Sidecar,
+                kind: helios_mesh_protocol::nodes::node_kind(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
                 id: NodeId(id),
                 firmware: FIRMWARE_VERSION,
             },
@@ -811,7 +810,7 @@ mod tests {
         let source = NodeId(123_456);
         let description = NodeDescription {
             info: NodeInfo {
-                node_type: helios_mesh_protocol::nodes::NodeType::Sidecar,
+                kind: helios_mesh_protocol::nodes::node_kind(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
                 id: source,
                 firmware: FIRMWARE_VERSION,
             },
@@ -920,8 +919,8 @@ mod tests {
         let response = observe_invocation_response(
             &mut core,
             node,
-            &Request::Motion(motion::Request::Stop(motion::Stop { channel })),
-            &Response::Motion(motion::Response::Accepted { invocation: stop_invocation }),
+            &motion_request(motion::Stop { channel }),
+            &Response::Accepted(Accepted::one(channel, stop_invocation)),
             207_200,
             &diagnostics,
         );
@@ -942,14 +941,12 @@ mod tests {
         observe_invocation_event(
             &mut core,
             node,
-            Event {
+            &Event {
                 id: EventId(1),
-                payload: EventPayload::Motion(motion::Event::PositionReached {
-                    channel,
+                payload: EventPayload::Invocation(helios_mesh_protocol::wire::InvocationEvent {
                     invocation: unrelated_invocation,
-                    requested: motion::Target::Rotational { microdegrees: 0 },
-                    actual: motion::Target::Rotational { microdegrees: 0 },
-                    timing: motion::Timing::default(),
+                    channel,
+                    state: InvocationState::Completed,
                 }),
             },
             207_475,
@@ -973,12 +970,12 @@ mod tests {
         let response = observe_invocation_response(
             &mut core,
             node,
-            &Request::Motion(motion::Request::MoveRelative(motion::MoveRelative {
+            &motion_request(motion::MoveRelative {
                 channel,
                 delta: motion::Delta::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),
-            })),
-            &Response::Motion(motion::Response::Accepted { invocation }),
+            }),
+            &Response::Accepted(Accepted::one(channel, invocation)),
             1_000,
             &diagnostics,
         );
@@ -1016,12 +1013,12 @@ mod tests {
         let response = observe_invocation_response(
             &mut core,
             node,
-            &Request::Motion(motion::Request::MoveTo(motion::MoveTo {
+            &motion_request(motion::MoveTo {
                 channel,
                 target: motion::Target::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),
-            })),
-            &Response::Motion(motion::Response::Accepted { invocation: new_invocation }),
+            }),
+            &Response::Accepted(Accepted::one(channel, new_invocation)),
             1_000,
             &diagnostics,
         );

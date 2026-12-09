@@ -131,7 +131,7 @@ mod tests {
     fn rotator_summary(id: u32) -> NodeSummary {
         NodeSummary {
             info: NodeInfo {
-                node_type: crate::nodes::NodeType::Sidecar,
+                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
                 id: NodeId(id),
                 // The protocol's maximum legal 24-byte name, not a short
                 // illustrative one -- the realistic worst case must cover

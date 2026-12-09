@@ -18,6 +18,7 @@
 // Standard Library Imports
 
 // Third Party Imports
+use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
 // Local Imports
@@ -30,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 /* === Structs === */
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Mechanics {
     pub full_steps: u16,
 
@@ -39,21 +40,21 @@ pub struct Mechanics {
     pub reversed: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Limits {
     pub speed: u16,
 
     pub acceleration: u16,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Power {
     pub moving: u8,
 
     pub holding: u8,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct StepperConfiguration {
     pub mechanics: Mechanics,
 
@@ -64,7 +65,7 @@ pub struct StepperConfiguration {
 
 /* === Enums === */
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Microsteps {
     Four,
 

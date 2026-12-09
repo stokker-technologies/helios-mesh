@@ -74,8 +74,8 @@ impl PyJournalEvent {
     const fn peer(&self) -> Option<PyNodeId> {
         match self.inner {
             JournalEvent::MotionAccepted { peer, .. }
-            | JournalEvent::CapabilityEventQueued { peer, .. }
-            | JournalEvent::CapabilityEventReturned { peer, .. }
+            | JournalEvent::EventQueued { peer, .. }
+            | JournalEvent::EventReturned { peer, .. }
             | JournalEvent::RequestRetried { peer, .. }
             | JournalEvent::MeshRoundTrip { peer, .. }
             | JournalEvent::MeshRequestReceived { peer, .. }
@@ -93,13 +93,13 @@ impl PyJournalEvent {
     const fn request_id(&self) -> Option<u32> {
         match self.inner {
             JournalEvent::MotionAccepted { request_id, .. }
-            | JournalEvent::CapabilityEventReturned { request_id, .. }
+            | JournalEvent::EventReturned { request_id, .. }
             | JournalEvent::RequestRetried { request_id, .. }
             | JournalEvent::MeshRoundTrip { request_id, .. }
             | JournalEvent::MeshRequestReceived { request_id, .. }
             | JournalEvent::MeshResponseSent { request_id, .. }
             | JournalEvent::MeshTransmit { request_id, .. } => Some(request_id.0),
-            JournalEvent::CapabilityEventQueued { .. }
+            JournalEvent::EventQueued { .. }
             | JournalEvent::NodeEvicted { .. }
             | JournalEvent::SatelliteState { .. }
             | JournalEvent::InvocationCacheSaturated { .. }

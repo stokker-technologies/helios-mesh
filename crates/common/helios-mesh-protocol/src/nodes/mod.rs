@@ -7,7 +7,7 @@
  * ***
  */
 
-// Stable node definitions shared by firmware and host clients.
+// Node kinds: dotted labels a firmware binary reports. What a node can do comes from its operations and modules.
 
 /* === Modules === */
 
@@ -23,60 +23,45 @@
 
 /* === Constants === */
 
+/// The longest node kind label.
+pub const MAX_NODE_KIND: usize = 24;
+
+/// The gateway binary: a USB coordinator that forwards operations to mesh nodes.
+pub const GATEWAY: &str = "helios.gateway";
+
+/// The rotator binary: two rotational channels served by the `helios.motion` module.
+pub const ROTATOR: &str = "helios.rotator";
+
+/// The sidecar binary: auxiliary GPIO only.
+pub const SIDECAR: &str = "helios.sidecar";
+
 /* === Macros === */
 
 /* === Type Aliases === */
 
+pub type NodeKind = heapless::String<MAX_NODE_KIND>;
+
 /* === Structs === */
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NodeDefinition {
-    pub identifier: &'static str,
-
-    pub label: &'static str,
-
-    pub description: &'static str,
-}
-
 /* === Enums === */
-
-#[helios_mesh_macros::node_catalog]
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum NodeType {
-    Sidecar,
-
-    Gateway,
-
-    Rotator,
-}
 
 /* === Traits === */
 
 /* === Implementations === */
 
-impl serde::Serialize for NodeType {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.definition().identifier)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for NodeType {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Identifier;
-        impl serde::de::Visitor<'_> for Identifier {
-            type Value = NodeType;
-            fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                f.write_str("a registered node identifier")
-            }
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<NodeType, E> {
-                NodeType::from_identifier(value).ok_or_else(|| E::custom("unknown node identifier"))
-            }
-        }
-        deserializer.deserialize_str(Identifier)
-    }
-}
-
 /* === Public Functions === */
+
+/// Whether `kind` is a dotted node kind such as `acme.greenhouse`, of at most [`MAX_NODE_KIND`] bytes.
+#[must_use]
+pub const fn is_node_kind(kind: &str) -> bool {
+    crate::module::is_dotted_id(kind, MAX_NODE_KIND)
+}
+
+/// A node kind label; `None` unless [`is_node_kind`] accepts it.
+#[must_use]
+pub fn node_kind(kind: &str) -> Option<NodeKind> {
+    if is_node_kind(kind) { NodeKind::try_from(kind).ok() } else { None }
+}
 
 /* === Private Functions === */
 
@@ -87,17 +72,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn node_identity_position() {
-        for kind in NodeType::ALL {
-            let mut bytes = [0; 64];
-            let encoded = postcard::to_slice(&kind, &mut bytes).unwrap();
-            assert!(encoded.windows(kind.definition().identifier.len()).any(|window| window == kind.definition().identifier.as_bytes()));
-            assert_eq!(postcard::from_bytes::<NodeType>(encoded).unwrap(), kind);
-            assert_eq!(NodeType::from_identifier(kind.definition().identifier), Some(kind));
-            assert_eq!(NodeType::from_identifier(kind.definition().label), None);
+    fn node_kinds_dotted() {
+        for kind in [GATEWAY, ROTATOR, SIDECAR, "acme.greenhouse"] {
+            assert_eq!(node_kind(kind).as_deref(), Some(kind));
         }
-        let mut bytes = [0; 64];
-        let unknown = postcard::to_slice("fork.unknown", &mut bytes).unwrap();
-        assert!(postcard::from_bytes::<NodeType>(unknown).is_err());
+        assert_eq!(node_kind("Rotator"), None);
+        assert_eq!(node_kind("rotator"), None);
+        assert_eq!(node_kind("acme.a_very_long_node_kind"), None);
     }
 }

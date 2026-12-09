@@ -25,8 +25,8 @@ use crate::{
     diagnostics::{JournalPage, NodeDiagnostics},
     error::Error,
     gateway::{self, NodePage},
-    motion,
-    node::{self, InvocationId, InvocationSnapshot, MAX_CHANNELS, NodeDescription, NodeStatus},
+    module::ModuleCatalog,
+    node::{self, InvocationSnapshot, NodeDescription, NodeStatus},
     wire,
 };
 
@@ -86,23 +86,8 @@ call!(node::Poll => (),
 call!(gateway::Nodes => NodePage,
     wire::Response::Gateway(gateway::Response::Nodes(page)) => page);
 
-call!(motion::MoveTo => InvocationId,
-    wire::Response::Motion(motion::Response::Accepted { invocation }) => invocation);
-
-call!(motion::MoveRelative => InvocationId,
-    wire::Response::Motion(motion::Response::Accepted { invocation }) => invocation);
-
-call!(motion::MoveTogether => heapless::Vec<InvocationId, MAX_CHANNELS>,
-    wire::Response::Motion(motion::Response::AcceptedTogether { invocations }) => invocations);
-
-call!(motion::Stop => InvocationId,
-    wire::Response::Motion(motion::Response::Accepted { invocation }) => invocation);
-
-call!(motion::SetHome => InvocationId,
-    wire::Response::Motion(motion::Response::Accepted { invocation }) => invocation);
-
-call!(motion::Configure => (),
-    wire::Response::Motion(motion::Response::Configured) => ());
+call!(node::Modules => ModuleCatalog,
+    wire::Response::Node(node::Response::Modules(catalog)) => catalog);
 
 /* === Type Aliases === */
 
@@ -161,8 +146,8 @@ mod tests {
 
     #[test]
     fn decode_extracts_output() {
-        let response = wire::Response::Motion(motion::Response::Accepted { invocation: InvocationId(7) });
-        assert_eq!(motion::MoveTo::decode(response), Ok(InvocationId(7)));
+        let response = wire::Response::Node(node::Response::Modules(ModuleCatalog::default()));
+        assert_eq!(node::Modules::decode(response), Ok(ModuleCatalog::default()));
     }
 
     #[test]

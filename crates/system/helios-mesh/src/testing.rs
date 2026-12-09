@@ -51,8 +51,32 @@ use helios_mesh_protocol::{
 /* === Public Functions === */
 
 #[must_use]
-pub fn typed(node: NodeHandle, kind: crate::NodeType) -> crate::ConnectedNode {
+pub fn typed(node: NodeHandle, kind: &str) -> crate::ConnectedNode {
     crate::ConnectedNode::from_verified(node, kind)
+}
+
+/// Answers `node.modules` with a catalog that composes `modules` in order from the first module slot.
+#[must_use]
+pub fn modules(modules: &[&'static crate::ModuleDefinition]) -> Response {
+    helios_mesh_protocol::node::Response::Modules(crate::ModuleCatalog::compose(modules)).into()
+}
+
+/// Decodes `request` as operation `O` when it targets `O` in a catalog that holds only `O`'s module.
+#[must_use]
+pub fn module_operation<O: crate::ModuleOperation>(request: &Request) -> Option<O> {
+    let Request::Module(request) = request else { return None };
+    let catalog = crate::ModuleCatalog::compose(&[<O::Module as crate::Module>::DEFINITION]);
+    let slot = catalog.find(<O::Module as crate::Module>::DEFINITION.key)?;
+    if request.operation != slot.base + O::ORDINAL || request.check != slot.fingerprint.check() {
+        return None;
+    }
+    helios_mesh_protocol::module::decode_payload(&request.payload).ok()
+}
+
+/// A single-invocation acceptance, as module operations that start work answer.
+#[must_use]
+pub fn accepted(channel: helios_mesh_protocol::node::ChannelId, invocation: helios_mesh_protocol::node::InvocationId) -> Response {
+    helios_mesh_protocol::node::Accepted::one(channel, invocation).into()
 }
 
 #[must_use]
@@ -62,13 +86,13 @@ pub fn gateway(node: NodeHandle) -> crate::GatewayNode {
 
 #[must_use]
 pub fn sidecar(node: NodeHandle) -> crate::SidecarNode {
-    let crate::ConnectedNode::Sidecar(node) = crate::ConnectedNode::from_verified(node, crate::NodeType::Sidecar) else { unreachable!() };
+    let crate::ConnectedNode::Sidecar(node) = crate::ConnectedNode::from_verified(node, crate::kinds::SIDECAR) else { unreachable!() };
     node
 }
 
 #[must_use]
 pub fn rotator(node: NodeHandle) -> crate::RotatorNode {
-    let crate::ConnectedNode::Rotator(node) = crate::ConnectedNode::from_verified(node, crate::NodeType::Rotator) else { unreachable!() };
+    let crate::ConnectedNode::Rotator(node) = crate::ConnectedNode::from_verified(node, crate::kinds::ROTATOR) else { unreachable!() };
     node
 }
 
@@ -123,7 +147,7 @@ pub fn status(node: NodeId) -> NodeStatus {
 #[must_use]
 pub fn info(node: NodeId) -> NodeInfo {
     NodeInfo {
-        node_type: helios_mesh_protocol::nodes::NodeType::Sidecar,
+        kind: crate::kinds::node_kind(crate::kinds::SIDECAR).expect("valid kind"),
         id: node,
         firmware: FIRMWARE_VERSION,
     }

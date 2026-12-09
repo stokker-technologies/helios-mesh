@@ -7,11 +7,12 @@
  * ***
  */
 
-// Stable wire identifiers for operations, responses, events and errors.
+// Stable wire identifiers for runtime operations, responses, events and errors, and the slot range modules take.
 //
-// Every value that crosses the wire starts with a one-byte identifier that is never reused. A schema change to
-// anything an operation carries gives that operation a new identifier, so unchanged operations keep working across
-// firmware versions, and a receiver answers an identifier it does not know with `Error::UnknownOperation`.
+// Every value that crosses the wire starts with a one-byte identifier. Identifiers below `MODULE_BASE` belong to the node
+// runtime and are never reused; a schema change gives the operation a new identifier. Identifiers from `MODULE_BASE`
+// belong to whichever module a node's catalog placed there, and a receiver answers an identifier it does not serve
+// with `Error::UnknownOperation`.
 
 /* === Modules === */
 
@@ -30,18 +31,24 @@ use serde::{
 };
 
 // Local Imports
-use super::{EventPayload, Request, Response, gateway, motion, node};
-use crate::error::Error;
+use super::{EventPayload, InvocationEvent, Request, Response, gateway, node};
+use crate::{
+    error::Error,
+    module::{MODULE_BASE, MODULE_END, MODULE_LAST, ModuleEvent, ModuleKey, ModuleRequest, Payload},
+};
 
 /* === Constants === */
 
-const RESPONSE_ERROR: u8 = 0x7F;
+const RESPONSE_MODULE: u8 = 0x40;
+const RESPONSE_ACCEPTED: u8 = 0x41;
+const RESPONSE_ERROR: u8 = 0xFF;
+const EVENT_INVOCATION: u8 = 0x01;
 
 /* === Macros === */
 
 macro_rules! operations {
     ($($group:ident($module:ident)::$variant:ident = $id:literal, $name:literal, usb: $usb:literal, mesh: $mesh:literal, write: $write:literal;)*) => {
-        /// Every request operation, in identifier order.
+        /// Every runtime operation, in identifier order.
         pub const OPERATIONS: &[Operation] = &[$(Operation { id: $id, name: $name, usb: $usb, mesh: $mesh, write: $write }),*];
 
         $(
@@ -51,19 +58,34 @@ macro_rules! operations {
                     None => panic!("every operation body has a table entry"),
                 };
             }
+
+            impl RouteRequest for $module::$variant {
+                const ROUTE: Route = Route::Core($id);
+
+                fn from_request(request: Request) -> Result<Self, Error> {
+                    Self::try_from(request).map_err(|_| Error::InvalidInput)
+                }
+            }
         )*
 
         impl Request {
-            /// The stable operation this request addresses.
+            /// The runtime operation this request addresses; `None` for a module operation.
             #[must_use]
-            pub const fn operation(&self) -> &'static Operation {
+            pub const fn operation(&self) -> Option<&'static Operation> {
                 // Exhaustive, so a request variant without an identifier fails to compile.
                 let id = match self {
                     $(Self::$group($module::Request::$variant(_)) => $id,)*
+                    Self::Module(_) => return None,
                 };
-                match Operation::find(id) {
-                    Some(operation) => operation,
-                    None => panic!("every request variant has a table entry"),
+                Operation::find(id)
+            }
+
+            /// The one-byte identifier this request leads with.
+            #[must_use]
+            pub const fn id(&self) -> u8 {
+                match self {
+                    $(Self::$group($module::Request::$variant(_)) => $id,)*
+                    Self::Module(request) => request.operation,
                 }
             }
         }
@@ -72,12 +94,17 @@ macro_rules! operations {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 match self {
                     $(Self::$group($module::Request::$variant(body)) => tagged(serializer, $id, body),)*
+                    Self::Module(request) => tagged(serializer, request.operation, &(request.check, request.admission, &request.payload)),
                 }
             }
         }
 
         tagged_deserialize!(Request, "a request operation", |id, seq| match id {
             $($id => Ok(Request::$group($module::Request::$variant(body(&mut seq)?))),)*
+            MODULE_BASE..=MODULE_LAST => {
+                let (check, admission, payload) = body(&mut seq)?;
+                Ok(Request::Module(ModuleRequest { operation: id, check, admission, payload }))
+            }
             _ => Err(de::Error::custom("unknown operation")),
         });
     };
@@ -117,7 +144,7 @@ macro_rules! tagged_deserialize {
 
 /* === Structs === */
 
-/// A request operation: its frozen identifier, name and access rules.
+/// A runtime operation: its frozen identifier, name and access rules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Operation {
     pub id: u8,
@@ -131,17 +158,33 @@ pub struct Operation {
     pub write: bool,
 }
 
-/// The operations a node serves, one bit per identifier below [`OperationSet::LIMIT`].
+/// The runtime operations a node serves, one bit per identifier below [`OperationSet::LIMIT`].
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
-pub struct OperationSet([u8; 16]);
+pub struct OperationSet([u8; 8]);
 
 /* === Enums === */
 
+/// What a route serves: a runtime operation by identifier, or a module operation by module key and ordinal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Route {
+    Core(u8),
+
+    Module { key: ModuleKey, ordinal: u8 },
+}
+
 /* === Traits === */
 
-/// A request body addressed by exactly one operation.
+/// A runtime request body addressed by exactly one operation.
 pub trait OperationRequest {
     const OPERATION: &'static Operation;
+}
+
+/// A request body a node route can serve, runtime or module.
+pub trait RouteRequest: Sized {
+    const ROUTE: Route;
+
+    /// Decodes the body from a request the runtime already matched to [`RouteRequest::ROUTE`].
+    fn from_request(request: Request) -> Result<Self, Error>;
 }
 
 /* === Implementations === */
@@ -161,16 +204,28 @@ impl Operation {
 }
 
 impl OperationSet {
-    pub const EMPTY: Self = Self([0; 16]);
+    pub const EMPTY: Self = Self([0; 8]);
 
-    /// Operation identifiers stay below this so every operation fits the set `node/describe` carries.
-    pub const LIMIT: u8 = 0x80;
+    /// Runtime identifiers stay below the module slot range.
+    pub const LIMIT: u8 = MODULE_BASE;
 
     #[must_use]
     pub const fn with(mut self, operation: &Operation) -> Self {
-        assert!(operation.id < Self::LIMIT, "operation identifiers stay below OperationSet::LIMIT");
+        assert!(operation.id < Self::LIMIT, "runtime operation identifiers stay below OperationSet::LIMIT");
         self.0[(operation.id / 8) as usize] |= 1 << (operation.id % 8);
         self
+    }
+
+    /// Adds a route's runtime operation; module routes are listed by `node.modules` instead.
+    #[must_use]
+    pub const fn with_route(self, route: Route) -> Self {
+        match route {
+            Route::Core(id) => match Operation::find(id) {
+                Some(operation) => self.with(operation),
+                None => panic!("every runtime route has a table entry"),
+            },
+            Route::Module { .. } => self,
+        }
     }
 
     #[must_use]
@@ -194,6 +249,17 @@ impl OperationSet {
     }
 }
 
+impl Route {
+    #[must_use]
+    pub const fn matches(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Core(left), Self::Core(right)) => left == right,
+            (Self::Module { key: left, ordinal: a }, Self::Module { key: right, ordinal: b }) => left.0 == right.0 && a == b,
+            _ => false,
+        }
+    }
+}
+
 operations! {
     Node(node)::Describe = 0x01, "node.describe", usb: true, mesh: true, write: false;
     Node(node)::Status = 0x02, "node.status", usb: true, mesh: true, write: false;
@@ -206,13 +272,8 @@ operations! {
     Node(node)::PulseAuxGpio = 0x09, "aux_gpio.pulse", usb: true, mesh: true, write: true;
     Node(node)::Restart = 0x0A, "node.restart", usb: true, mesh: true, write: true;
     Node(node)::Poll = 0x0B, "node.poll", usb: true, mesh: true, write: false;
+    Node(node)::Modules = 0x0C, "node.modules", usb: true, mesh: true, write: false;
     Gateway(gateway)::Nodes = 0x20, "gateway.nodes", usb: true, mesh: false, write: false;
-    Motion(motion)::MoveTo = 0x30, "motion.move_to", usb: true, mesh: true, write: true;
-    Motion(motion)::MoveRelative = 0x31, "motion.move_relative", usb: true, mesh: true, write: true;
-    Motion(motion)::MoveTogether = 0x32, "motion.move_together", usb: true, mesh: true, write: true;
-    Motion(motion)::Stop = 0x33, "motion.stop", usb: true, mesh: true, write: true;
-    Motion(motion)::SetHome = 0x34, "motion.set_home", usb: true, mesh: true, write: true;
-    Motion(motion)::Configure = 0x35, "motion.configure", usb: true, mesh: true, write: true;
 }
 
 impl Serialize for Response {
@@ -232,10 +293,10 @@ impl Serialize for Response {
             }
             Self::Node(N::RestartScheduled { bootloader }) => tagged(serializer, 0x0A, bootloader),
             Self::Node(N::Polled) => tagged(serializer, 0x0B, &()),
+            Self::Node(N::Modules(body)) => tagged(serializer, 0x0C, body),
             Self::Gateway(gateway::Response::Nodes(body)) => tagged(serializer, 0x20, body),
-            Self::Motion(motion::Response::Accepted { invocation }) => tagged(serializer, 0x30, invocation),
-            Self::Motion(motion::Response::AcceptedTogether { invocations }) => tagged(serializer, 0x32, invocations),
-            Self::Motion(motion::Response::Configured) => tagged(serializer, 0x35, &()),
+            Self::Module(payload) => tagged(serializer, RESPONSE_MODULE, payload),
+            Self::Accepted(body) => tagged(serializer, RESPONSE_ACCEPTED, body),
             Self::Error(error) => tagged(serializer, RESPONSE_ERROR, error),
         }
     }
@@ -261,10 +322,10 @@ tagged_deserialize!(Response, "a response", |id, seq| {
         }
         0x0A => N::RestartScheduled { bootloader: body(&mut seq)? }.into(),
         0x0B => N::Polled.into(),
+        0x0C => N::Modules(body(&mut seq)?).into(),
         0x20 => gateway::Response::Nodes(body(&mut seq)?).into(),
-        0x30 => motion::Response::Accepted { invocation: body(&mut seq)? }.into(),
-        0x32 => motion::Response::AcceptedTogether { invocations: body(&mut seq)? }.into(),
-        0x35 => motion::Response::Configured.into(),
+        RESPONSE_MODULE => Response::Module(body(&mut seq)?),
+        RESPONSE_ACCEPTED => Response::Accepted(body(&mut seq)?),
         RESPONSE_ERROR => Response::Error(body(&mut seq)?),
         _ => return Err(de::Error::custom("unknown response")),
     })
@@ -274,7 +335,9 @@ tagged_deserialize!(Response, "a response", |id, seq| {
 #[derive(Serialize, Deserialize)]
 #[serde(rename = "EventPayload")]
 enum ReadableEvent {
-    Motion(motion::Event),
+    Invocation(InvocationEvent),
+
+    Module { module: u8, payload: Payload },
 
     Unknown { kind: u8 },
 }
@@ -282,7 +345,8 @@ enum ReadableEvent {
 impl From<ReadableEvent> for EventPayload {
     fn from(event: ReadableEvent) -> Self {
         match event {
-            ReadableEvent::Motion(event) => Self::Motion(event),
+            ReadableEvent::Invocation(event) => Self::Invocation(event),
+            ReadableEvent::Module { module, payload } => Self::Module(ModuleEvent { module, payload }),
             ReadableEvent::Unknown { kind } => Self::Unknown { kind },
         }
     }
@@ -290,55 +354,35 @@ impl From<ReadableEvent> for EventPayload {
 
 impl Serialize for EventPayload {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use motion::Event as M;
         if serializer.is_human_readable() {
-            return match *self {
-                Self::Motion(event) => ReadableEvent::Motion(event),
-                Self::Unknown { kind } => ReadableEvent::Unknown { kind },
+            return match self {
+                Self::Invocation(event) => ReadableEvent::Invocation(*event),
+                Self::Module(event) => ReadableEvent::Module {
+                    module: event.module,
+                    payload: event.payload.clone(),
+                },
+                Self::Unknown { kind } => ReadableEvent::Unknown { kind: *kind },
             }
             .serialize(serializer);
         }
         match self {
-            Self::Motion(M::Homed { channel, invocation }) => tagged(serializer, 0x30, &(channel, invocation)),
-            Self::Motion(M::PositionReached {
-                channel,
-                invocation,
-                requested,
-                actual,
-                timing,
-            }) => tagged(serializer, 0x31, &(channel, invocation, requested, actual, timing)),
-            Self::Motion(M::Stopped { channel, invocation }) => tagged(serializer, 0x32, &(channel, invocation)),
-            Self::Motion(M::Failed { channel, invocation }) => tagged(serializer, 0x33, &(channel, invocation)),
+            Self::Invocation(event) => tagged(serializer, EVENT_INVOCATION, &(event.invocation, event.channel, event.state)),
+            Self::Module(event) => tagged(serializer, event.module, &event.payload),
             Self::Unknown { kind } => tagged(serializer, *kind, &()),
         }
     }
 }
 
 tagged_deserialize!(EventPayload readable ReadableEvent, "an event", |kind, seq| {
-    use motion::Event as M;
     Ok(match kind {
-        0x30 => {
-            let (channel, invocation) = body(&mut seq)?;
-            EventPayload::Motion(M::Homed { channel, invocation })
+        EVENT_INVOCATION => {
+            let (invocation, channel, state) = body(&mut seq)?;
+            EventPayload::Invocation(InvocationEvent { invocation, channel, state })
         }
-        0x31 => {
-            let (channel, invocation, requested, actual, timing) = body(&mut seq)?;
-            EventPayload::Motion(M::PositionReached {
-                channel,
-                invocation,
-                requested,
-                actual,
-                timing,
-            })
-        }
-        0x32 => {
-            let (channel, invocation) = body(&mut seq)?;
-            EventPayload::Motion(M::Stopped { channel, invocation })
-        }
-        0x33 => {
-            let (channel, invocation) = body(&mut seq)?;
-            EventPayload::Motion(M::Failed { channel, invocation })
-        }
+        MODULE_BASE..=MODULE_LAST => EventPayload::Module(ModuleEvent {
+            module: kind,
+            payload: body(&mut seq)?,
+        }),
         kind => EventPayload::Unknown { kind },
     })
 });
@@ -387,10 +431,10 @@ tagged_deserialize!(Error, "an error", |code, seq| {
 
 /* === Public Functions === */
 
-/// Whether a request frame body starting with this byte names a known operation.
+/// Whether a request frame body starting with this byte names a runtime operation or a module slot.
 #[must_use]
 pub const fn is_known_operation(id: u8) -> bool {
-    Operation::find(id).is_some()
+    Operation::find(id).is_some() || (id >= MODULE_BASE && id < MODULE_END)
 }
 
 /* === Private Functions === */
@@ -417,6 +461,7 @@ mod tests {
     use super::*;
     use crate::{
         codec::{RequestFrame, RequestHeader, decode_request_frame},
+        motion,
         node::{AuxGpioId, InvocationId, NodeId, RequestId},
         wire::{Event, PROTOCOL_VERSION, mesh},
     };
@@ -443,17 +488,12 @@ mod tests {
                 (0x09, "aux_gpio.pulse"),
                 (0x0A, "node.restart"),
                 (0x0B, "node.poll"),
+                (0x0C, "node.modules"),
                 (0x20, "gateway.nodes"),
-                (0x30, "motion.move_to"),
-                (0x31, "motion.move_relative"),
-                (0x32, "motion.move_together"),
-                (0x33, "motion.stop"),
-                (0x34, "motion.set_home"),
-                (0x35, "motion.configure"),
             ]
         );
         assert_eq!(OPERATIONS.iter().map(|operation| operation.id).collect::<BTreeSet<_>>().len(), OPERATIONS.len());
-        assert!(OPERATIONS.iter().all(|operation| operation.id < 0x80 && operation.id != RESPONSE_ERROR));
+        assert!(OPERATIONS.iter().all(|operation| operation.id < MODULE_BASE));
         // Names Follow The Harmos Operation Grammar: Dotted `[a-z][a-z0-9_]*` Segments.
         let segment = |part: &str| {
             part.starts_with(|c: char| c.is_ascii_lowercase())
@@ -466,11 +506,50 @@ mod tests {
     fn requests_lead_with_operation() {
         let describe: Request = node::Describe.into();
         assert_eq!(encode(&describe), [0x01]);
-        assert_eq!(describe.operation().name, "node.describe");
+        assert_eq!(describe.operation().unwrap().name, "node.describe");
         let read: Request = node::ReadJournal { after_sequence: 5 }.into();
         assert_eq!(encode(&read)[0], 0x05);
         assert_eq!(postcard::from_bytes::<Request>(&encode(&read)).unwrap(), read);
-        assert!(postcard::from_bytes::<Request>(&[0x7E]).is_err());
+        assert!(postcard::from_bytes::<Request>(&[0x3E]).is_err());
+    }
+
+    #[test]
+    fn module_requests_opaque() {
+        let request = Request::Module(ModuleRequest {
+            operation: 0x53,
+            check: 0xA5,
+            admission: crate::module::Admission(0x81),
+            payload: Payload::from_slice(&[2]).unwrap(),
+        });
+        // Identifier, check byte, admission byte, then the length-prefixed body.
+        assert_eq!(encode(&request), [0x53, 0xA5, 0x81, 0x01, 0x02]);
+        assert_eq!(postcard::from_bytes::<Request>(&encode(&request)).unwrap(), request);
+        assert_eq!(request.operation(), None);
+        assert_eq!(request.id(), 0x53);
+        assert!(postcard::from_bytes::<Request>(&[0xFF, 0x00, 0x00, 0x00]).is_err());
+        let response = Response::module(&motion::Response::Configured);
+        assert_eq!(encode(&response), [RESPONSE_MODULE, 0x01, 0x00]);
+        assert_eq!(postcard::from_bytes::<Response>(&encode(&response)).unwrap(), response);
+    }
+
+    #[test]
+    fn events_tag_kind() {
+        let invocation = EventPayload::Invocation(InvocationEvent {
+            invocation: InvocationId(7),
+            channel: node::ChannelId(1),
+            state: node::InvocationState::Completed,
+        });
+        assert_eq!(encode(&invocation), [EVENT_INVOCATION, 0x07, 0x01, 0x01]);
+        let module = EventPayload::Module(ModuleEvent {
+            module: 0x46,
+            payload: Payload::from_slice(&[9, 9]).unwrap(),
+        });
+        assert_eq!(encode(&module), [0x46, 0x02, 0x09, 0x09]);
+        for event in [invocation, module] {
+            assert_eq!(postcard::from_bytes::<EventPayload>(&encode(&event)).unwrap(), event);
+            let json = serde_json::to_string(&event).unwrap();
+            assert_eq!(serde_json::from_str::<EventPayload>(&json).unwrap(), event);
+        }
     }
 
     #[test]
@@ -487,7 +566,7 @@ mod tests {
 
     #[test]
     fn unknown_operation_keeps_request_id() {
-        let mut frame = cobs_frame(&[PROTOCOL_VERSION, 0x09, 0x00, 0x7E, 0x01, 0x02]);
+        let mut frame = cobs_frame(&[PROTOCOL_VERSION, 0x09, 0x00, 0x3E, 0x01, 0x02]);
         let header = RequestHeader {
             version: PROTOCOL_VERSION,
             request_id: RequestId(9),
@@ -498,15 +577,15 @@ mod tests {
         let mut malformed = cobs_frame(&[PROTOCOL_VERSION, 0x09, 0x00, 0x08]);
         assert_eq!(decode_request_frame(&mut malformed), Ok(RequestFrame::Rejected { header, error: Error::InvalidInput }));
 
-        let mut foreign = cobs_frame(&[14, 0x09, 0x00, 0x00, 0x00]);
-        let header = RequestHeader { version: 14, ..header };
+        let mut foreign = cobs_frame(&[15, 0x09, 0x00, 0x00, 0x00]);
+        let header = RequestHeader { version: 15, ..header };
         assert_eq!(decode_request_frame(&mut foreign), Ok(RequestFrame::Rejected { header, error: Error::UnsupportedVersion }));
     }
 
     #[test]
     fn mesh_unknown_operation_rejected() {
-        // Header, `Message::Request`, acknowledgment fields, then operation 0x7E.
-        let packet = [PROTOCOL_VERSION, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x7E];
+        // Header, `Message::Request`, acknowledgment fields, then runtime identifier 0x3E, which no operation uses.
+        let packet = [PROTOCOL_VERSION, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x3E];
         let header = mesh::Header {
             version: PROTOCOL_VERSION,
             source: NodeId(1),
@@ -520,7 +599,7 @@ mod tests {
     #[test]
     fn newer_codes_decode_as_unknown() {
         assert_eq!(postcard::from_bytes::<Error>(&[0x60]).unwrap(), Error::Unknown { code: 0x60 });
-        assert_eq!(postcard::from_bytes::<EventPayload>(&[0x60, 0x01]).unwrap(), EventPayload::Unknown { kind: 0x60 });
+        assert_eq!(postcard::from_bytes::<EventPayload>(&[0x30, 0x01]).unwrap(), EventPayload::Unknown { kind: 0x30 });
         let response = Response::Error(Error::BoundElsewhere { gateway: NodeId(5) });
         assert_eq!(encode(&response), [RESPONSE_ERROR, 0x08, 0x05]);
         assert_eq!(postcard::from_bytes::<Response>(&encode(&response)).unwrap(), response);
@@ -531,7 +610,7 @@ mod tests {
         // The event closes the mesh response, so an unknown kind never hides the response before it.
         let event = Event {
             id: crate::node::EventId(3),
-            payload: EventPayload::Unknown { kind: 0x60 },
+            payload: EventPayload::Unknown { kind: 0x30 },
         };
         let message = mesh::Message::Response {
             response: node::Response::Polled.into(),
@@ -558,7 +637,7 @@ mod tests {
             }
             .into(),
             node::Response::RestartScheduled { bootloader: Some(node::Bootloader::Usb) }.into(),
-            motion::Response::Accepted { invocation: InvocationId(4) }.into(),
+            node::Accepted::one(node::ChannelId(1), InvocationId(4)).into(),
             motion::Response::Configured.into(),
         ];
         for response in responses {
@@ -568,14 +647,14 @@ mod tests {
 
     #[test]
     fn operation_set_frozen() {
-        let set = OperationSet::EMPTY.with(node::Describe::OPERATION).with(motion::MoveTo::OPERATION);
-        // One Bit Per Identifier, Least Significant First, Always Sixteen Bytes.
-        let mut expected = [0; 16];
+        let set = OperationSet::EMPTY.with(node::Describe::OPERATION).with(gateway::Nodes::OPERATION).with_route(motion::MoveTo::ROUTE);
+        // One Bit Per Identifier, Least Significant First, Always Eight Bytes; Module Routes Add No Bits.
+        let mut expected = [0; 8];
         expected[0] = 0b10;
-        expected[6] = 0b1;
+        expected[4] = 0b1;
         assert_eq!(encode(&set), expected);
         assert!(set.contains(node::Describe::OPERATION) && !set.contains(node::Status::OPERATION));
-        assert_eq!(set.iter().map(|operation| operation.name).collect::<std::vec::Vec<_>>(), ["node.describe", "motion.move_to"]);
+        assert_eq!(set.iter().map(|operation| operation.name).collect::<std::vec::Vec<_>>(), ["node.describe", "gateway.nodes"]);
         assert!(OPERATIONS.iter().all(|operation| operation.id < OperationSet::LIMIT));
     }
 

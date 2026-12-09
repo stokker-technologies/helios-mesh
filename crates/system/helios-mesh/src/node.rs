@@ -22,10 +22,15 @@ pub use helios_mesh_protocol::node::{
 };
 pub use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteName, SatelliteReport, SatelliteState};
 
+pub use crate::modules::{ModuleReply, ModuleSlot};
+
 /* === Imports === */
 
 // Standard Library Imports
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 // Third Party Imports
 
@@ -37,7 +42,12 @@ use crate::{
     motion::{self, AxesGuard, Description, StepperConfig},
     transport::{Connection, DEFAULT_TIMEOUT, EXTENDED_TIMEOUT, UsbDevice, usb_devices},
 };
-use helios_mesh_protocol::{call::Call, gateway, node};
+use helios_mesh_protocol::{
+    call::{Call, CallError},
+    gateway,
+    module::{Fingerprint, Module, ModuleCatalog, ModuleKey, ModuleOperation, ModuleRequest, Payload},
+    node, wire,
+};
 
 /* === Constants === */
 
@@ -59,7 +69,12 @@ pub struct NodeHandle {
     id: NodeId,
     remote: bool,
     timeout: Option<Duration>,
+    // The node's module catalog, shared by clones and refreshed when the node refuses a stale identifier.
+    catalog: Arc<Mutex<Option<ModuleCatalog>>>,
 }
+
+/// A prepared wire request whose raw response the caller decodes.
+struct Raw(wire::Request);
 
 #[derive(Clone)]
 pub struct Invocation {
@@ -82,9 +97,29 @@ pub enum DeviceSelector {
 
 /* === Implementations === */
 
+impl From<Raw> for wire::Request {
+    fn from(raw: Raw) -> Self {
+        raw.0
+    }
+}
+
+impl Call for Raw {
+    type Output = wire::Response;
+
+    fn decode(response: wire::Response) -> core::result::Result<Self::Output, CallError> {
+        Ok(response)
+    }
+}
+
 impl NodeHandle {
     pub(crate) fn new(connection: Connection, id: NodeId, remote: bool) -> Self {
-        Self { connection, id, remote, timeout: None }
+        Self {
+            connection,
+            id,
+            remote,
+            timeout: None,
+            catalog: Arc::default(),
+        }
     }
 
     pub async fn connect(selector: DeviceSelector) -> Result<Self> {
@@ -186,6 +221,79 @@ impl NodeHandle {
 
     pub async fn describe(&self) -> Result<NodeDescription> {
         self.request(node::Describe).await
+    }
+
+    /// The modules this node composes, fetched afresh and cached for module calls.
+    pub async fn modules(&self) -> Result<ModuleCatalog> {
+        let catalog = self.request(node::Modules).await?;
+        *self.catalog.lock().unwrap_or_else(PoisonError::into_inner) = Some(catalog.clone());
+        Ok(catalog)
+    }
+
+    /// Calls a module operation with its typed body; the node's catalog resolves its identifier.
+    pub async fn call<O: ModuleOperation>(&self, operation: O) -> Result<ModuleReply<<O::Module as Module>::Response>> {
+        let definition = <O::Module as Module>::DEFINITION;
+        let response = self
+            .send_module(definition.id, definition.key, definition.fingerprint, |slot| {
+                ModuleRequest::new(slot, &operation).map_err(Error::from)
+            })
+            .await?;
+        crate::modules::typed_reply::<O::Module>(response)
+    }
+
+    /// Calls a module operation by its qualified name, such as `acme.relay.toggle`, with a JSON body.
+    ///
+    /// The module's descriptor must be registered (see [`crate::modules::register`]); `helios.motion` always is. The
+    /// reply is `{"accepted": [{"channel": .., "invocation": ..}]}` for operations that start invocations, otherwise
+    /// the module response as JSON.
+    pub async fn operation(&self, operation: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+        let (descriptor, ordinal) = crate::modules::registry().read().unwrap_or_else(PoisonError::into_inner).resolve(operation)?;
+        let encoded = descriptor.encode(ordinal, body)?;
+        let payload = Payload::from_slice(&encoded).map_err(|_| Error::InvalidArgument("the operation body exceeds one packet"))?;
+        let admission = descriptor.operations[usize::from(ordinal)].admission();
+        let fingerprint = descriptor.fingerprint();
+        let response = self
+            .send_module(&descriptor.id, descriptor.key(), fingerprint, |slot| {
+                Ok(ModuleRequest {
+                    operation: slot.base + ordinal,
+                    check: fingerprint.check(),
+                    admission,
+                    payload: payload.clone(),
+                })
+            })
+            .await?;
+        crate::modules::json_reply(&descriptor, response)
+    }
+
+    async fn send_module(
+        &self, module: &str, key: ModuleKey, fingerprint: Fingerprint, encode: impl Fn(&ModuleSlot) -> Result<ModuleRequest>,
+    ) -> Result<wire::Response> {
+        // One retry with a fresh catalog: the node may have been reflashed with other modules since it was cached.
+        for refreshed in [false, true] {
+            let cached = if refreshed { None } else { self.catalog.lock().unwrap_or_else(PoisonError::into_inner).clone() };
+            let catalog = match cached {
+                Some(catalog) => catalog,
+                None => self.modules().await?,
+            };
+            let slot = catalog.find(key).copied().ok_or_else(|| Error::ModuleMissing { node: self.id, module: module.to_owned() })?;
+            if slot.fingerprint != fingerprint {
+                if refreshed {
+                    return Err(Error::ModuleMismatch {
+                        node: self.id,
+                        module: module.to_owned(),
+                        host: fingerprint,
+                        device: slot.fingerprint,
+                    });
+                }
+                continue;
+            }
+            let response = self.call_extended(Raw(encode(&slot)?.into()), false).await?;
+            if !refreshed && response == wire::Response::Error(helios_mesh_protocol::error::Error::UnknownOperation) {
+                continue;
+            }
+            return Ok(response);
+        }
+        unreachable!("the refreshed attempt always returns")
     }
 
     pub async fn status(&self) -> Result<NodeStatus> {
@@ -300,13 +408,14 @@ impl NodeHandle {
 
     pub(crate) async fn configure(&self, steppers: &[StepperConfig]) -> Result<()> {
         let configuration = motion::build_configuration(steppers)?;
-        self.request(helios_mesh_protocol::motion::Configure { configuration }).await
+        self.call(helios_mesh_protocol::motion::Configure { configuration }).await?.response()?;
+        Ok(())
     }
 
     pub(crate) async fn gateway(&self) -> Result<GatewayNode> {
         let info = self.describe().await?.info;
-        if info.node_type != crate::NodeType::Gateway {
-            tracing::warn!(node = self.id.0, actual = ?info.node_type, expected = ?crate::NodeType::Gateway, "gateway connection selected another node type");
+        if info.kind != crate::kinds::GATEWAY {
+            tracing::warn!(node = self.id.0, actual = %info.kind, expected = crate::kinds::GATEWAY, "gateway connection selected another node kind");
             return Err(Error::Unsupported);
         }
         Ok(GatewayNode::new(self.clone()))
@@ -433,7 +542,7 @@ fn select_coordinator(devices: &[UsbDevice], probes: &[Option<NodeDescription>])
         .zip(probes)
         .filter_map(|(device, probe)| {
             let description = probe.as_ref()?;
-            (description.info.node_type == crate::NodeType::Gateway).then_some(device)
+            (description.info.kind == crate::kinds::GATEWAY).then_some(device)
         })
         .collect();
     match coordinators.len() {
@@ -461,7 +570,7 @@ mod tests {
 
     fn description(coordinator: bool) -> NodeDescription {
         let mut info = testing::info(NodeId(0));
-        info.node_type = if coordinator { crate::NodeType::Gateway } else { crate::NodeType::Sidecar };
+        info.kind = crate::kinds::node_kind(if coordinator { crate::kinds::GATEWAY } else { crate::kinds::SIDECAR }).unwrap();
         NodeDescription {
             info,
             satellites: heapless::Vec::new(),

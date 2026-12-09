@@ -24,8 +24,8 @@ use embassy_executor::Spawner;
 
 // Local Imports
 use helios_mesh::{
-    AuxGpioConfigured, AuxGpioId, AuxGpioPulseScheduled, AuxiliaryPin, Board, Channel, ConfigureAuxGpio, Context, Node, NodeType,
-    PulseAuxGpio, RequestError,
+    AuxGpioConfigured, AuxGpioId, AuxGpioPulseScheduled, AuxiliaryPin, Board, Channel, ConfigureAuxGpio, Context, Node, PulseAuxGpio,
+    RequestError,
 };
 use jobs::{Jobs, Pulse};
 
@@ -67,7 +67,7 @@ impl Sidecar {
 impl Node for Sidecar {
     type Config = ();
 
-    const NODE_TYPE: helios_mesh::NodeType = NodeType::Sidecar;
+    const KIND: &'static str = helios_mesh::kinds::SIDECAR;
 
     #[helios_mesh::route]
     #[expect(

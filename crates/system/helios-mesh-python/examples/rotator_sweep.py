@@ -36,7 +36,7 @@ from helios_mesh import (
     DeviceSelector,
     GatewayNode,
     InvocationStoppedError,
-    NodeType,
+    NodeKind,
     NodeUnreachableError,
     RotatorNode,
     UnavailableError,
@@ -114,7 +114,7 @@ async def resolve_node(args: Namespace) -> RotatorNode:
         return await RotatorNode.connect(selector(args))
 
     gateway = await GatewayNode.connect(selector(args))
-    target = NodeId(args.node) if args.node is not None else await gateway.scan_one(NodeType.ROTATOR)
+    target = NodeId(args.node) if args.node is not None else await gateway.scan_one(NodeKind.ROTATOR)
     node = await gateway.connect_node(target)
     if not isinstance(node, RotatorNode):
         raise ValueError("the selected node is not a rotator")

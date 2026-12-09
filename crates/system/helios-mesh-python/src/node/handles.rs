@@ -135,6 +135,44 @@ impl PyNodeHandle {
         awaitable(py, async move { node.poll().await })
     }
 
+    /// Reads the node's module catalog: one dict per module with its id (when registered), key, fingerprint, base and operation count.
+    fn modules<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let node = self.inner.clone();
+        json_awaitable(py, async move {
+            let catalog = node.modules().await?;
+            let registry = helios_mesh::modules::registry().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            Ok(serde_json::Value::Array(
+                catalog
+                    .modules
+                    .iter()
+                    .map(|slot| {
+                        serde_json::json!({
+                            "id": registry.by_key(slot.key).map(|descriptor| descriptor.id.clone()),
+                            "key": slot.key.0,
+                            "fingerprint": slot.fingerprint.0,
+                            "base": slot.base,
+                            "operations": slot.operations,
+                        })
+                    })
+                    .collect(),
+            ))
+        })
+    }
+
+    /// Calls a module operation by qualified name, such as `helios.motion.stop`, with a JSON-compatible body.
+    #[pyo3(signature = (operation, body = None))]
+    fn operation<'py>(&self, py: Python<'py>, operation: String, body: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
+        let body = match body {
+            Some(body) => {
+                let text: String = py.import("json")?.call_method1("dumps", (body,))?.extract()?;
+                serde_json::from_str(&text).map_err(|error| PyValueError::new_err(error.to_string()))?
+            }
+            None => serde_json::Value::Null,
+        };
+        let node = self.inner.clone();
+        json_awaitable(py, async move { node.operation(&operation, &body).await })
+    }
+
     fn invocation(&self, id: &PyInvocationId) -> PyInvocation {
         PyInvocation { inner: self.inner.invocation(id.inner) }
     }
@@ -185,5 +223,14 @@ impl PyInvocation {
 /* === Public Functions === */
 
 /* === Private Functions === */
+
+fn json_awaitable(
+    py: Python<'_>, future: impl Future<Output = helios_mesh::Result<serde_json::Value>> + Send + 'static,
+) -> PyResult<Bound<'_, PyAny>> {
+    pyo3_async_runtimes::tokio::future_into_py(py, async move {
+        let value = future.await.map_err(|error| crate::error::map_error(&error))?;
+        Python::attach(|py| -> PyResult<Py<PyAny>> { Ok(py.import("json")?.call_method1("loads", (value.to_string(),))?.unbind()) })
+    })
+}
 
 /* === Tests === */

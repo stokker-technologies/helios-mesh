@@ -143,6 +143,8 @@ mod tests {
     use crate::{
         diagnostics::{JOURNAL_PAGE_SIZE, JournalEntry, JournalEvent, JournalPage},
         gateway::{self, NODE_PAGE_SIZE, NodePage},
+        module::{MODULE_BASE, Module, ModuleEvent, ModuleRequest},
+        motion::Motion,
         motion::{
             Configuration, Configure, Event as MotionEvent, Limits, Mechanics, Microsteps, MoveTo, Power, Settings, StepperConfiguration,
             Target, Timing,
@@ -155,6 +157,23 @@ mod tests {
     const GATEWAY: NodeId = NodeId(273_282);
     const ROTATOR: NodeId = NodeId(566_114);
 
+    // The Motion Module At The First Slot, As On The Rotator.
+    impl From<MoveTo> for Request {
+        fn from(request: MoveTo) -> Self {
+            Self::Module(ModuleRequest::new(&Motion::DEFINITION.slot(MODULE_BASE), &request).unwrap())
+        }
+    }
+
+    impl From<Configure> for Request {
+        fn from(request: Configure) -> Self {
+            Self::Module(ModuleRequest::new(&Motion::DEFINITION.slot(MODULE_BASE), &request).unwrap())
+        }
+    }
+
+    fn motion_event(event: MotionEvent) -> EventPayload {
+        EventPayload::Module(ModuleEvent::new::<Motion>(&Motion::DEFINITION.slot(MODULE_BASE), &event).unwrap())
+    }
+
     fn encoded_length(envelope: &Envelope) -> usize {
         let mut buffer = [0; MAX_PACKET_SIZE];
         encode(envelope, &mut buffer).unwrap().len()
@@ -163,7 +182,7 @@ mod tests {
     fn completed_event() -> Event {
         Event {
             id: EventId(63),
-            payload: EventPayload::Motion(MotionEvent::PositionReached {
+            payload: motion_event(MotionEvent::PositionReached {
                 channel: ChannelId(2),
                 invocation: InvocationId(63),
                 requested: Target::Rotational { microdegrees: -45_000_000 },
@@ -176,7 +195,7 @@ mod tests {
     fn current_rotator_status() -> NodeStatus {
         NodeStatus {
             info: NodeInfo {
-                node_type: crate::nodes::NodeType::Sidecar,
+                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
                 id: ROTATOR,
                 firmware: FIRMWARE_VERSION,
             },
@@ -296,20 +315,21 @@ mod tests {
         );
         assert!(motion_length <= 32);
         assert!(configuration_length <= 64);
-        assert_eq!(status_length, 26);
-        assert_eq!(event_length, 26);
+        // Wire 16 spends three bytes on the dotted `helios.` kind prefix and two on the module event's slot tag and length.
+        assert_eq!(status_length, 29);
+        assert_eq!(event_length, 28);
         assert_eq!(envelope_length, 14);
         assert_eq!(response_length, status_length + event_length + envelope_length);
-        assert_eq!(response_length, 66);
+        assert_eq!(response_length, 71);
         assert!(response_length <= MAX_PACKET_SIZE);
-        assert_eq!(MAX_PACKET_SIZE - response_length, 30);
+        assert_eq!(MAX_PACKET_SIZE - response_length, 25);
     }
 
     #[test]
     fn status_wide_risk() {
         let event = Event {
             id: EventId(u32::MAX),
-            payload: EventPayload::Motion(MotionEvent::PositionReached {
+            payload: motion_event(MotionEvent::PositionReached {
                 channel: ChannelId(u8::MAX),
                 invocation: InvocationId(u32::MAX),
                 requested: Target::Rotational { microdegrees: i32::MIN },
@@ -372,7 +392,7 @@ mod tests {
         // exchange -- the hardware regression this test locks shut.
         let status = NodeStatus {
             info: NodeInfo {
-                node_type: crate::nodes::NodeType::Sidecar,
+                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
                 id: ROTATOR,
                 firmware: FIRMWARE_VERSION,
             },
@@ -381,7 +401,7 @@ mod tests {
         };
         let event = Event {
             id: EventId(5_000_000),
-            payload: EventPayload::Motion(MotionEvent::PositionReached {
+            payload: motion_event(MotionEvent::PositionReached {
                 channel: ChannelId(4),
                 invocation: InvocationId(5_000_000),
                 requested: Target::Rotational { microdegrees: -180_000_000 },
@@ -435,9 +455,10 @@ mod tests {
         // The pair must fit, with the shortfall satellites caused (this
         // exact scenario encoded to 100 bytes, 4 over budget, while
         // satellites still lived on `NodeStatus`) more than reclaimed --
-        // not merely broken even on a single knife-edge byte.
+        // not merely broken even on a single knife-edge byte. Wire 16's
+        // dotted kind label and module event length byte leave 3 bytes.
         assert!(pair_length <= MAX_PACKET_SIZE);
-        assert!(MAX_PACKET_SIZE - pair_length >= 4, "pair headroom did not recover the satellites-era shortfall");
+        assert!(MAX_PACKET_SIZE - pair_length >= 3, "pair headroom did not recover the satellites-era shortfall");
     }
 
     #[test]
@@ -449,7 +470,7 @@ mod tests {
         // the same shape a real rotator's enrollment response carries.
         let description = NodeDescription {
             info: NodeInfo {
-                node_type: crate::nodes::NodeType::Sidecar,
+                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
                 id: ROTATOR,
                 firmware: FIRMWARE_VERSION,
             },
@@ -601,7 +622,7 @@ mod tests {
     fn rotator_summary(id: u32) -> NodeSummary {
         NodeSummary {
             info: NodeInfo {
-                node_type: crate::nodes::NodeType::Sidecar,
+                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
                 id: NodeId(id),
                 firmware: FIRMWARE_VERSION,
             },
@@ -652,6 +673,37 @@ mod tests {
         let mut buffer = [0_u8; 256];
         let length = postcard::to_slice(&envelope, &mut buffer).unwrap().len();
         std::println!("realistic_node_page_bytes={length} mesh_packet_budget_bytes={MAX_PACKET_SIZE} node_page_size={NODE_PAGE_SIZE}");
+        assert!(length <= crate::codec::MAX_FRAME_SIZE);
+    }
+
+    #[test]
+    fn full_module_catalog_packet() {
+        // Every slot taken, with worst-case session and identifiers: `node.modules` must cross the mesh in one packet.
+        let mut modules = heapless::Vec::new();
+        for index in 0..crate::module::MAX_MODULES {
+            let base = MODULE_BASE + u8::try_from(index).unwrap() * 32;
+            modules
+                .push(crate::module::ModuleSlot {
+                    key: crate::module::ModuleKey(u32::MAX),
+                    fingerprint: crate::module::Fingerprint(u32::MAX),
+                    base,
+                    operations: 32,
+                })
+                .unwrap();
+        }
+        let envelope = Envelope {
+            version: PROTOCOL_VERSION,
+            source: NodeId(NodeId::MAX_DEVICE),
+            session: SessionId(u16::MAX),
+            destination: NodeId(NodeId::MAX_DEVICE),
+            request_id: RequestId(u32::MAX),
+            message: Message::Response {
+                response: Response::Node(node::Response::Modules(crate::module::ModuleCatalog { modules })),
+                event: None,
+            },
+        };
+        let length = encoded_length(&envelope);
+        std::println!("full_module_catalog_bytes={length} packet_budget_bytes={MAX_PACKET_SIZE}");
         assert!(length <= MAX_PACKET_SIZE);
     }
 }

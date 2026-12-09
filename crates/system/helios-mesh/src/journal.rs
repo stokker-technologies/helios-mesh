@@ -183,8 +183,8 @@ impl Cursor {
 pub const fn event_name(event: &JournalEvent) -> &'static str {
     match event {
         JournalEvent::MotionAccepted { .. } => "hnm.motion.accepted",
-        JournalEvent::CapabilityEventQueued { .. } => "hnm.capability-event.queued",
-        JournalEvent::CapabilityEventReturned { .. } => "hnm.capability-event.returned",
+        JournalEvent::EventQueued { .. } => "hnm.event.queued",
+        JournalEvent::EventReturned { .. } => "hnm.event.returned",
         JournalEvent::RequestRetried { .. } => "hnm.request.retried",
         JournalEvent::MeshRoundTrip { .. } => "hnm.mesh.round-trip",
         JournalEvent::MeshRequestReceived { .. } => "hnm.mesh.request-received",

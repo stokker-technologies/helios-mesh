@@ -23,7 +23,15 @@ use core::future::Future;
 // Local Imports
 use super::{ctx::Ctx, storage::Document};
 use crate::ui::RoundTripStats;
-use helios_mesh_protocol::wire;
+use helios_mesh_protocol::{
+    error::Error,
+    module::{ModuleCatalog, ModuleDefinition},
+    nodes,
+    wire::{
+        self,
+        operation::{OperationSet, Route, RouteRequest},
+    },
+};
 
 /* === Constants === */
 
@@ -38,6 +46,14 @@ pub const MAX_STATUS_ROWS: usize = 6;
 #[derive(Clone, Debug)]
 pub struct Outcome {
     pub(crate) response: wire::Response,
+}
+
+/// A request the runtime matched to a route: a runtime operation, or a module operation it resolved through the
+/// node's catalog and verified against the module's fingerprint.
+#[derive(Clone, Debug)]
+pub struct Routed {
+    pub(crate) request: wire::Request,
+    pub(crate) route: Route,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,20 +84,22 @@ pub enum StatusValue {
 /* === Traits === */
 
 pub trait Node: Sized {
-    type Request: TryFrom<wire::Request>;
-
     type Config: Document;
 
-    const NODE_TYPE: helios_mesh_protocol::nodes::NodeType;
+    /// A dotted label such as `acme.greenhouse`; hosts read capabilities from operations and modules instead.
+    const KIND: &'static str;
 
-    /// The operations `handle_request` serves; `#[helios_mesh::node]` derives it from the routes.
-    const ROUTES: helios_mesh_protocol::wire::operation::OperationSet = helios_mesh_protocol::wire::operation::OperationSet::EMPTY;
+    /// The modules this node composes, in slot order; their operations take identifiers from `MODULE_BASE` upward.
+    const MODULES: &'static [&'static ModuleDefinition] = &[];
+
+    /// The runtime operations `handle_request` serves; `#[helios_mesh::node]` derives it from the routes.
+    const ROUTES: OperationSet = OperationSet::EMPTY;
 
     fn channels(&self) -> impl Iterator<Item = crate::jobs::ChannelRef<'_>> {
         core::iter::empty()
     }
 
-    fn handle_request(&mut self, cx: &mut Ctx<'_, Self>, request: Self::Request) -> impl Future<Output = Outcome>;
+    fn handle_request(&mut self, cx: &mut Ctx<'_, Self>, request: Routed) -> impl Future<Output = Outcome>;
 
     fn before_request(&mut self, _request: &mut wire::Request) -> Result<(), helios_mesh_protocol::error::Error> {
         Ok(())
@@ -113,6 +131,27 @@ impl Outcome {
     }
 }
 
+impl Routed {
+    #[must_use]
+    pub const fn route(&self) -> Route {
+        self.route
+    }
+
+    #[must_use]
+    pub const fn request(&self) -> &wire::Request {
+        &self.request
+    }
+
+    /// The typed body when this request is `T`'s route: `Err(self)` hands it to the next route.
+    #[cfg_attr(
+        not(target_arch = "arm"),
+        expect(clippy::result_large_err, reason = "The unmatched request moves on to the next route; no_std routing cannot box it.")
+    )]
+    pub fn take<T: RouteRequest>(self) -> Result<Result<T, Error>, Self> {
+        if self.route.matches(T::ROUTE) { Ok(T::from_request(self.request)) } else { Err(self) }
+    }
+}
+
 impl StatusRows {
     #[must_use]
     pub const fn new() -> Self {
@@ -130,6 +169,30 @@ impl StatusRows {
 }
 
 /* === Public Functions === */
+
+/// Whether a node's kind and modules are valid; `#[helios_mesh::node]` asserts it at compile time.
+#[must_use]
+pub const fn composes(kind: &str, modules: &[&'static ModuleDefinition]) -> bool {
+    nodes::is_node_kind(kind) && ModuleCatalog::fits(modules)
+}
+
+/// Adds a route to a node's runtime operation set, refusing a module route whose module the node does not compose.
+#[must_use]
+pub const fn with_route(set: OperationSet, route: Route, modules: &[&'static ModuleDefinition]) -> OperationSet {
+    if let Route::Module { key, ordinal } = route {
+        let mut index = 0;
+        let mut found = false;
+        while index < modules.len() {
+            if modules[index].key.0 == key.0 {
+                assert!((ordinal as usize) < modules[index].operations.len(), "a module route names an undeclared operation");
+                found = true;
+            }
+            index += 1;
+        }
+        assert!(found, "a route serves a module missing from the node's MODULES");
+    }
+    set.with_route(route)
+}
 
 /* === Private Functions === */
 

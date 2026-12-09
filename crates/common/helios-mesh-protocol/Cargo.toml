@@ -14,13 +14,12 @@ repository.workspace = true
 
 [features]
 default = []
-std = ["postcard/use-std", "serde/std"]
+std = ["postcard/use-std", "postcard-schema/use-std", "serde/std"]
 
 # === Dependencies === #
 
 [dependencies]
 # Local
-helios-mesh-macros = { workspace = true }
 
 # Git
 
@@ -35,6 +34,7 @@ heapless = { workspace = true }
 # Serialization
 cobs = { workspace = true }
 postcard = { workspace = true }
+postcard-schema = { workspace = true, features = ["derive", "heapless-v0_9"] }
 serde = { workspace = true }
 
 # Configuration
@@ -58,6 +58,10 @@ serde = { workspace = true }
 # === Build Dependencies === #
 
 # === Dev Dependencies === #
+
+[dev-dependencies]
+# Serialization
+serde_json = { workspace = true }
 
 # === Target Dependencies === #
 

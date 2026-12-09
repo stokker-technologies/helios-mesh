@@ -23,9 +23,8 @@ use serde::{Deserialize, Serialize};
 // Local Imports
 use crate::{
     motion::{Target, Timing},
-    node::{ChannelId, InvocationId, NodeId, RequestId},
+    node::{ChannelId, EventId, InvocationId, NodeId, RequestId},
     satellite::{SatelliteName, SatelliteState},
-    wire::Event,
 };
 
 /* === Constants === */
@@ -89,33 +88,92 @@ pub struct JournalPage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum JournalEvent {
-    MotionAccepted { peer: NodeId, request_id: RequestId, channel: ChannelId, invocation: InvocationId, target: Target },
+    MotionAccepted {
+        peer: NodeId,
+        request_id: RequestId,
+        channel: ChannelId,
+        invocation: InvocationId,
+        target: Target,
+    },
 
-    CapabilityEventQueued { peer: NodeId, event: Event },
+    /// An event queued for a peer: its identifier and its kind byte (`0x01` invocation, a module's base slot otherwise).
+    EventQueued {
+        peer: NodeId,
+        event: EventId,
+        kind: u8,
+    },
 
-    CapabilityEventReturned { peer: NodeId, request_id: RequestId, event: Event },
+    EventReturned {
+        peer: NodeId,
+        request_id: RequestId,
+        event: EventId,
+        kind: u8,
+    },
 
-    RequestRetried { peer: NodeId, request_id: RequestId, retry: u8 },
+    RequestRetried {
+        peer: NodeId,
+        request_id: RequestId,
+        retry: u8,
+    },
 
-    MeshRoundTrip { peer: NodeId, request_id: RequestId, duration_ms: u32 },
+    MeshRoundTrip {
+        peer: NodeId,
+        request_id: RequestId,
+        duration_ms: u32,
+    },
 
-    MeshRequestReceived { peer: NodeId, request_id: RequestId },
+    MeshRequestReceived {
+        peer: NodeId,
+        request_id: RequestId,
+    },
 
-    MeshResponseSent { peer: NodeId, request_id: RequestId },
+    MeshResponseSent {
+        peer: NodeId,
+        request_id: RequestId,
+    },
 
-    MeshTransmit { peer: NodeId, request_id: RequestId, turnaround_ms: u32, preparation_ms: u32, transmit_ms: u32 },
+    MeshTransmit {
+        peer: NodeId,
+        request_id: RequestId,
+        turnaround_ms: u32,
+        preparation_ms: u32,
+        transmit_ms: u32,
+    },
 
-    NodeEvicted { node: NodeId },
+    NodeEvicted {
+        node: NodeId,
+    },
 
-    SatelliteState { name: SatelliteName, state: SatelliteState },
+    SatelliteState {
+        name: SatelliteName,
+        state: SatelliteState,
+    },
 
-    InvocationCacheSaturated { node: NodeId, invocation: InvocationId },
+    InvocationCacheSaturated {
+        node: NodeId,
+        invocation: InvocationId,
+    },
 
-    MotionStopped { channel: ChannelId, invocation: InvocationId, interrupted: Option<InvocationId> },
+    MotionStopped {
+        channel: ChannelId,
+        invocation: InvocationId,
+        interrupted: Option<InvocationId>,
+    },
 
-    MotionCompleted { channel: ChannelId, invocation: InvocationId, requested: Target, actual: Target, timing: Timing },
+    MotionCompleted {
+        channel: ChannelId,
+        invocation: InvocationId,
+        requested: Target,
+        actual: Target,
+        timing: Timing,
+    },
 
-    I2cBaudApplied { frequency_hz: u32, hcnt: u16, lcnt: u16, spklen: u8 },
+    I2cBaudApplied {
+        frequency_hz: u32,
+        hcnt: u16,
+        lcnt: u16,
+        spklen: u8,
+    },
 }
 
 /* === Traits === */
@@ -127,8 +185,8 @@ impl JournalEvent {
     pub const fn involves(self, node: NodeId) -> bool {
         match self {
             Self::MotionAccepted { peer, .. }
-            | Self::CapabilityEventQueued { peer, .. }
-            | Self::CapabilityEventReturned { peer, .. }
+            | Self::EventQueued { peer, .. }
+            | Self::EventReturned { peer, .. }
             | Self::RequestRetried { peer, .. }
             | Self::MeshRoundTrip { peer, .. }
             | Self::MeshRequestReceived { peer, .. }
@@ -143,8 +201,8 @@ impl JournalEvent {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::MotionAccepted { .. } => "helios_mesh.motion.accepted",
-            Self::CapabilityEventQueued { .. } => "helios_mesh.capability-event.queued",
-            Self::CapabilityEventReturned { .. } => "helios_mesh.capability-event.returned",
+            Self::EventQueued { .. } => "helios_mesh.event.queued",
+            Self::EventReturned { .. } => "helios_mesh.event.returned",
             Self::RequestRetried { .. } => "helios_mesh.request.retried",
             Self::MeshRoundTrip { .. } => "helios_mesh.mesh.round-trip",
             Self::MeshRequestReceived { .. } => "helios_mesh.mesh.request-received",
@@ -163,8 +221,8 @@ impl JournalEvent {
     pub const fn peer(&self) -> Option<NodeId> {
         match self {
             Self::MotionAccepted { peer, .. }
-            | Self::CapabilityEventQueued { peer, .. }
-            | Self::CapabilityEventReturned { peer, .. }
+            | Self::EventQueued { peer, .. }
+            | Self::EventReturned { peer, .. }
             | Self::RequestRetried { peer, .. }
             | Self::MeshRoundTrip { peer, .. }
             | Self::MeshRequestReceived { peer, .. }
@@ -179,13 +237,13 @@ impl JournalEvent {
     pub const fn request_id(&self) -> Option<RequestId> {
         match self {
             Self::MotionAccepted { request_id, .. }
-            | Self::CapabilityEventReturned { request_id, .. }
+            | Self::EventReturned { request_id, .. }
             | Self::RequestRetried { request_id, .. }
             | Self::MeshRoundTrip { request_id, .. }
             | Self::MeshRequestReceived { request_id, .. }
             | Self::MeshResponseSent { request_id, .. }
             | Self::MeshTransmit { request_id, .. } => Some(*request_id),
-            Self::CapabilityEventQueued { .. }
+            Self::EventQueued { .. }
             | Self::NodeEvicted { .. }
             | Self::SatelliteState { .. }
             | Self::InvocationCacheSaturated { .. }

@@ -104,6 +104,13 @@ create_exception!(helios_mesh, DuplicateRequestError, HeliosMeshError, "A reques
 
 create_exception!(
     helios_mesh,
+    ModuleError,
+    HeliosMeshError,
+    "The node lacks the module, runs a different version of it, or the host does not know the module."
+);
+
+create_exception!(
+    helios_mesh,
     AuxGpioRejectedError,
     HeliosMeshError,
     "Auxiliary GPIO permissions, pulse duration, or active state refused the request."
@@ -132,7 +139,7 @@ pub(crate) fn map_error(error: &helios_mesh::Error) -> PyErr {
         Error::Timeout => TimeoutError::new_err(message),
         Error::ProtocolMismatch { .. } => ProtocolMismatchError::new_err(message),
         Error::UnexpectedResponse => UnexpectedResponseError::new_err(message),
-        Error::InvalidArgument(_) => InvalidArgumentError::new_err(message),
+        Error::InvalidArgument(_) | Error::Payload(_) => InvalidArgumentError::new_err(message),
 
         Error::InvocationStopped(_) => InvocationStoppedError::new_err(message),
         Error::InvocationFailed(_) => InvocationFailedError::new_err(message),
@@ -157,6 +164,7 @@ pub(crate) fn map_error(error: &helios_mesh::Error) -> PyErr {
         Error::BoundElsewhere { .. } => BoundElsewhereError::new_err(message),
         Error::Unavailable => UnavailableError::new_err(message),
         Error::DuplicateRequest => DuplicateRequestError::new_err(message),
+        Error::ModuleMissing { .. } | Error::ModuleMismatch { .. } | Error::UnknownModule(_) => ModuleError::new_err(message),
     }
 }
 
@@ -183,6 +191,7 @@ pub(crate) fn register(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult
         ("BoundElsewhereError", py.get_type::<BoundElsewhereError>()),
         ("UnavailableError", py.get_type::<UnavailableError>()),
         ("DuplicateRequestError", py.get_type::<DuplicateRequestError>()),
+        ("ModuleError", py.get_type::<ModuleError>()),
     ];
     for (name, exception) in exceptions {
         module.add(name, exception)?;

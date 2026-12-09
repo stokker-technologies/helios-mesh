@@ -55,4 +55,19 @@ pub use error::{Error, Result};
 
 /* === Private Functions === */
 
+#[cfg(test)]
+mod testing {
+    use helios_mesh_protocol::{
+        module::{MODULE_BASE, Module, ModuleOperation, ModuleRequest},
+        motion::Motion,
+        wire::Request,
+    };
+
+    /// A motion operation addressed to the first module slot, as on the rotator.
+    #[expect(clippy::needless_pass_by_value, reason = "Tests build operations inline.")]
+    pub(crate) fn motion_request<O: ModuleOperation>(operation: O) -> Request {
+        Request::Module(ModuleRequest::new(&Motion::DEFINITION.slot(MODULE_BASE), &operation).unwrap())
+    }
+}
+
 /* === Tests === */

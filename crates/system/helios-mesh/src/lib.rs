@@ -34,6 +34,9 @@ pub mod motion;
 pub mod node;
 
 #[cfg(feature = "host")]
+pub mod modules;
+
+#[cfg(feature = "host")]
 mod transport;
 
 #[cfg(feature = "host")]
@@ -41,11 +44,15 @@ pub mod nodes;
 
 /* === Re-Exports === */
 
-pub use helios_mesh_macros::{jobs, node, node_catalog, route};
+pub use helios_mesh_macros::{jobs, node, route};
 pub use helios_mesh_protocol::error::Error as RequestError;
+pub use helios_mesh_protocol::module;
+pub use helios_mesh_protocol::module::{
+    Fingerprint, Module, ModuleCatalog, ModuleDefinition, ModuleKey, ModuleOperation, ModuleSlot, OperationDefinition,
+};
 pub use helios_mesh_protocol::node::{AuxGpioConfigured, AuxGpioId, AuxGpioMode, AuxGpioPulseScheduled, ConfigureAuxGpio, PulseAuxGpio};
-pub use helios_mesh_protocol::nodes::{NodeDefinition, NodeType};
-pub use helios_mesh_protocol::wire::operation::{Operation, OperationRequest, OperationSet};
+pub use helios_mesh_protocol::nodes::{self as kinds, MAX_NODE_KIND, NodeKind};
+pub use helios_mesh_protocol::wire::operation::{Operation, OperationRequest, OperationSet, Route, RouteRequest};
 pub use helios_mesh_protocol::wire::{Request, Response};
 
 #[cfg(feature = "host")]
@@ -64,10 +71,10 @@ pub use node::{DeviceSelector, Invocation, NodeHandle, touch_bootloader};
 pub use transport::{UsbDevice, usb_devices};
 
 #[cfg(feature = "host")]
-pub use nodes::{ConnectedNode, DiscoveredNode, RotatorNode, SidecarNode, discover, discover_type};
+pub use nodes::{ConnectedNode, DiscoveredNode, RotatorNode, SidecarNode, discover, discover_kind};
 
 #[cfg(feature = "firmware")]
-pub use helios_mesh_core::node::{Ctx as Context, Node, Outcome};
+pub use helios_mesh_core::node::{Ctx as Context, Node, Outcome, Routed, composes, with_route};
 
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::jobs::{
@@ -86,15 +93,14 @@ pub use helios_mesh_board_feather_rp2040::wings::{Motor, Oled, TftV2};
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::jobs::Duration;
 pub use helios_mesh_protocol::motion::{
-    Accepted as MotionAccepted, AcceptedTogether as MotionAcceptedTogether, Configure as ConfigureMotion, Configured as MotionConfigured,
-    Delta as MotionDelta, MoveRelative, MoveTo, MoveTogether, Response as MotionResponse, SetHome, Settings as MotionSettings,
-    StepperConfiguration, Stop, Target as MotionTarget,
+    Configure as ConfigureMotion, Delta as MotionDelta, Motion, MoveRelative, MoveTo, MoveTogether, Response as MotionResponse, SetHome,
+    Settings as MotionSettings, StepperConfiguration, Stop, Target as MotionTarget,
 };
 pub use helios_mesh_protocol::node::Response as NodeResponse;
+pub use helios_mesh_protocol::node::{Accepted, ChannelId, InvocationId, InvocationRef, InvocationSnapshot, InvocationState, Modules};
 pub use helios_mesh_protocol::node::{
     AuxGpioAccess, AuxGpioError, Bootloader, FirmwareVersion, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
 };
-pub use helios_mesh_protocol::node::{ChannelId, InvocationId, InvocationSnapshot, InvocationState};
 
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::{boot::BootReport, diagnostics::Diagnostics};

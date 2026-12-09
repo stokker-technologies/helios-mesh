@@ -43,7 +43,7 @@ pub struct Gateway;
 impl Node for Gateway {
     type Config = ();
 
-    const NODE_TYPE: helios_mesh::NodeType = helios_mesh::NodeType::Gateway;
+    const KIND: &'static str = helios_mesh::kinds::GATEWAY;
 }
 
 /* === Public Functions === */

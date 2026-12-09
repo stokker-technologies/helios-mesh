@@ -144,11 +144,10 @@ impl PyGatewayNode {
         awaitable(py, async move { gateway.scan().await.map(|nodes| nodes.into_iter().map(PyNodeSummary::wrap).collect::<Vec<_>>()) })
     }
 
-    #[pyo3(signature = (node_type = None))]
-    fn scan_one<'py>(&self, py: Python<'py>, node_type: Option<&crate::discovery::PyNodeType>) -> PyResult<Bound<'py, PyAny>> {
+    #[pyo3(signature = (kind = None))]
+    fn scan_one<'py>(&self, py: Python<'py>, kind: Option<String>) -> PyResult<Bound<'py, PyAny>> {
         let gateway = self.inner.clone();
-        let kind = node_type.map(|kind| kind.inner);
-        awaitable(py, async move { gateway.scan_one(kind).await.map(PyNodeSummary::wrap) })
+        awaitable(py, async move { gateway.scan_one(kind.as_deref()).await.map(PyNodeSummary::wrap) })
     }
 
     fn connect_node<'py>(&self, py: Python<'py>, target: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {

@@ -35,6 +35,13 @@ work, cancellation, and cleanup; your application uses typed handles.
   Rust or Python handles. Python bindings include type stubs and asynchronous
   invocation handles.
 
+- **Extensible Nodes**
+
+  Firmware composes operation modules, such as `helios.motion`, at compile
+  time. Nodes report their modules and schema fingerprints, the Gateway
+  forwards module operations unchanged, and hosts call them typed or by name
+  with a JSON body.
+
 - **Firmware-Owned Jobs**
 
   Submit bounded work to independent channels, await completion, or request
@@ -108,7 +115,7 @@ import helios_mesh
 
 
 async def main():
-    devices = await helios_mesh.discover(helios_mesh.NodeType.SIDECAR)
+    devices = await helios_mesh.discover(helios_mesh.NodeKind.SIDECAR)
     if not devices:
         raise RuntimeError("Connect a Sidecar over USB")
     sidecar = await devices[0].connect()
@@ -149,10 +156,10 @@ Inside an async application using the `helios-mesh` crate:
 use helios_mesh::prelude::*;
 use std::time::Duration;
 
-let devices = helios_mesh::discover_type(NodeType::Sidecar).await?;
+let devices = helios_mesh::discover_kind(kinds::SIDECAR).await?;
 let device = devices.first().ok_or(helios_mesh::Error::DeviceNotFound)?;
 let ConnectedNode::Sidecar(sidecar) = device.connect().await? else {
-    unreachable!("discovery rechecks the node type")
+    unreachable!("discovery rechecks the node kind")
 };
 
 let invocation = sidecar.pulse_gpio(AuxGpioId(1), Duration::from_millis(250)).await?;
