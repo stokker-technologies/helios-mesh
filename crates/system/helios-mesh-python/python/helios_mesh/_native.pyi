@@ -127,15 +127,16 @@ __all__ = [
     "Mechanics",
     "Metadata",
     "Microsteps",
+    "ModuleError",
     "NodeDescription",
     "NodeDiagnostics",
     "NodeHandle",
     "NodeId",
     "NodeInfo",
+    "NodeKind",
     "NodePage",
     "NodeStatus",
     "NodeSummary",
-    "NodeType",
     "NodeUnreachableError",
     "NotFoundError",
     "Power",
@@ -167,6 +168,7 @@ __all__ = [
     "motion",
     "node",
     "now_us",
+    "register_module",
     "usb_devices",
 ]
 
@@ -185,28 +187,20 @@ node: ModuleType
 # === Classes === #
 
 @final
-class NodeType:
-    SIDECAR: ClassVar[NodeType]
-    GATEWAY: ClassVar[NodeType]
-    ROTATOR: ClassVar[NodeType]
-    @property
-    def identifier(self) -> str: ...
-    @property
-    def label(self) -> str: ...
-    @property
-    def description(self) -> str: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __repr__(self) -> str: ...
+class NodeKind:
+    SIDECAR: ClassVar[str]
+    GATEWAY: ClassVar[str]
+    ROTATOR: ClassVar[str]
 
 @final
 class DiscoveredNode:
     @property
     def info(self) -> NodeInfo: ...
     @property
-    def node_type(self) -> NodeType: ...
+    def kind(self) -> str: ...
     @property
     def port(self) -> str: ...
-    async def connect(self) -> SidecarNode | GatewayNode | RotatorNode: ...
+    async def connect(self) -> SidecarNode | GatewayNode | RotatorNode | NodeHandle: ...
 
 @final
 class SidecarNode:
@@ -256,6 +250,7 @@ class ConflictError(HeliosMeshError): ...
 class BoundElsewhereError(HeliosMeshError): ...
 class UnavailableError(HeliosMeshError): ...
 class DuplicateRequestError(HeliosMeshError): ...
+class ModuleError(HeliosMeshError): ...
 
 @final
 class UsbDevice:
@@ -279,7 +274,8 @@ class _PendingProbe:
 
 # === Public Functions === #
 
-async def discover(node_type: NodeType | None = None) -> list[DiscoveredNode]: ...
+async def discover(kind: str | None = None) -> list[DiscoveredNode]: ...
+def register_module(descriptor: str) -> str: ...
 def usb_devices() -> list[UsbDevice]: ...
 
 # === Private Functions === #

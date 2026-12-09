@@ -19,11 +19,14 @@
 use core::fmt;
 
 // Third Party Imports
+use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
 // Local Imports
 use crate::{
     diagnostics::{JournalPage, NodeDiagnostics},
+    module::ModuleCatalog,
+    nodes::NodeKind,
     satellite::{MAX_SATELLITES, SatelliteReport},
 };
 
@@ -51,6 +54,7 @@ wrap_requests!(
     PulseAuxGpio,
     Restart,
     Poll,
+    Modules,
 );
 
 /* === Type Aliases === */
@@ -83,7 +87,7 @@ pub struct NodeId(pub u32);
 #[repr(transparent)]
 pub struct SessionId(pub u16);
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, Schema)]
 #[repr(transparent)]
 pub struct ChannelId(pub u8);
 
@@ -95,7 +99,7 @@ pub struct AuxGpioId(pub u8);
 #[repr(transparent)]
 pub struct RequestId(pub u32);
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, Schema)]
 #[repr(transparent)]
 pub struct InvocationId(pub u32);
 
@@ -114,7 +118,8 @@ pub struct FirmwareVersion {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NodeInfo {
-    pub node_type: crate::nodes::NodeType,
+    /// A dotted label such as `helios.rotator`; capabilities come from operations and modules, never from the kind.
+    pub kind: NodeKind,
 
     pub id: NodeId,
 
@@ -134,8 +139,22 @@ pub struct NodeDescription {
 
     pub satellites: heapless::Vec<SatelliteReport, MAX_SATELLITES>,
 
-    /// The operations this node serves; anything else is answered with `Unsupported` or `UnknownOperation`.
+    /// The runtime operations this node serves; `node.modules` lists the modules it composes.
     pub operations: super::operation::OperationSet,
+}
+
+/// One invocation an operation started, named with the channel it runs on.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+pub struct InvocationRef {
+    pub channel: ChannelId,
+
+    pub invocation: InvocationId,
+}
+
+/// The invocations a module operation started; gateways track them without decoding the module.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Accepted {
+    pub invocations: heapless::Vec<InvocationRef, MAX_CHANNELS>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -208,6 +227,9 @@ pub struct Restart {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Poll;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Modules;
 
 /* === Enums === */
 
@@ -285,6 +307,8 @@ pub enum Request {
     Restart(Restart),
 
     Poll(Poll),
+
+    Modules(Modules),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -320,6 +344,7 @@ pub enum Response {
     },
 
     Polled,
+    Modules(ModuleCatalog),
 }
 
 /* === Traits === */
@@ -345,8 +370,32 @@ impl From<AuxGpioPulseScheduled> for crate::wire::Response {
 
 impl NodeInfo {
     #[must_use]
-    pub const fn label(&self) -> &'static str {
-        self.node_type.definition().label
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+}
+
+impl Accepted {
+    #[must_use]
+    pub fn one(channel: ChannelId, invocation: InvocationId) -> Self {
+        let mut invocations = heapless::Vec::new();
+        let _ = invocations.push(InvocationRef { channel, invocation });
+        Self { invocations }
+    }
+
+    /// The single invocation a one-channel operation started.
+    #[must_use]
+    pub fn invocation(&self) -> Option<InvocationId> {
+        match self.invocations.as_slice() {
+            [single] => Some(single.invocation),
+            _ => None,
+        }
+    }
+}
+
+impl From<Accepted> for crate::wire::Response {
+    fn from(accepted: Accepted) -> Self {
+        Self::Accepted(accepted)
     }
 }
 

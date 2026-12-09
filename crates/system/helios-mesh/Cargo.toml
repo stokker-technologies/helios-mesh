@@ -14,7 +14,7 @@ repository.workspace = true
 
 [features]
 default = ["host"]
-host = ["helios-mesh-protocol/std", "dep:postcard", "dep:serde_json", "dep:thiserror", "dep:tokio", "dep:tokio-serial", "dep:tracing"]
+host = ["helios-mesh-protocol/std", "dep:postcard", "dep:postcard-dyn", "dep:serde_json", "dep:thiserror", "dep:tokio", "dep:tokio-serial", "dep:tracing"]
 testing = ["host"]
 firmware = [
   "dep:helios-mesh-core",
@@ -46,6 +46,7 @@ heapless = { workspace = true }
 
 # Serialization
 postcard = { workspace = true, optional = true, features = ["use-std"] }
+postcard-dyn = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true, optional = true }
 

@@ -22,7 +22,6 @@
 // Local Imports
 use helios_mesh_protocol::{
     gateway::{NODE_PAGE_SIZE, NodePage},
-    motion,
     node::{
         self as wire_node, ChannelId, EventId, InvocationId, InvocationSnapshot, InvocationState, NodeDescription, NodeId, NodeSummary,
         RequestId, SessionId,
@@ -577,7 +576,7 @@ impl<const NODES: usize, const QUEUED: usize> GatewayCore<NODES, QUEUED> {
     }
 
     pub fn enqueue_checked(&mut self, request: ScheduledRequest) -> Result<(), Error> {
-        let needed = motion_admission_capacity(&request.request);
+        let needed = admission_capacity(&request.request);
         if needed > 0 && !self.invocations.has_capacity_for(needed) {
             return Err(Error::InvocationRegistryFull);
         }
@@ -629,12 +628,10 @@ impl<const NODES: usize, const QUEUED: usize> GatewayCore<NODES, QUEUED> {
 
 /* === Private Functions === */
 
-const fn motion_admission_capacity(request: &Request) -> usize {
+/// The invocations a request may start: a module request declares it in its admission byte.
+const fn admission_capacity(request: &Request) -> usize {
     match request {
-        Request::Motion(motion::Request::MoveTogether(_)) => 2,
-        Request::Motion(
-            motion::Request::MoveTo(_) | motion::Request::MoveRelative(_) | motion::Request::SetHome(_) | motion::Request::Stop(_),
-        ) => 1,
+        Request::Module(request) => request.admission.invocations(),
         _ => 0,
     }
 }
@@ -660,10 +657,11 @@ mod tests {
     };
 
     use super::*;
+    use crate::testing::motion_request;
 
     fn info(id: u32) -> NodeInfo {
         NodeInfo {
-            node_type: helios_mesh_protocol::nodes::NodeType::Sidecar,
+            kind: helios_mesh_protocol::nodes::node_kind(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
             id: NodeId(id),
             firmware: FIRMWARE_VERSION,
         }
@@ -762,7 +760,7 @@ mod tests {
 
         // Saturate every slot but one with still-active entries, leaving
         // exactly one free -- enough for a single-invocation admission, not
-        // enough for MoveTogether's two.
+        // enough for MoveTogether, which declares one invocation per channel.
         for id in 1..u32::try_from(MAX_TRACKED_INVOCATIONS).unwrap() {
             coordinator.invocations_mut().accepted(node, InvocationId(id), ChannelId(1), 0).unwrap();
         }
@@ -771,7 +769,7 @@ mod tests {
 
         let move_together = ScheduledRequest::new(
             node,
-            Request::Motion(motion::Request::MoveTogether(motion::MoveTogether { moves: heapless::Vec::new() })),
+            motion_request(motion::MoveTogether { moves: heapless::Vec::new() }),
             Priority::Interactive,
             0,
             100,
@@ -779,7 +777,7 @@ mod tests {
         assert_eq!(
             coordinator.enqueue_checked(move_together),
             Err(Error::InvocationRegistryFull),
-            "a MoveTogether needing two slots must be refused with only one free"
+            "a MoveTogether needing several slots must be refused with only one free"
         );
 
         // The node never sees this exchange at all: nothing was queued.
@@ -788,11 +786,11 @@ mod tests {
         // A single-invocation admission still fits in the one free slot.
         let move_to = ScheduledRequest::new(
             node,
-            Request::Motion(motion::Request::MoveTo(motion::MoveTo {
+            motion_request(motion::MoveTo {
                 channel: ChannelId(2),
                 target: motion::Target::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),
-            })),
+            }),
             Priority::Interactive,
             0,
             100,
@@ -885,9 +883,10 @@ mod tests {
                 SessionId(10),
                 Some(Event {
                     id: EventId(9),
-                    payload: helios_mesh_protocol::wire::EventPayload::Motion(motion::Event::Stopped {
-                        channel: ChannelId(1),
+                    payload: helios_mesh_protocol::wire::EventPayload::Invocation(helios_mesh_protocol::wire::InvocationEvent {
                         invocation: InvocationId(1),
+                        channel: ChannelId(1),
+                        state: helios_mesh_protocol::node::InvocationState::Stopped,
                     }),
                 }),
                 5,

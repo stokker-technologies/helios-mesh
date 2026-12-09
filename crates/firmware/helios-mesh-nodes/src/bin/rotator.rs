@@ -78,7 +78,7 @@ static COMPLETIONS: [motor::Completions; 2] = [motor::Completions::new(), motor:
 async fn main(spawner: Spawner) {
     let hardware = composition::hardware(board::Wing::Motor(board::wings::Motor::standard()));
     let hardware = defmt::unwrap!(hardware.validate());
-    let mut board = board::Board::start(spawner, Rotator::NODE_TYPE.definition().label, hardware).await;
+    let mut board = board::Board::start(spawner, Rotator::KIND, hardware).await;
     let node_id = board.identity.node;
     let mut boot = Boot::new();
     let radio = match board.radio.take() {

@@ -43,11 +43,11 @@ use helios_mesh::testing;
 
 #[tokio::test(start_paused = true)]
 async fn connected_enum_identity() {
-    for kind in NodeType::ALL {
+    for kind in [helios_mesh::kinds::GATEWAY, helios_mesh::kinds::ROTATOR, helios_mesh::kinds::SIDECAR, "acme.lamp"] {
         let (connection, device) = testing::connected();
         let server = testing::respond(device, move |_| {
             let mut info = testing::info(NodeId(123_456));
-            info.node_type = kind;
+            info.kind = helios_mesh::kinds::node_kind(kind).unwrap();
             helios_mesh_protocol::node::Response::Description(helios_mesh_protocol::node::NodeDescription {
                 info,
                 satellites: heapless::Vec::new(),
@@ -57,11 +57,11 @@ async fn connected_enum_identity() {
         });
         let handle = testing::node(connection, NodeId(123_456), false);
         let description = handle.describe().await.unwrap();
-        let typed = testing::typed(handle.clone(), description.info.node_type);
-        assert_eq!(typed.node_type(), kind);
+        let typed = testing::typed(handle.clone(), description.info.kind());
+        assert_eq!(matches!(typed, ConnectedNode::Generic(_)), kind == "acme.lamp");
         assert_eq!(typed.node().id(), NodeId(123_456));
-        assert_eq!(SidecarNode::from_handle(handle.clone()).await.is_ok(), kind == NodeType::Sidecar);
-        assert_eq!(RotatorNode::from_handle(handle.clone()).await.is_ok(), kind == NodeType::Rotator);
+        assert_eq!(SidecarNode::from_handle(handle.clone()).await.is_ok(), kind == helios_mesh::kinds::SIDECAR);
+        assert_eq!(RotatorNode::from_handle(handle.clone()).await.is_ok(), kind == helios_mesh::kinds::ROTATOR);
         drop(typed);
         drop(handle);
         server.await.unwrap();

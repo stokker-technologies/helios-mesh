@@ -30,7 +30,7 @@ use crate::{
     Error, Result,
     node::{ChannelId, Invocation, JournalEvent, MAX_CHANNELS, NodeHandle},
 };
-use helios_mesh_protocol::{motion, node, wire as protocol_wire};
+use helios_mesh_protocol::{motion, node};
 
 /* === Constants === */
 
@@ -134,12 +134,13 @@ impl Axis {
         let delta = self.rotational_delta(degrees)?;
         let invocation = self
             .node
-            .request(motion::MoveRelative {
+            .call(motion::MoveRelative {
                 channel: self.id(),
                 delta,
                 settings: wire::Settings { speed, acceleration },
             })
-            .await?;
+            .await?
+            .invocation()?;
         Ok(self.node.invocation(invocation))
     }
 
@@ -147,22 +148,23 @@ impl Axis {
         let target = self.rotational_target(degrees)?;
         let invocation = self
             .node
-            .request(motion::MoveTo {
+            .call(motion::MoveTo {
                 channel: self.id(),
                 target,
                 settings: wire::Settings { speed, acceleration },
             })
-            .await?;
+            .await?
+            .invocation()?;
         Ok(self.node.invocation(invocation))
     }
 
     pub async fn start_zero(&self) -> Result<Invocation> {
-        let invocation = self.node.request(motion::SetHome { channel: self.id() }).await?;
+        let invocation = self.node.call(motion::SetHome { channel: self.id() }).await?.invocation()?;
         Ok(self.node.invocation(invocation))
     }
 
     pub async fn start_stop(&self) -> Result<Invocation> {
-        let invocation = self.node.request(motion::Stop { channel: self.id() }).await?;
+        let invocation = self.node.call(motion::Stop { channel: self.id() }).await?.invocation()?;
         Ok(self.node.invocation(invocation))
     }
 
@@ -215,8 +217,8 @@ impl AxesGuard {
                 })
                 .map_err(|_| Error::InvalidArgument("more axes than motion channels"))?;
         }
-        let invocations = self.node.request(motion::MoveTogether { moves: wire_moves }).await?;
-        Ok(invocations.into_iter().map(|invocation| self.node.invocation(invocation)).collect())
+        let accepted = self.node.call(motion::MoveTogether { moves: wire_moves }).await?.accepted()?;
+        Ok(accepted.invocations.iter().map(|started| self.node.invocation(started.invocation)).collect())
     }
 }
 
@@ -231,19 +233,7 @@ pub(crate) fn axes_bundle(node: &NodeHandle, channels: Vec<Description>) -> Axes
 
 #[must_use]
 pub fn timing_of(event: &JournalEvent) -> Option<Timing> {
-    if let JournalEvent::MotionCompleted { timing, .. } = event {
-        return Some(*timing);
-    }
-    let (JournalEvent::CapabilityEventQueued { event, .. } | JournalEvent::CapabilityEventReturned { event, .. }) = event else {
-        return None;
-    };
-    match &event.payload {
-        protocol_wire::EventPayload::Motion(inner) => match inner {
-            motion::Event::PositionReached { timing, .. } => Some(*timing),
-            _ => None,
-        },
-        protocol_wire::EventPayload::Unknown { .. } => None,
-    }
+    if let JournalEvent::MotionCompleted { timing, .. } = event { Some(*timing) } else { None }
 }
 
 pub(crate) fn build_configuration(steppers: &[StepperConfig]) -> Result<wire::Configuration> {
@@ -335,7 +325,7 @@ pub mod wire {
 
 #[cfg(test)]
 mod tests {
-    use helios_mesh_protocol::node::{ChannelId as WireChannelId, EventId, InvocationId, NodeId, RequestId};
+    use helios_mesh_protocol::node::{ChannelId as WireChannelId, InvocationId, NodeId};
 
     use super::*;
     const NODE: NodeId = NodeId(641_905);
@@ -368,30 +358,6 @@ mod tests {
             requested: Target::Rotational { microdegrees: 0 },
             actual: Target::Rotational { microdegrees: 0 },
             timing,
-        };
-        assert_eq!(timing_of(&event), Some(timing));
-    }
-
-    #[test]
-    fn timing_extracts_timing() {
-        let timing = Timing {
-            steps: 22,
-            delayed_steps: 3,
-            ..Default::default()
-        };
-        let event = JournalEvent::CapabilityEventReturned {
-            peer: NODE,
-            request_id: RequestId(1),
-            event: protocol_wire::Event {
-                id: EventId(1),
-                payload: protocol_wire::EventPayload::Motion(motion::Event::PositionReached {
-                    channel: CHANNEL_1,
-                    invocation: INVOCATION,
-                    requested: Target::Rotational { microdegrees: 0 },
-                    actual: Target::Rotational { microdegrees: 0 },
-                    timing,
-                }),
-            },
         };
         assert_eq!(timing_of(&event), Some(timing));
     }

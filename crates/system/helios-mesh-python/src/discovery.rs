@@ -37,11 +37,9 @@ use helios_mesh::ChannelId;
 
 /* === Structs === */
 
-#[pyclass(name = "NodeType", module = "helios_mesh", frozen, skip_from_py_object)]
-#[derive(Clone)]
-pub(crate) struct PyNodeType {
-    pub(crate) inner: helios_mesh::NodeType,
-}
+/// Node kinds this release builds; any dotted label is valid.
+#[pyclass(name = "NodeKind", module = "helios_mesh", frozen)]
+pub(crate) struct PyNodeKind;
 
 #[pyclass(name = "DiscoveredNode", module = "helios_mesh", frozen, skip_from_py_object)]
 pub(crate) struct PyDiscoveredNode {
@@ -65,31 +63,13 @@ pub(crate) struct PyRotatorNode {
 /* === Implementations === */
 
 #[pymethods]
-impl PyNodeType {
+impl PyNodeKind {
     #[classattr]
-    const SIDECAR: Self = Self { inner: helios_mesh::NodeType::Sidecar };
+    const SIDECAR: &'static str = helios_mesh::kinds::SIDECAR;
     #[classattr]
-    const GATEWAY: Self = Self { inner: helios_mesh::NodeType::Gateway };
+    const GATEWAY: &'static str = helios_mesh::kinds::GATEWAY;
     #[classattr]
-    const ROTATOR: Self = Self { inner: helios_mesh::NodeType::Rotator };
-    #[getter]
-    fn identifier(&self) -> &'static str {
-        self.inner.definition().identifier
-    }
-    #[getter]
-    fn label(&self) -> &'static str {
-        self.inner.definition().label
-    }
-    #[getter]
-    fn description(&self) -> &'static str {
-        self.inner.definition().description
-    }
-    fn __eq__(&self, other: &Self) -> bool {
-        self.inner == other.inner
-    }
-    fn __repr__(&self) -> String {
-        format!("NodeType({:?})", self.inner.definition().identifier)
-    }
+    const ROTATOR: &'static str = helios_mesh::kinds::ROTATOR;
 }
 
 #[pymethods]
@@ -99,8 +79,8 @@ impl PyDiscoveredNode {
         PyNodeInfo::wrap(self.inner.info.clone())
     }
     #[getter]
-    fn node_type(&self) -> PyNodeType {
-        PyNodeType { inner: self.inner.info.node_type }
+    fn kind(&self) -> String {
+        self.inner.kind().to_owned()
     }
     #[getter]
     fn port(&self) -> String {
@@ -182,12 +162,11 @@ impl PyRotatorNode {
 /* === Public Functions === */
 
 #[pyfunction]
-#[pyo3(signature = (node_type = None))]
-pub(crate) fn discover<'py>(py: Python<'py>, node_type: Option<&PyNodeType>) -> PyResult<Bound<'py, PyAny>> {
-    let kind = node_type.map(|value| value.inner);
+#[pyo3(signature = (kind = None))]
+pub(crate) fn discover(py: Python<'_>, kind: Option<String>) -> PyResult<Bound<'_, PyAny>> {
     awaitable(py, async move {
         let nodes = match kind {
-            Some(kind) => helios_mesh::discover_type(kind).await?,
+            Some(kind) => helios_mesh::discover_kind(&kind).await?,
             None => helios_mesh::discover().await?,
         };
         Ok(nodes.into_iter().map(|inner| PyDiscoveredNode { inner }).collect::<Vec<_>>())
@@ -199,7 +178,16 @@ pub(crate) fn wrap_connected(py: Python<'_>, node: helios_mesh::ConnectedNode) -
         helios_mesh::ConnectedNode::Sidecar(inner) => Py::new(py, PySidecarNode { inner }).map(Py::into_any),
         helios_mesh::ConnectedNode::Gateway(inner) => Py::new(py, crate::gateway::PyGatewayNode::wrap(inner)).map(Py::into_any),
         helios_mesh::ConnectedNode::Rotator(inner) => Py::new(py, PyRotatorNode { inner }).map(Py::into_any),
+        helios_mesh::ConnectedNode::Generic(inner) => Py::new(py, PyNodeHandle::wrap(inner)).map(Py::into_any),
     }
+}
+
+#[pyfunction]
+pub(crate) fn register_module(descriptor: &str) -> PyResult<String> {
+    let descriptor = helios_mesh::modules::ModuleDescriptor::from_json(descriptor).map_err(|error| map_error(&error))?;
+    let id = descriptor.id.clone();
+    helios_mesh::modules::register(descriptor);
+    Ok(id)
 }
 
 /* === Private Functions === */

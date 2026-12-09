@@ -79,7 +79,7 @@ fn device(id: u32, name: &str) -> UsbDevice {
 
 fn description(coordinator: bool) -> NodeDescription {
     let mut info = testing::info(NodeId(0));
-    info.node_type = if coordinator { NodeType::Gateway } else { NodeType::Sidecar };
+    info.kind = helios_mesh::kinds::node_kind(if coordinator { helios_mesh::kinds::GATEWAY } else { helios_mesh::kinds::SIDECAR }).unwrap();
     NodeDescription {
         info,
         satellites: heapless::Vec::new(),
@@ -485,3 +485,51 @@ async fn select_probed_opened() {
 }
 
 /* === Tests === */
+
+#[tokio::test(start_paused = true)]
+async fn json_operation_resolves_catalog() {
+    let (connection, device) = testing::connected();
+    let responder = testing::respond(device, |request| match request {
+        Request::Node(node::Request::Modules(_)) => testing::modules(&[&helios_mesh_protocol::motion::Motion::DEFINITION]),
+        request
+            if testing::module_operation::<helios_mesh_protocol::motion::Stop>(request)
+                == Some(helios_mesh_protocol::motion::Stop { channel: CHANNEL }) =>
+        {
+            testing::accepted(CHANNEL, INVOCATION)
+        }
+        other => panic!("unexpected request: {other:?}"),
+    });
+    {
+        let node = testing::node(connection, NODE, false);
+        let reply = node.operation("helios.motion.stop", &serde_json::json!({ "channel": 1 })).await.unwrap();
+        assert_eq!(reply, serde_json::json!({ "accepted": [{ "channel": 1, "invocation": 7 }] }));
+        assert!(matches!(node.operation("helios.motion.fly", &serde_json::json!({})).await, Err(Error::UnknownModule(_))));
+    }
+    let seen = responder.await.unwrap();
+    assert_eq!(
+        seen.iter().filter(|envelope| matches!(envelope.request, Request::Node(node::Request::Modules(_)))).count(),
+        1,
+        "the catalog is cached"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_catalog_refreshes_once() {
+    let (connection, device) = testing::connected();
+    let mut stops = 0;
+    let responder = testing::respond(device, move |request| match request {
+        Request::Node(node::Request::Modules(_)) => testing::modules(&[&helios_mesh_protocol::motion::Motion::DEFINITION]),
+        request if testing::module_operation::<helios_mesh_protocol::motion::Stop>(request).is_some() => {
+            stops += 1;
+            if stops == 1 { helios_mesh::Response::Error(WireError::UnknownOperation) } else { testing::accepted(CHANNEL, INVOCATION) }
+        }
+        other => panic!("unexpected request: {other:?}"),
+    });
+    {
+        let node = testing::node(connection, NODE, false);
+        let reply = node.call(helios_mesh_protocol::motion::Stop { channel: CHANNEL }).await.unwrap();
+        assert_eq!(reply.invocation().unwrap(), INVOCATION);
+    }
+    let seen = responder.await.unwrap();
+    assert_eq!(seen.iter().filter(|envelope| matches!(envelope.request, Request::Node(node::Request::Modules(_)))).count(), 2);
+}

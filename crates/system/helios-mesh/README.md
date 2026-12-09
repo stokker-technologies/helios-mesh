@@ -24,16 +24,22 @@ use the default features.
 | `helios-mesh-nodes` | Node definitions, jobs, hardware declarations, firmware entry points |
 | `helios-mesh-cli`, `helios-mesh-python` | Thin adapters over `helios_mesh` |
 
-## Identity And Catalogs
+## Identity, Kinds, And Modules
 
-`NodeInfo` contains `id`, `node_type`, and `firmware`. Each `NodeType` resolves a
-single `NodeDefinition`: `identifier` is machine-readable, `label` is always
-human-readable, and `description` explains the node. For example, Gateway uses
-`identifier = "hnm.gateway"` and `label = "Gateway"`.
+Helios mirrors a Harmos host. The node runtime is the host: it owns
+admission, invocations, events, the journal, and the mesh. Modules are its
+plugins: each declares a dotted id such as `helios.motion`, its operations,
+and their typed request, response, and event payloads. A firmware binary
+composes the modules it serves at compile time. The Gateway is an opaque
+router, and the host library is the client.
 
-Node types serialize by identifier, never enum position. A fork may reorder
-its node catalog without changing those identities. Unknown identifiers are
-rejected: a host must include the definitions for the firmware it controls.
+`NodeInfo` contains `id`, `kind`, and `firmware`. `kind` is a dotted label of
+at most 24 bytes, such as `helios.gateway`, `helios.rotator`, or
+`helios.sidecar` (`helios_mesh::kinds`). It names a firmware build for people
+and selection; it implies no API. What a node serves is its runtime
+operations plus the modules `node.modules` reports, so a host may control a
+kind it has never seen.
+
 Requests, responses, event payloads, and errors encode as a one-byte
 identifier followed by a body, never as an enum position; see
 [Operations And Invocations](#operations-and-invocations).
@@ -42,53 +48,70 @@ The Rust catalog locations are:
 
 | Catalog | Registration | Implementations |
 | --- | --- | --- |
-| Node types | `helios-mesh-protocol/src/nodes/mod.rs` | `sidecar.rs`, `gateway.rs`, `rotator.rs` |
-| Requests and responses | `helios-mesh-protocol/src/wire/mod.rs` | `node.rs`, `gateway.rs`, `motion/mod.rs` |
-| Operation identifiers | `helios-mesh-protocol/src/wire/operation.rs` | One table row per operation |
+| Node kinds | `helios-mesh-protocol/src/nodes/mod.rs` | One constant per built kind |
+| Runtime requests and responses | `helios-mesh-protocol/src/wire/mod.rs` | `node.rs`, `gateway.rs` |
+| Module contract | `helios-mesh-protocol/src/module.rs` | `module!` declarations, such as `wire/motion/mod.rs` |
+| Operation identifiers | `helios-mesh-protocol/src/wire/operation.rs` | One table row per runtime operation |
 | Sidecar jobs | `helios-mesh-nodes/src/nodes/sidecar/jobs/mod.rs` | `pulse.rs` |
 | Rotator jobs | `helios-mesh-nodes/src/nodes/rotator/jobs/mod.rs` | `turn.rs`, `home.rs`, `stop.rs` |
 | FeatherWings | `helios-mesh-board-feather-rp2040/src/wings/mod.rs` | Wing-specific wiring files |
 
-Request and response catalogs group payloads by domain. A new domain is one
-registration in each outer enum plus its sibling implementation. There is no
-separate capability catalog: the selected node type exposes its typed API,
-and firmware routing decides support. An unmatched request returns `Unsupported`.
-
 ### Operations And Invocations
 
 Helios follows the Harmos vocabulary. An operation is what a host calls: a
-frozen identifier, a dotted name such as `motion.move_to` (Harmos operation
-grammar), and its USB, mesh, and write rules. A request carries an operation's
-input; its response is the operation's output. An invocation is one call
-whose work outlives that response, such as a move or a pulse, identified by
-its `InvocationId`; shorter calls are correlated by request ID alone. A job
+dotted name such as `node.status` or `helios.motion.move_to`, its USB, mesh,
+and write rules, and its typed input and output. An invocation is one call
+whose work outlives its response, such as a move or a pulse, identified by its
+`InvocationId`; shorter calls are correlated by request ID alone. A job
 executes an invocation's work inside the firmware.
 
-`wire::operation::OPERATIONS` lists the operations; firmware admission reads
-the same table, and `#[helios_mesh::node]` derives a node's routed operations
-from its route signatures. `node.describe` returns the set a node serves
-(`NodeDescription::operations`, `description.operations` in Python), so a host
-can check support before calling. `node.cancel_invocation` answers with the
-invocation's snapshot as cancellation left it: terminal, or still `Active`
-while its cleanup runs, matching Harmos's cancel. Wire version 15 freezes the
-frame header (version, request ID, destination) and these identifiers:
+Operation identifiers are one byte, split in two ranges:
 
-- A new operation is a new table row with an unused identifier. Older
+- `0x00`-`0x3F` are runtime operations. `wire::operation::OPERATIONS` lists
+  them; firmware admission reads the same table, and the
+  `operation_table_frozen` test pins it. A change to anything a runtime
+  operation carries gives it a new identifier; never reuse or renumber one.
+- `0x40`-`0xFE` are module slots, assigned per node. A node composes up to six
+  modules in declaration order from `0x40`; each takes one identifier per
+  operation, in the order its `module!` declaration lists them.
+  `node.modules` returns the catalog: each module's key (FNV-1a of its id),
+  fingerprint, base identifier, and operation count. `0xFF` stays the error
+  response tag.
+
+A module's fingerprint hashes its id, its operation names and rules, and the
+postcard schemas of its request, response, and event types. The host refuses
+a module whose fingerprint differs from its own definition
+(`Error::ModuleMismatch`) instead of guessing at the encoding, as a Harmos host
+refuses a mismatched plugin contract. Every module request also carries one
+check byte folded from the fingerprint, so a node answers a stale host with
+`UnknownOperation`; the host then reloads the catalog once and retries.
+
+A module request carries an admission byte copied from the operation's
+definition: whether it is urgent and how many invocations it may start. A
+module operation that starts work answers with the runtime `Accepted`
+response, listing each `(channel, invocation)` it started, and reports
+progress as module events tagged with the module's base slot. The Gateway
+forwards module requests, responses, and events without decoding them: it
+schedules urgent requests (such as `helios.motion.stop`) ahead of others and
+tracks invocations from `Accepted`, so new modules need no Gateway changes.
+
+`node.describe` returns the runtime operations a node serves
+(`NodeDescription::operations`); `node.cancel_invocation` answers with the
+invocation's snapshot as cancellation left it: terminal, or still `Active`
+while its cleanup runs, matching Harmos's cancel. Wire version 16 freezes the
+frame header (version, request ID, destination) and these rules:
+
+- A new runtime operation is a new table row with an unused identifier. Older
   firmware answers it with `UnknownOperation` instead of failing the whole
   frame, so the host reports `Unsupported`.
-- Operation identifiers stay below `0x80`, so every operation fits the
-  sixteen-byte set `node.describe` carries.
-- A change to anything an operation carries gives it a new identifier. Never
-  reuse or renumber one; the `operation_table_frozen` test pins the table.
 - A frame from another wire version, or with an unreadable body, is answered
   with `UnsupportedVersion` or `InvalidInput` carrying its request ID, over
   USB and over the mesh.
 - New error codes and event kinds carry no payload that later fields depend
   on: a host decodes an unknown code as `Error::Unknown` and an unknown event
   as `EventPayload::Unknown`, which still advances the event cursor.
-
-The Gateway decodes what it forwards, so a new operation still needs Gateway
-firmware that knows it. Node types remain closed by identifier, as above.
+- A module request body holds at most 96 bytes; over the mesh, the whole
+  request must also fit one 96-byte packet with its header.
 
 ## Rust Host API
 
@@ -101,10 +124,10 @@ The same items remain available through their existing crate paths.
 use helios_mesh::prelude::*;
 use std::time::Duration;
 
-let devices = helios_mesh::discover_type(NodeType::Sidecar).await?;
+let devices = helios_mesh::discover_kind(kinds::SIDECAR).await?;
 let device = devices.first().ok_or(helios_mesh::Error::DeviceNotFound)?;
 let ConnectedNode::Sidecar(sidecar) = device.connect().await? else {
-    unreachable!("the discovery entry rechecks identity and type")
+    unreachable!("the discovery entry rechecks identity and kind")
 };
 
 let invocation = sidecar.pulse_gpio(AuxGpioId(1), Duration::from_millis(250)).await?;
@@ -114,8 +137,8 @@ let status = sidecar.node().status().await?;
 ```
 
 `discover()` enumerates and handshakes all attached Helios Mesh USB devices;
-`discover_type(NodeType::Gateway)` filters by the firmware's declared type.
-Opening a discovered entry rechecks both its device ID and type.
+`discover_kind(kinds::GATEWAY)` filters by the firmware's declared kind.
+Opening a discovered entry rechecks both its device ID and kind.
 `SidecarNode::connect`, `RotatorNode::connect`, and `GatewayNode::connect`
 accept a `DeviceSelector` for direct selection.
 
@@ -125,17 +148,33 @@ Gateway returns the same typed enum for mesh nodes:
 use helios_mesh::prelude::*;
 
 let gateway = GatewayNode::connect(DeviceSelector::Only).await?;
-let summary = gateway.scan_one(Some(NodeType::Rotator)).await?;
+let summary = gateway.scan_one(Some(kinds::ROTATOR)).await?;
 let ConnectedNode::Rotator(rotator) = gateway.connect_node(summary).await? else {
     unreachable!()
 };
 let channels = rotator.channels().await?;
 ```
 
-`NodeHandle` exposes universal requests and the typed `request<C: Call>` escape
-hatch. GPIO methods belong to `SidecarNode`; motion configuration and axes belong
-to `RotatorNode`; mesh scans belong to `GatewayNode`. There are no legacy `Node`
-or `Gateway` host aliases.
+`NodeHandle` exposes runtime requests, the typed `request<C: Call>` escape
+hatch, and module operations. GPIO methods belong to `SidecarNode`; motion
+configuration and axes belong to `RotatorNode`; mesh scans belong to
+`GatewayNode`. A kind without a typed handle connects as
+`ConnectedNode::Generic(NodeHandle)`.
+
+Module operations are called through the node's catalog, typed or by name:
+
+```rust
+use helios_mesh::prelude::*;
+
+let accepted = node.call(Stop { channel: ChannelId(1) }).await?.invocation()?;
+let reply = node.operation("helios.motion.stop", &serde_json::json!({ "channel": 1 })).await?;
+```
+
+`call` encodes a `ModuleOperation` from its Rust type. `operation` encodes a
+JSON body against a registered `ModuleDescriptor`: the module's operations and
+postcard schemas as JSON, so tools can drive a module they were not compiled
+with. `helios.motion` is always registered; `modules::register` adds others,
+and `ModuleDescriptor::of::<M>().to_json()` exports one from firmware sources.
 
 ## Python Host API
 
@@ -145,23 +184,29 @@ from datetime import timedelta
 import helios_mesh
 
 async def main():
-    devices = await helios_mesh.discover(helios_mesh.NodeType.SIDECAR)
+    devices = await helios_mesh.discover(helios_mesh.NodeKind.SIDECAR)
     sidecar = await devices[0].connect()
     assert isinstance(sidecar, helios_mesh.SidecarNode)
 
     invocation = await sidecar.pulse_gpio(helios_mesh.AuxGpioId(1), timedelta(milliseconds=250))
     snapshot = await invocation.completed()
     assert snapshot.cleanup_error is None
-    print(sidecar.id, devices[0].node_type.label)
+    print(sidecar.id, devices[0].kind)
 
 asyncio.run(main())
 ```
 
-Use `await helios_mesh.discover(helios_mesh.NodeType.GATEWAY)` to find gateways. For mesh
-selection, `await gateway.scan_one(helios_mesh.NodeType.ROTATOR)` followed by
-`await gateway.connect_node(summary)` returns a `RotatorNode` instance.
-The published stubs express the dynamic connection result as a union of the
-three concrete classes, allowing `isinstance` narrowing.
+Use `await helios_mesh.discover(helios_mesh.NodeKind.GATEWAY)` to find gateways. For mesh
+selection, `await gateway.scan_one(helios_mesh.NodeKind.ROTATOR)` followed by
+`await gateway.connect_node(summary)` returns a `RotatorNode` instance. Kinds
+are plain strings, so any dotted label works. The published stubs express the
+dynamic connection result as a union of the concrete classes and `NodeHandle`,
+used for kinds without a typed class, allowing `isinstance` narrowing.
+
+`await node.modules()` lists a node's modules, and
+`await node.operation("helios.motion.stop", {"channel": 1})` calls a module
+operation with a JSON-compatible body. `helios_mesh.register_module(json)`
+registers another module's descriptor; module mismatches raise `ModuleError`.
 
 ## Device Selection
 
@@ -180,8 +225,8 @@ mise run dev:cli -- --port /dev/ttyACM1 status
 
 Ambiguous-device errors list the attached nodes. Remote addressing requires a
 Gateway, and gateway brokerage commands such as `nodes` remain gateway-only.
-USB product strings retain the `Helios Node Mesh` prefix and node identifiers
-retain `hnm.*`, preserving discovery and stored identities across the rename.
+USB product strings retain the `Helios Node Mesh` prefix, preserving discovery
+across the rename. Node kinds use the `helios.*` labels above.
 
 On Linux, grant the current user access to the serial device. Fedora and Debian
 family systems commonly use `sudo usermod -aG dialout $USER`, followed by a new

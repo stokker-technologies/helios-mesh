@@ -43,15 +43,6 @@ use syn::{FnArg, ImplItem, ItemEnum, ItemImpl, parse_macro_input};
 /* === Public Functions === */
 
 #[proc_macro_attribute]
-pub fn node_catalog(args: TokenStream, item: TokenStream) -> TokenStream {
-    if !args.is_empty() {
-        return syn::Error::new(proc_macro2::Span::call_site(), "this attribute takes no arguments").into_compile_error().into();
-    }
-    let catalog = parse_macro_input!(item as ItemEnum);
-    expand_catalog(&catalog).unwrap_or_else(syn::Error::into_compile_error).into()
-}
-
-#[proc_macro_attribute]
 pub fn node(args: TokenStream, item: TokenStream) -> TokenStream {
     if !args.is_empty() {
         return syn::Error::new(proc_macro2::Span::call_site(), "this attribute takes no arguments").into_compile_error().into();
@@ -157,6 +148,7 @@ fn expand_jobs(catalog: &ItemEnum) -> syn::Result<proc_macro2::TokenStream> {
     })
 }
 
+#[expect(clippy::too_many_lines, reason = "One linear expansion of the node impl reads best in a single function.")]
 fn expand_node(mut implementation: ItemImpl) -> syn::Result<proc_macro2::TokenStream> {
     if implementation.trait_.is_none() {
         return Err(syn::Error::new_spanned(&implementation.self_ty, "expected an impl of helios_mesh::Node"));
@@ -189,6 +181,7 @@ fn expand_node(mut implementation: ItemImpl) -> syn::Result<proc_macro2::TokenSt
                             | "CancelInvocation"
                             | "Restart"
                             | "Poll"
+                            | "Modules"
                     ) {
                         return Err(syn::Error::new_spanned(
                             ty,
@@ -213,32 +206,42 @@ fn expand_node(mut implementation: ItemImpl) -> syn::Result<proc_macro2::TokenSt
         let Some(FnArg::Typed(argument)) = route.sig.inputs.last() else { unreachable!() };
         let ty = &argument.ty;
         quote! {
-            let request = match <#ty as core::convert::TryFrom<helios_mesh::Request>>::try_from(request) {
-                Ok(payload) => return helios_mesh::Outcome::reply(match self.#name(cx, payload).await {
+            let request = match request.take::<#ty>() {
+                Ok(Ok(payload)) => return helios_mesh::Outcome::reply(match self.#name(cx, payload).await {
                     Ok(response) => helios_mesh::Response::from(response),
                     Err(error) => helios_mesh::Response::from(error),
                 }),
+                Ok(Err(error)) => return helios_mesh::Outcome::reply(error),
                 Err(request) => request,
             };
         }
     });
-    implementation.items.push(syn::parse_quote! { type Request = helios_mesh::Request; });
     let route_types = routes.iter().map(|route| {
         let Some(FnArg::Typed(argument)) = route.sig.inputs.last() else { unreachable!() };
         argument.ty.clone()
     });
+    // Evaluated wherever the runtime lists the node's operations, so a bad kind, an oversized composition or a route
+    // whose module the node does not compose fails the build.
     implementation.items.push(syn::parse_quote! {
-        const ROUTES: helios_mesh::OperationSet = helios_mesh::OperationSet::EMPTY #(.with(<#route_types as helios_mesh::OperationRequest>::OPERATION))*;
+        const ROUTES: helios_mesh::OperationSet = {
+            assert!(
+                helios_mesh::composes(<Self as helios_mesh::Node>::KIND, <Self as helios_mesh::Node>::MODULES),
+                "a node kind is a dotted label of at most 24 bytes, and its modules fit one catalog"
+            );
+            let set = helios_mesh::OperationSet::EMPTY;
+            #(let set = helios_mesh::with_route(set, <#route_types as helios_mesh::RouteRequest>::ROUTE, <Self as helios_mesh::Node>::MODULES);)*
+            set
+        };
     });
     if routes.is_empty() {
         implementation.items.push(syn::parse_quote! {
-            fn handle_request(&mut self, _cx: &mut helios_mesh::Context<'_, Self>, _request: Self::Request) -> impl core::future::Future<Output = helios_mesh::Outcome> {
+            fn handle_request(&mut self, _cx: &mut helios_mesh::Context<'_, Self>, _request: helios_mesh::Routed) -> impl core::future::Future<Output = helios_mesh::Outcome> {
                 core::future::ready(helios_mesh::Outcome::reply(helios_mesh::RequestError::Unsupported))
             }
         });
     } else {
         implementation.items.push(syn::parse_quote! {
-        async fn handle_request(&mut self, cx: &mut helios_mesh::Context<'_, Self>, request: Self::Request) -> helios_mesh::Outcome {
+        async fn handle_request(&mut self, cx: &mut helios_mesh::Context<'_, Self>, request: helios_mesh::Routed) -> helios_mesh::Outcome {
             #(#dispatch)*
             let _ = request;
             helios_mesh::Outcome::reply(helios_mesh::RequestError::Unsupported)
@@ -257,58 +260,6 @@ fn expand_node(mut implementation: ItemImpl) -> syn::Result<proc_macro2::TokenSt
     Ok(quote! {
         #implementation
         impl #generics #self_type #where_clause { #(#routes)* }
-    })
-}
-
-fn expand_catalog(catalog: &ItemEnum) -> syn::Result<proc_macro2::TokenStream> {
-    let name = &catalog.ident;
-    if !catalog.generics.params.is_empty() {
-        return Err(syn::Error::new_spanned(&catalog.generics, "node catalogs cannot be generic"));
-    }
-    for variant in &catalog.variants {
-        if !matches!(variant.fields, syn::Fields::Unit) || variant.discriminant.is_some() {
-            return Err(syn::Error::new_spanned(variant, "node catalog entries must be unit variants"));
-        }
-    }
-    let variants: Vec<_> = catalog.variants.iter().map(|variant| &variant.ident).collect();
-    let modules: Vec<_> = variants.iter().map(|name| format_ident!("{}", module_name(&name.to_string()))).collect();
-    let count = variants.len();
-    if count == 0 {
-        return Err(syn::Error::new_spanned(name, "a node catalog cannot be empty"));
-    }
-    Ok(quote! {
-        #(mod #modules;)*
-        #catalog
-        impl #name {
-                        pub const ALL: [Self; #count] = [#(Self::#variants),*];
-                        #[must_use]
-            pub const fn definition(self) -> &'static NodeDefinition {
-                match self { #(Self::#variants => &#modules::DEFINITION),* }
-            }
-                        #[must_use]
-            pub fn from_identifier(identifier: &str) -> Option<Self> {
-                Self::ALL.into_iter().find(|kind| kind.definition().identifier == identifier)
-            }
-        }
-        const _: () = {
-            let kinds = #name::ALL;
-            let mut i = 0;
-            while i < kinds.len() {
-                let id = kinds[i].definition().identifier.as_bytes();
-                assert!(!id.is_empty() && id.len() <= 24, "node identifiers must have 1..=24 bytes");
-                assert!(!kinds[i].definition().label.is_empty() && kinds[i].definition().label.len() <= 24, "node labels must have 1..=24 bytes");
-                let mut j = 0;
-                while j < i {
-                    let other = kinds[j].definition().identifier.as_bytes();
-                    let mut same = id.len() == other.len();
-                    let mut k = 0;
-                    while same && k < id.len() { same = id[k] == other[k]; k += 1; }
-                    assert!(!same, "duplicate node identifier");
-                    j += 1;
-                }
-                i += 1;
-            }
-        };
     })
 }
 
@@ -356,8 +307,6 @@ mod tests {
 
     #[test]
     fn rejects_invalid_entries() {
-        let invalid: ItemEnum = syn::parse_quote! { enum Nodes { Sidecar(u8) } };
-        assert!(expand_catalog(&invalid).is_err());
         let empty: ItemEnum = syn::parse_quote! { enum Jobs {} };
         assert!(expand_jobs(&empty).is_err());
         let invalid: ItemEnum = syn::parse_quote! { enum Jobs { Pulse } };

@@ -83,7 +83,7 @@ def test_exception_category_base() -> None:
     exceptions = [name for name in helios_mesh.__all__ if name.endswith("Error")]
     assert "HeliosMeshError" in exceptions
     assert "AuxGpioRejectedError" in exceptions
-    assert len(exceptions) == 21
+    assert len(exceptions) == 22
     for name in exceptions:
         exception: object = getattr(helios_mesh, name)
         assert isinstance(exception, type)
@@ -91,11 +91,10 @@ def test_exception_category_base() -> None:
     assert issubclass(HeliosMeshError, Exception)
 
 
-def test_node_types_metadata() -> None:
-    assert helios_mesh.NodeType.GATEWAY.identifier == "hnm.gateway"
-    assert helios_mesh.NodeType.GATEWAY.label == "Gateway"
-    assert helios_mesh.NodeType.GATEWAY.description
-    assert helios_mesh.NodeType.SIDECAR != helios_mesh.NodeType.ROTATOR
+def test_node_kinds() -> None:
+    assert helios_mesh.NodeKind.GATEWAY == "helios.gateway"
+    assert helios_mesh.NodeKind.ROTATOR == "helios.rotator"
+    assert helios_mesh.NodeKind.SIDECAR == "helios.sidecar"
     assert not hasattr(helios_mesh, "Node")
     assert not hasattr(helios_mesh, "Gateway")
 

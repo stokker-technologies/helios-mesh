@@ -20,7 +20,7 @@
 // Third Party Imports
 
 // Local Imports
-use crate::{AxesGuard, DeviceSelector, Error, GatewayNode, NodeDefinition, NodeHandle, NodeType, Result};
+use crate::{AxesGuard, DeviceSelector, Error, GatewayNode, NodeHandle, Result, kinds};
 use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode, ChannelId, NodeId, NodeInfo};
 
 /* === Constants === */
@@ -57,6 +57,9 @@ pub enum ConnectedNode {
     Gateway(GatewayNode),
 
     Rotator(RotatorNode),
+
+    /// Any other node kind, driven through its reported modules.
+    Generic(NodeHandle),
 }
 
 /* === Traits === */
@@ -65,26 +68,27 @@ pub enum ConnectedNode {
 
 impl DiscoveredNode {
     #[must_use]
-    pub const fn definition(&self) -> &'static NodeDefinition {
-        self.info.node_type.definition()
+    pub fn kind(&self) -> &str {
+        self.info.kind()
     }
 
     pub async fn connect(&self) -> Result<ConnectedNode> {
         let node = NodeHandle::connect(DeviceSelector::Port(self.port.clone())).await?;
         let info = node.describe().await?.info;
-        if info.id != self.info.id || info.node_type != self.info.node_type {
+        if info.id != self.info.id || info.kind != self.info.kind {
             return Err(Error::InvalidArgument("the selected USB node changed"));
         }
-        Ok(ConnectedNode::from_verified(node, info.node_type))
+        Ok(ConnectedNode::from_verified(node, info.kind()))
     }
 }
 
 impl ConnectedNode {
-    pub(crate) fn from_verified(node: NodeHandle, kind: NodeType) -> Self {
+    pub(crate) fn from_verified(node: NodeHandle, kind: &str) -> Self {
         match kind {
-            NodeType::Sidecar => Self::Sidecar(SidecarNode { inner: node }),
-            NodeType::Gateway => Self::Gateway(GatewayNode::new(node)),
-            NodeType::Rotator => Self::Rotator(RotatorNode { inner: node }),
+            kinds::SIDECAR => Self::Sidecar(SidecarNode { inner: node }),
+            kinds::GATEWAY => Self::Gateway(GatewayNode::new(node)),
+            kinds::ROTATOR => Self::Rotator(RotatorNode { inner: node }),
+            _ => Self::Generic(node),
         }
     }
 
@@ -94,22 +98,14 @@ impl ConnectedNode {
             Self::Sidecar(node) => &node.inner,
             Self::Gateway(node) => node.node(),
             Self::Rotator(node) => &node.inner,
-        }
-    }
-
-    #[must_use]
-    pub const fn node_type(&self) -> NodeType {
-        match self {
-            Self::Sidecar(_) => NodeType::Sidecar,
-            Self::Gateway(_) => NodeType::Gateway,
-            Self::Rotator(_) => NodeType::Rotator,
+            Self::Generic(node) => node,
         }
     }
 }
 
 impl SidecarNode {
     pub async fn from_handle(node: NodeHandle) -> Result<Self> {
-        if node.describe().await?.info.node_type != NodeType::Sidecar {
+        if node.describe().await?.info.kind() != kinds::SIDECAR {
             return Err(Error::Unsupported);
         }
         Ok(Self { inner: node })
@@ -117,7 +113,7 @@ impl SidecarNode {
 
     pub async fn connect(selector: DeviceSelector) -> Result<Self> {
         Ok(Self {
-            inner: connect_type(selector, NodeType::Sidecar).await?,
+            inner: connect_kind(selector, kinds::SIDECAR).await?,
         })
     }
 
@@ -149,7 +145,7 @@ impl RotatorNode {
     }
 
     pub async fn from_handle(node: NodeHandle) -> Result<Self> {
-        if node.describe().await?.info.node_type != NodeType::Rotator {
+        if node.describe().await?.info.kind() != kinds::ROTATOR {
             return Err(Error::Unsupported);
         }
         Ok(Self { inner: node })
@@ -157,7 +153,7 @@ impl RotatorNode {
 
     pub async fn connect(selector: DeviceSelector) -> Result<Self> {
         Ok(Self {
-            inner: connect_type(selector, NodeType::Rotator).await?,
+            inner: connect_kind(selector, kinds::ROTATOR).await?,
         })
     }
 
@@ -190,15 +186,15 @@ pub async fn discover() -> Result<Vec<DiscoveredNode>> {
     Ok(nodes)
 }
 
-pub async fn discover_type(kind: NodeType) -> Result<Vec<DiscoveredNode>> {
-    Ok(discover().await?.into_iter().filter(|node| node.info.node_type == kind).collect())
+pub async fn discover_kind(kind: &str) -> Result<Vec<DiscoveredNode>> {
+    Ok(discover().await?.into_iter().filter(|node| node.kind() == kind).collect())
 }
 
 /* === Private Functions === */
 
-async fn connect_type(selector: DeviceSelector, kind: NodeType) -> Result<NodeHandle> {
+async fn connect_kind(selector: DeviceSelector, kind: &str) -> Result<NodeHandle> {
     let selector = if selector == DeviceSelector::Only {
-        let devices = discover_type(kind).await?;
+        let devices = discover_kind(kind).await?;
         match devices.as_slice() {
             [] => return Err(Error::DeviceNotFound),
             [device] => DeviceSelector::Port(device.port.clone()),
@@ -208,7 +204,7 @@ async fn connect_type(selector: DeviceSelector, kind: NodeType) -> Result<NodeHa
                         .iter()
                         .map(|device| crate::Candidate {
                             id: device.info.id,
-                            label: device.definition().label.to_owned(),
+                            label: device.kind().to_owned(),
                         })
                         .collect(),
                 ));
@@ -219,9 +215,9 @@ async fn connect_type(selector: DeviceSelector, kind: NodeType) -> Result<NodeHa
     };
     let node = NodeHandle::connect(selector).await?;
     let info = node.describe().await?.info;
-    if info.node_type != kind {
-        tracing::warn!(node = node.id().0, actual = ?info.node_type, expected = ?kind, "typed connection selected another node type");
-        return Err(Error::InvalidArgument("the selected node has a different type"));
+    if info.kind() != kind {
+        tracing::warn!(node = node.id().0, actual = info.kind(), expected = kind, "typed connection selected another node kind");
+        return Err(Error::InvalidArgument("the selected node has a different kind"));
     }
     Ok(node)
 }

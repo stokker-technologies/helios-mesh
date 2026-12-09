@@ -35,7 +35,7 @@ pub const EVENT_QUEUE_CAPACITY: usize = 8;
 
 /* === Structs === */
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct Pending {
     peer: NodeId,
     event: Event,
@@ -55,20 +55,18 @@ pub struct Events<const N: usize = EVENT_QUEUE_CAPACITY> {
 impl<const N: usize> Events<N> {
     #[must_use]
     pub const fn new() -> Self {
-        Self { pending: [None; N], next_id: 1 }
+        Self { pending: [const { None }; N], next_id: 1 }
     }
 
     pub fn queue(&mut self, peer: NodeId, payload: EventPayload) -> Option<Event> {
         if N > 0 && self.pending.iter().all(Option::is_some) {
-            for index in 0..N - 1 {
-                self.pending[index] = self.pending[index + 1];
-            }
+            self.pending.rotate_left(1);
             self.pending[N - 1] = None;
         }
         let slot = self.pending.iter_mut().find(|slot| slot.is_none())?;
         let event = Event { id: EventId(self.next_id), payload };
         self.next_id = self.next_id.wrapping_add(1).max(1);
-        *slot = Some(Pending { peer, event });
+        *slot = Some(Pending { peer, event: event.clone() });
         Some(event)
     }
 
@@ -78,17 +76,15 @@ impl<const N: usize> Events<N> {
         let mut cursor = 0;
         while cursor < N {
             let acknowledged = session == acknowledged_session
-                && self.pending[cursor].is_some_and(|pending| pending.peer == peer && pending.event.id.0 <= acknowledged_event.0);
+                && self.pending[cursor].as_ref().is_some_and(|pending| pending.peer == peer && pending.event.id.0 <= acknowledged_event.0);
             if acknowledged {
-                for index in cursor..N - 1 {
-                    self.pending[index] = self.pending[index + 1];
-                }
+                self.pending[cursor..].rotate_left(1);
                 self.pending[N - 1] = None;
             } else {
                 cursor += 1;
             }
         }
-        self.pending.iter().flatten().find(|pending| pending.peer == peer).map(|pending| pending.event)
+        self.pending.iter().flatten().find(|pending| pending.peer == peer).map(|pending| pending.event.clone())
     }
 }
 
@@ -107,8 +103,8 @@ impl<const N: usize> Default for Events<N> {
 #[cfg(test)]
 mod tests {
     use helios_mesh_protocol::{
-        motion,
-        node::{ChannelId, InvocationId},
+        node::{ChannelId, InvocationId, InvocationState},
+        wire::InvocationEvent,
     };
 
     use super::*;
@@ -118,9 +114,10 @@ mod tests {
     const SESSION: SessionId = SessionId(9);
 
     fn payload(invocation: u32) -> EventPayload {
-        EventPayload::Motion(motion::Event::Stopped {
-            channel: ChannelId(1),
+        EventPayload::Invocation(InvocationEvent {
             invocation: InvocationId(invocation),
+            channel: ChannelId(1),
+            state: InvocationState::Stopped,
         })
     }
 
@@ -133,7 +130,7 @@ mod tests {
         assert_eq!(first.id, EventId(1));
 
         let oldest = events.next_after(PEER, SESSION, SESSION, second.id);
-        assert_eq!(oldest, Some(third));
+        assert_eq!(oldest, Some(third.clone()));
 
         // Acknowledging the last event empties the peer's queue.
         assert_eq!(events.next_after(PEER, SESSION, SESSION, third.id), None);
@@ -168,7 +165,7 @@ mod tests {
 
         // The oldest event (1) was evicted to admit the newest; the two that
         // remain are still delivered, in order.
-        assert_eq!(events.next_after(PEER, SESSION, SESSION, EventId(0)), Some(second));
+        assert_eq!(events.next_after(PEER, SESSION, SESSION, EventId(0)), Some(second.clone()));
         assert_eq!(events.next_after(PEER, SESSION, SESSION, second.id), Some(third));
     }
 
@@ -180,9 +177,10 @@ mod tests {
         let terminal = events
             .queue(
                 PEER,
-                EventPayload::Motion(motion::Event::Failed {
-                    channel: ChannelId(1),
+                EventPayload::Invocation(InvocationEvent {
                     invocation: InvocationId(3),
+                    channel: ChannelId(1),
+                    state: InvocationState::Failed,
                 }),
             )
             .unwrap();

@@ -95,8 +95,8 @@ impl PyNodeInfo {
 #[pymethods]
 impl PyNodeInfo {
     #[getter]
-    fn node_type(&self) -> crate::discovery::PyNodeType {
-        crate::discovery::PyNodeType { inner: self.inner.node_type }
+    fn kind(&self) -> String {
+        self.inner.kind().to_owned()
     }
 
     #[getter]
@@ -105,27 +105,12 @@ impl PyNodeInfo {
     }
 
     #[getter]
-    fn label(&self) -> String {
-        self.inner.label().to_owned()
-    }
-
-    #[getter]
-    fn identifier(&self) -> &'static str {
-        self.inner.node_type.definition().identifier
-    }
-
-    #[getter]
-    fn description(&self) -> &'static str {
-        self.inner.node_type.definition().description
-    }
-
-    #[getter]
     const fn firmware(&self) -> PyFirmwareVersion {
         PyFirmwareVersion { inner: self.inner.firmware }
     }
 
     fn __repr__(&self) -> String {
-        format!("NodeInfo(id=NodeId({}), label={:?}, firmware={})", self.inner.id.0, self.inner.label(), self.inner.firmware)
+        format!("NodeInfo(id=NodeId({}), kind={:?}, firmware={})", self.inner.id.0, self.inner.kind(), self.inner.firmware)
     }
 }
 

@@ -995,9 +995,9 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "heapless"
-version = "0.9.3"
+version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25ba4bd83f9415b58b4ed8dc5714c76e626a105be4646c02630ad730ad3b5aa4"
+checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
 dependencies = [
  "hash32",
  "serde_core",
@@ -1022,6 +1022,7 @@ dependencies = [
  "helios-mesh-macros",
  "helios-mesh-protocol",
  "postcard",
+ "postcard-dyn",
  "serde",
  "serde_json",
  "static_cell",
@@ -1152,7 +1153,9 @@ dependencies = [
  "heapless",
  "helios-mesh-macros",
  "postcard",
+ "postcard-schema",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -1650,6 +1653,40 @@ dependencies = [
  "cobs",
  "embedded-io 0.4.0",
  "embedded-io 0.6.1",
+ "serde",
+]
+
+[[package]]
+name = "postcard-derive"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81eb7aa11a5014b132321e6abc20e2e39fb32ee149890042019f08ecfb0e17ef"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "postcard-dyn"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a099416e70199a6f9f67612fd673e8ecde6d2469665187f8b8bf0eb1e8ef359d"
+dependencies = [
+ "postcard",
+ "postcard-schema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "postcard-schema"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2408087cb64d6c79af5674063d6ab4308cf11ca26d5c151ea3602cb36beec5a2"
+dependencies = [
+ "heapless",
+ "postcard-derive",
  "serde",
 ]
 

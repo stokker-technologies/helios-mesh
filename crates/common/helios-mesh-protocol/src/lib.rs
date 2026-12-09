@@ -18,6 +18,7 @@ pub mod call;
 pub mod codec;
 pub mod diagnostics;
 pub mod error;
+pub mod module;
 pub mod nodes;
 pub mod satellite;
 pub mod usb;
@@ -26,7 +27,13 @@ pub mod wire;
 /* === Re-Exports === */
 
 pub use error::{Error, Result};
+pub use postcard_schema as schema;
 pub use wire::{gateway, motion, node};
+
+#[doc(hidden)]
+pub mod __private {
+    pub use postcard_schema::Schema;
+}
 
 /* === Imports === */
 
@@ -65,7 +72,7 @@ mod tests {
 
     #[test]
     fn versions_match() {
-        assert_eq!(PROTOCOL_VERSION, 15);
+        assert_eq!(PROTOCOL_VERSION, 16);
         let major = env!("CARGO_PKG_VERSION_MAJOR").parse::<u8>().unwrap();
         let minor = env!("CARGO_PKG_VERSION_MINOR").parse::<u8>().unwrap();
         let patch = env!("CARGO_PKG_VERSION_PATCH").parse::<u8>().unwrap();

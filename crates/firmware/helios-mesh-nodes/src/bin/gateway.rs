@@ -65,7 +65,7 @@ type MeshRunner = mesh::coordinator::Runner<board::RadioKind, board::RadioDelay>
 async fn main(spawner: Spawner) {
     let hardware = composition::hardware(board::Wing::Tft(board::wings::TftV2::standard()));
     let hardware = defmt::unwrap!(hardware.validate());
-    let mut board = board::Board::start(spawner, Gateway::NODE_TYPE.definition().label, hardware).await;
+    let mut board = board::Board::start(spawner, Gateway::KIND, hardware).await;
     let node_id = board.identity.node;
     let mut boot = Boot::new();
     let radio = match board.radio.take() {

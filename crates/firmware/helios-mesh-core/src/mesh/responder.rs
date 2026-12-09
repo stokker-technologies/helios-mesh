@@ -239,14 +239,15 @@ mod tests {
     }
 
     fn envelope_with_event(timing: helios_mesh_protocol::motion::Timing) -> Envelope {
-        use helios_mesh_protocol::motion::{Event as MotionEvent, Target};
+        use helios_mesh_protocol::module::{MODULE_BASE, Module, ModuleEvent};
+        use helios_mesh_protocol::motion::{Event as MotionEvent, Motion, Target};
         use helios_mesh_protocol::node::{
             AuxGpioMode, ChannelId, EventId, FIRMWARE_VERSION, InvocationId, NodeInfo, NodeStatus, RequestId,
         };
         use helios_mesh_protocol::wire::{Event, EventPayload, Response};
         let status = NodeStatus {
             info: NodeInfo {
-                node_type: helios_mesh_protocol::nodes::NodeType::Sidecar,
+                kind: helios_mesh_protocol::nodes::node_kind(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
                 id: NodeId(566_114),
                 firmware: FIRMWARE_VERSION,
             },
@@ -263,13 +264,19 @@ mod tests {
                 response: Response::Node(wire_node::Response::Status(status)),
                 event: Some(Event {
                     id: EventId(63),
-                    payload: EventPayload::Motion(MotionEvent::PositionReached {
-                        channel: ChannelId(2),
-                        invocation: InvocationId(63),
-                        requested: Target::Rotational { microdegrees: -45_000_000 },
-                        actual: Target::Rotational { microdegrees: -45_000_000 },
-                        timing,
-                    }),
+                    payload: EventPayload::Module(
+                        ModuleEvent::new::<Motion>(
+                            &Motion::DEFINITION.slot(MODULE_BASE),
+                            &MotionEvent::PositionReached {
+                                channel: ChannelId(2),
+                                invocation: InvocationId(63),
+                                requested: Target::Rotational { microdegrees: -45_000_000 },
+                                actual: Target::Rotational { microdegrees: -45_000_000 },
+                                timing,
+                            },
+                        )
+                        .unwrap(),
+                    ),
                 }),
             },
         }

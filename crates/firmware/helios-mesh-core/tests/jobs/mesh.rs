@@ -54,8 +54,9 @@ use helios_mesh_core::{
 use helios_mesh_protocol::{
     error::Error,
     gateway,
+    module::{Admission, ModuleRequest},
     node::{self, AuxGpioAccess, AuxGpioMode, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, RequestId, SessionId},
-    nodes::NodeType,
+    nodes,
     wire::{
         PROTOCOL_VERSION, Request, Response,
         mesh::{Envelope, Message},
@@ -133,7 +134,7 @@ impl Leaf {
         match request {
             Request::Node(node::Request::Describe(_)) => node::Response::Description(NodeDescription {
                 info: NodeInfo {
-                    node_type: NodeType::Sidecar,
+                    kind: nodes::node_kind(nodes::SIDECAR).unwrap(),
                     id: self.id,
                     firmware: FIRMWARE_VERSION,
                 },
@@ -143,7 +144,7 @@ impl Leaf {
             .into(),
             Request::Node(node::Request::Status(_)) => node::Response::Status(node::NodeStatus {
                 info: NodeInfo {
-                    node_type: NodeType::Sidecar,
+                    kind: nodes::node_kind(nodes::SIDECAR).unwrap(),
                     id: self.id,
                     firmware: FIRMWARE_VERSION,
                 },
@@ -155,16 +156,19 @@ impl Leaf {
                 self.writes += 1;
                 node::Response::AuxGpioConfigured { gpio: query.gpio, mode: query.mode }.into()
             }
+            // A Module Only This Leaf Composes: The Gateway Has Never Heard Of It.
+            Request::Module(request) if request.operation == RELAY_TOGGLE => {
+                node::Accepted::one(node::ChannelId(3), node::InvocationId(42)).into()
+            }
             _ => Error::Unsupported.into(),
         }
     }
 }
 
 impl Node for Gateway {
-    type Request = Request;
     type Config = ();
-    const NODE_TYPE: NodeType = NodeType::Gateway;
-    fn handle_request(&mut self, _: &mut Ctx<'_, Self>, _: Request) -> impl Future<Output = Outcome> {
+    const KIND: &'static str = nodes::GATEWAY;
+    fn handle_request(&mut self, _: &mut Ctx<'_, Self>, _: helios_mesh_core::node::Routed) -> impl Future<Output = Outcome> {
         core::future::ready(Outcome::reply(Error::Unsupported))
     }
 }
@@ -234,6 +238,17 @@ fn packet(source: NodeId, request_id: RequestId) -> Envelope {
             event: None,
         },
     }
+}
+
+const RELAY_TOGGLE: u8 = 0x47;
+
+fn relay_toggle() -> Request {
+    Request::Module(ModuleRequest {
+        operation: RELAY_TOGGLE,
+        check: 0x5A,
+        admission: Admission(1),
+        payload: heapless::Vec::from_slice(&[1, 2, 3]).unwrap(),
+    })
 }
 
 async fn usb(node: Handle<Gateway>, id: u32, destination: NodeId, request: Request) -> Response {
@@ -537,6 +552,36 @@ fn exchange_deadline_authoritative() {
             assert_eq!(requests.len(), usize::from(INTERACTIVE.attempts));
             assert!(requests.iter().all(|(_, id)| *id == requests[0].1));
             assert!(requests.windows(2).all(|pair| pair[1].0 - pair[0].0 <= Duration::from_millis(225)));
+        };
+        assert!(matches!(select(background, workflow).await, Either::Second(())));
+    });
+}
+
+#[test]
+fn gateway_forwards_module_operations() {
+    let mut leaf = Leaf::new(100_001);
+    let air = Rc::new(RefCell::new(Air {
+        sent: Vec::new(),
+        arrivals: VecDeque::new(),
+        script: Box::new(move |request, arrivals| {
+            let delay = if request.destination == NodeId::BROADCAST { 20 } else { 10 };
+            arrivals.push_back(Arrival::packet(delay, &leaf.response(request)));
+        }),
+    }));
+    let observed = air.clone();
+    let (background, handle) = gateway(block_on(radio::link(air)));
+    drive(async {
+        let workflow = async {
+            Timer::after(Duration::from_millis(660)).await;
+            // The gateway composes no modules, yet forwards the operation byte for byte and tracks what it started.
+            let response = usb(handle, 7, NodeId(100_001), relay_toggle()).await;
+            assert_eq!(response, node::Accepted::one(node::ChannelId(3), node::InvocationId(42)).into());
+            assert!(observed.borrow().sent.iter().any(|(_, packet)| matches!(
+                &packet.message,
+                Message::Request { request, .. } if *request == relay_toggle()
+            )));
+            // A module operation addressed to the gateway itself names no module it composes.
+            assert_eq!(usb(handle, 8, GATEWAY, relay_toggle()).await, Error::UnknownOperation.into());
         };
         assert!(matches!(select(background, workflow).await, Either::Second(())));
     });

@@ -22,6 +22,7 @@ pub use stepper::{Limits, Mechanics, Microsteps, Power, StepperConfiguration};
 // Standard Library Imports
 
 // Third Party Imports
+use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
 // Local Imports
@@ -31,40 +32,35 @@ use crate::node::{ChannelId, InvocationId, MAX_CHANNELS};
 
 /* === Macros === */
 
-wrap_requests!(
-    Motion: MoveTo,
-    MoveRelative,
-    MoveTogether,
-    Stop,
-    SetHome,
-    Configure,
-);
+crate::module! {
+    /// Position-controlled motion: the `helios.motion` module.
+    pub struct Motion = "helios.motion" {
+        request: Request,
+        response: Response,
+        event: Event,
+        operations: {
+            MoveTo => "move_to" { usb, mesh, write, invocations = 1 },
+            MoveRelative => "move_relative" { usb, mesh, write, invocations = 1 },
+            MoveTogether => "move_together" { usb, mesh, write, invocations = 4 },
+            Stop => "stop" { usb, mesh, write, urgent, invocations = 1 },
+            SetHome => "set_home" { usb, mesh, write, invocations = 1 },
+            Configure => "configure" { usb, mesh, write },
+        },
+    }
+}
 
 /* === Type Aliases === */
 
 /* === Structs === */
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Accepted {
-    pub invocation: InvocationId,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AcceptedTogether {
-    pub invocations: heapless::Vec<InvocationId, MAX_CHANNELS>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Configured;
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Settings {
     pub speed: Option<u16>,
 
     pub acceleration: Option<u16>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Description {
     pub channel: ChannelId,
 
@@ -75,12 +71,12 @@ pub struct Description {
     pub maximum: i32,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Configuration {
     pub steppers: heapless::Vec<StepperConfiguration, MAX_CHANNELS>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MoveTo {
     pub channel: ChannelId,
 
@@ -89,7 +85,7 @@ pub struct MoveTo {
     pub settings: Settings,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MoveRelative {
     pub channel: ChannelId,
 
@@ -98,27 +94,27 @@ pub struct MoveRelative {
     pub settings: Settings,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MoveTogether {
     pub moves: heapless::Vec<MoveTo, MAX_CHANNELS>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Stop {
     pub channel: ChannelId,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct SetHome {
     pub channel: ChannelId,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Configure {
     pub configuration: Configuration,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Timing {
     pub duration_ms: u32,
 
@@ -147,28 +143,28 @@ pub struct Timing {
 
 /* === Enums === */
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Kind {
     Rotational,
 
     Translational,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Target {
     Rotational { microdegrees: i32 },
 
     Translational { micrometres: i32 },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Delta {
     Rotational { microdegrees: i32 },
 
     Translational { micrometres: i32 },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Request {
     MoveTo(MoveTo),
 
@@ -183,16 +179,12 @@ pub enum Request {
     Configure(Configure),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Response {
-    Accepted { invocation: InvocationId },
-
-    AcceptedTogether { invocations: heapless::Vec<InvocationId, MAX_CHANNELS> },
-
     Configured,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Event {
     Homed { channel: ChannelId, invocation: InvocationId },
 
@@ -206,25 +198,6 @@ pub enum Event {
 /* === Traits === */
 
 /* === Implementations === */
-
-impl From<Accepted> for crate::wire::Response {
-    fn from(value: Accepted) -> Self {
-        Response::Accepted { invocation: value.invocation }.into()
-    }
-}
-
-impl From<AcceptedTogether> for crate::wire::Response {
-    fn from(value: AcceptedTogether) -> Self {
-        Response::AcceptedTogether { invocations: value.invocations }.into()
-    }
-}
-
-impl From<Configured> for crate::wire::Response {
-    fn from(value: Configured) -> Self {
-        let _ = value;
-        Response::Configured.into()
-    }
-}
 
 impl Settings {
     #[must_use]

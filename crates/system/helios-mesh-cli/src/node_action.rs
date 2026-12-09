@@ -44,7 +44,7 @@ use helios_mesh::{
 /* === Public Functions === */
 
 pub(crate) fn print_info(info: &NodeInfo) {
-    println!("node={:06} name={:?} firmware={}", info.id.0, info.label(), info.firmware);
+    println!("node={:06} kind={} firmware={}", info.id.0, info.kind(), info.firmware);
 }
 
 pub(crate) async fn describe(node: &NodeHandle) -> Result<()> {

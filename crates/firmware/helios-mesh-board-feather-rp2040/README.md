@@ -327,21 +327,24 @@ Sidecar, and starts the shared runtime residents.
 
 ### Node Identity And Channel Management
 
-Each implementation declares its fixed catalog type:
+Each implementation declares its kind and the modules it composes:
 
 ```rust
 #[helios_mesh::node]
-impl helios_mesh::Node for Sidecar {
+impl helios_mesh::Node for Rotator {
     type Config = ();
-    const NODE_TYPE: helios_mesh::NodeType = helios_mesh::NodeType::Sidecar;
+    const KIND: &'static str = helios_mesh::kinds::ROTATOR;
+    const MODULES: &'static [&'static helios_mesh::ModuleDefinition] =
+        &[<helios_mesh::Motion as helios_mesh::Module>::DEFINITION];
 
     // Typed routes...
 }
 ```
 
-The catalog owns `identifier`, `label`, and `description`. The runtime owns the
-instance's distinct `NodeId`; two Sidecars share a type but have different device
-identities. Handlers read their device ID through `Context::node_id()`.
+`KIND` is a dotted label of at most 24 bytes; it names the build and implies no
+API. `MODULES` lists the modules the node serves, in slot order; `node.modules`
+reports them. The runtime owns the instance's distinct `NodeId`; two Sidecars
+share a kind but have different device identities. Handlers read their device ID through `Context::node_id()`.
 There is no separate `Profile` or duplicated status-row schema.
 Live status rows are supplied through `Node::status()`.
 
@@ -550,11 +553,11 @@ async fn set_gpio(
 }
 ```
 
-Sidecar returns `AuxGpioConfigured` and `AuxGpioPulseScheduled`. Rotator returns
-`MotionConfigured`, `MotionAccepted`, and `MotionAcceptedTogether`. These
-authoring types convert to the existing wire variants; host APIs and wire
-encoding stay unchanged. Routes returning the complete response enum remain
-supported. Forks can add concrete result types beside their wire catalogs.
+Sidecar returns `AuxGpioConfigured` and `AuxGpioPulseScheduled`. Rotator's
+motion routes take module operation types such as `helios_mesh::MoveTo` and
+return `helios_mesh::Accepted` (the invocations they started) or the module's
+`MotionResponse`. Routes returning the complete response enum remain
+supported.
 
 ### Guaranteed Entry Points And Middleware
 
@@ -566,8 +569,9 @@ Describe, status, identify, diagnostics, journal, invocation status,
 cancellation, restart, and polling always enter through the runtime.
 Invocation status and cancellation use the default Node methods to search
 `Node::channels()`. Explicit custom hooks can override those defaults.
-GPIO and motion requests require explicit node routes. Sending a motion request
-to Sidecar therefore returns `Unsupported`.
+GPIO and module operations require explicit node routes. A module operation
+routes only when the node lists its module in `MODULES` (a compile-time
+check); a request for a module the node lacks answers `UnknownOperation`.
 
 Optional `before_request(&mut Request)` and `after_response(&mut Response)`
 methods provide synchronous middleware. Request rewriting runs before origin,
@@ -575,26 +579,27 @@ write-binding, and replay checks, so those gates see the rewritten request.
 Use middleware for bounded inspection or transformation; put long work in jobs.
 See [Request Pipeline](#request-pipeline) for ordering.
 
-### Adding A Node In A Fork
+### Adding A Node Or Module In A Fork
 
-1. Add its metadata sibling in `helios-mesh-protocol/src/nodes/`, with one
-   `NodeDefinition { identifier, label, description }` constant named `DEFINITION`.
-   Register one variant in `NodeType`. `#[helios_mesh::node_catalog]` declares the
-   snake_case module, metadata lookup, and stable identifier parsing.
-2. Add any new request and response payloads to the Rust wire catalogs and
-   implement `helios_mesh::Call` for typed host requests. Existing payloads need no
-   protocol changes merely because another node handles them.
-3. Add the node implementation and its private job catalog under
-   `helios-mesh-nodes/src/nodes/`. Write its resources as normal Rust types.
-4. Add a composition root that declares the complete hardware assembly and
+1. Declare any new operations as a module with `helios_mesh::module!`: a
+   dotted id, typed request, response, and event payloads deriving
+   `Serialize`, `Deserialize`, and `Schema`, and one entry per operation with
+   its rules (`usb`, `mesh`, `write`, `urgent`, `invocations = n`). The macro
+   derives the module's key, fingerprint, and per-operation routing.
+2. Add the node implementation and its private job catalog under
+   `helios-mesh-nodes/src/nodes/`. Set `KIND` to a new dotted label, list its
+   modules in `MODULES`, and write one `#[helios_mesh::route]` per operation.
+   Write its resources as normal Rust types.
+3. Add a composition root that declares the complete hardware assembly and
    takes each resource once. Register the firmware binary and its build artifact.
-5. Add the typed host wrapper to `helios_mesh`, wire it into `ConnectedNode`, then add
-   the Python wrapper, exports, and stubs. Closed enums make missing match arms
-   visible during compilation. Register structural catalog paths in `tools/project.toml`.
+4. Hosts need no rebuild to reach the node: it connects as
+   `ConnectedNode::Generic`, and `NodeHandle::call` (Rust) or
+   `operation` with a registered descriptor (Rust, Python) drives its modules.
+   The Gateway forwards module operations without changes. A typed host
+   wrapper in `helios_mesh` and Python is optional.
 
 The Rust catalogs contain registrations; behavior lives in added sibling files.
-There are no TOML node, request, response, job, or wing data catalogs. Forks must
-rebuild host and firmware together when extending the closed node vocabulary.
+There are no TOML node, request, response, job, or wing data catalogs.
 
 ## Request Pipeline
 
@@ -624,23 +629,24 @@ mesh request cannot bypass USB-only restrictions; both are regression-tested.
 ### Shared Entry Points
 
 Describe, status, identify, diagnostics, journal, invocation status, cancellation,
-restart, and polling belong to the runtime on every node. Describe takes metadata
-from the node's `NodeType` and the sealed boot report. Status includes board GPIO
+restart, and polling belong to the runtime on every node. Describe takes the kind
+from `Node::KIND` and the sealed boot report; `node.modules` reports the
+composed module catalog. Status includes board GPIO
 allocation separately from current modes. Job lookup and cancellation call the
 node's `invocation_status` and `cancel_invocation` hooks through these shared routes.
 Their default implementations enumerate `Node::channels()`, independent of each
 channel's concrete job catalog or resources.
 
-GPIO and motion are explicit node requests. The macro converts payload types
-with `TryFrom<Request>` and invokes the matching route. Successful typed payloads
-are converted into the wire response at dispatch. If none matches, the
-response is `Unsupported`. There is no capability declaration to synchronize
-with this decision. Gateway brokerage requires a composed coordinator.
+GPIO and module operations are explicit node requests. The runtime resolves a
+module request's identifier through the node's catalog, checks its fingerprint
+check byte and admission byte, and the macro decodes the payload for the
+matching route. Successful typed payloads are converted into the wire response
+at dispatch. If none matches, the response is `Unsupported`. Gateway brokerage requires a composed coordinator.
 
 ### Origin Restrictions
 
-Gateway roster requests are direct-USB-only. Universal, GPIO, and motion requests
-can arrive over USB or radio. Version and origin refusals do not trust event
+Gateway roster requests are direct-USB-only. Universal, GPIO, and module
+requests can arrive over USB or radio as their operation rules allow. Version and origin refusals do not trust event
 acknowledgment claims. Transport origin is supplied by the reader/responder,
 not accepted from the caller's payload.
 
@@ -828,7 +834,7 @@ answering normally is unaffected.
 ### Journals
 
 Every node dispatcher owns a bounded, RAM-only journal (64 entries) of
-`MeshTransmit`/`MeshRoundTrip` timings, capability event delivery,
+`MeshTransmit`/`MeshRoundTrip` timings, event delivery,
 satellite-state transitions, and driver-level events like an applied I2C
 baud change. `mise run dev:cli -- events` (optionally `--node <id>` to reach a
 remote node over the mesh) reads it; `mise run dev:cli -- record journal.jsonl`
