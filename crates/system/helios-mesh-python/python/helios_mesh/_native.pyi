@@ -54,6 +54,10 @@ from helios_mesh.node import Bootloader as Bootloader
 from helios_mesh.node import ChannelId as ChannelId
 from helios_mesh.node import DeviceSelector as DeviceSelector
 from helios_mesh.node import FirmwareVersion as FirmwareVersion
+from helios_mesh.node import Invocation as Invocation
+from helios_mesh.node import InvocationId as InvocationId
+from helios_mesh.node import InvocationSnapshot as InvocationSnapshot
+from helios_mesh.node import InvocationState as InvocationState
 from helios_mesh.node import JournalEntry as JournalEntry
 from helios_mesh.node import JournalEvent as JournalEvent
 from helios_mesh.node import JournalPage as JournalPage
@@ -64,10 +68,6 @@ from helios_mesh.node import NodeHandle as NodeHandle
 from helios_mesh.node import NodeId as NodeId
 from helios_mesh.node import NodeInfo as NodeInfo
 from helios_mesh.node import NodeStatus as NodeStatus
-from helios_mesh.node import Operation as Operation
-from helios_mesh.node import OperationId as OperationId
-from helios_mesh.node import OperationSnapshot as OperationSnapshot
-from helios_mesh.node import OperationState as OperationState
 from helios_mesh.node import RequestDiagnostics as RequestDiagnostics
 from helios_mesh.node import SatelliteName as SatelliteName
 from helios_mesh.node import SatelliteReport as SatelliteReport
@@ -112,6 +112,12 @@ __all__ = [
     "HeliosMeshError",
     "InvalidArgumentError",
     "InvalidInputError",
+    "Invocation",
+    "InvocationFailedError",
+    "InvocationId",
+    "InvocationSnapshot",
+    "InvocationState",
+    "InvocationStoppedError",
     "JournalEntry",
     "JournalEvent",
     "JournalPage",
@@ -132,12 +138,6 @@ __all__ = [
     "NodeType",
     "NodeUnreachableError",
     "NotFoundError",
-    "Operation",
-    "OperationFailedError",
-    "OperationId",
-    "OperationSnapshot",
-    "OperationState",
-    "OperationStoppedError",
     "Power",
     "ProtocolMismatchError",
     "Record",
@@ -217,7 +217,7 @@ class SidecarNode:
     @property
     def node(self) -> NodeHandle: ...
     async def set_gpio(self, gpio: AuxGpioId, mode: AuxGpioMode) -> None: ...
-    async def pulse_gpio(self, gpio: AuxGpioId, duration: timedelta) -> Operation: ...
+    async def pulse_gpio(self, gpio: AuxGpioId, duration: timedelta) -> Invocation: ...
 
 @final
 class RotatorNode:
@@ -239,8 +239,8 @@ class TimeoutError(HeliosMeshError): ...
 class ProtocolMismatchError(HeliosMeshError): ...
 class UnexpectedResponseError(HeliosMeshError): ...
 class InvalidArgumentError(HeliosMeshError): ...
-class OperationStoppedError(HeliosMeshError): ...
-class OperationFailedError(HeliosMeshError): ...
+class InvocationStoppedError(HeliosMeshError): ...
+class InvocationFailedError(HeliosMeshError): ...
 class NodeUnreachableError(HeliosMeshError): ...
 
 class AuxGpioRejectedError(HeliosMeshError):

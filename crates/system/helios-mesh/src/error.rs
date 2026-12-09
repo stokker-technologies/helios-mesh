@@ -24,7 +24,7 @@ use core::fmt;
 use helios_mesh_protocol::{
     call::CallError,
     error::Error as WireError,
-    node::{AuxGpioError, AuxGpioId, NodeId, OperationId},
+    node::{AuxGpioError, AuxGpioId, InvocationId, NodeId},
     wire::PROTOCOL_VERSION,
 };
 
@@ -85,12 +85,12 @@ pub enum Error {
     #[error("invalid argument: {0}")]
     InvalidArgument(&'static str),
 
-    // Operation outcomes.
-    #[error("operation {0:?} stopped before completion")]
-    OperationStopped(OperationId),
+    // Invocation outcomes.
+    #[error("invocation {0:?} stopped before completion")]
+    InvocationStopped(InvocationId),
 
-    #[error("operation {0:?} failed in its hardware driver")]
-    OperationFailed(OperationId),
+    #[error("invocation {0:?} failed in its hardware driver")]
+    InvocationFailed(InvocationId),
 
     #[error(
         "node {node:06} has been silent for {silent_for_s}s according to the gateway's own \
@@ -111,7 +111,7 @@ pub enum Error {
     #[error("the caller is not allowed to perform this request")]
     Unauthorized,
 
-    #[error("the addressed node, channel, or operation does not exist")]
+    #[error("the addressed node, channel, or invocation does not exist")]
     NotFound,
 
     #[error("the resource is executing conflicting work; retry after it completes")]
@@ -157,7 +157,8 @@ impl From<WireError> for Error {
         match error {
             WireError::InvalidInput => Self::InvalidInput,
             WireError::AuxGpio { gpio, reason } => Self::AuxGpio { gpio, reason },
-            WireError::Unsupported => Self::Unsupported,
+            // An Unknown Operation Means The Node's Firmware Does Not Define It (Older, Or Newer With It Retired).
+            WireError::Unsupported | WireError::UnknownOperation => Self::Unsupported,
             WireError::Unauthorized => Self::Unauthorized,
             WireError::NotFound => Self::NotFound,
             WireError::Busy => Self::Busy,
@@ -166,6 +167,8 @@ impl From<WireError> for Error {
             WireError::Unavailable => Self::Unavailable,
             WireError::UnsupportedVersion => Self::ProtocolMismatch { host: PROTOCOL_VERSION, device: None },
             WireError::DuplicateRequestConflict => Self::DuplicateRequest,
+            // A Rejection Code From Newer Firmware Than This Host.
+            WireError::Unknown { .. } => Self::UnexpectedResponse,
         }
     }
 }

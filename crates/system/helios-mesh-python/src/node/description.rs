@@ -147,6 +147,12 @@ impl PyNodeDescription {
         self.inner.satellites.iter().map(|satellite| PySatelliteReport { inner: *satellite }).collect()
     }
 
+    /// The names of the operations this node serves, such as `motion.move_to`.
+    #[getter]
+    fn operations(&self) -> Vec<&'static str> {
+        self.inner.operations.iter().map(|operation| operation.name).collect()
+    }
+
     fn __repr__(&self) -> String {
         format!("NodeDescription(id=NodeId({}), satellites={})", self.inner.info.id.0, self.inner.satellites.len())
     }

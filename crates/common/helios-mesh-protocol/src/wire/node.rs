@@ -7,7 +7,7 @@
  * ***
  */
 
-// Shared identity, status, GPIO payloads, and operation lifecycle requests.
+// Shared identity, status, GPIO payloads, and invocation lifecycle requests.
 
 /* === Modules === */
 
@@ -45,8 +45,8 @@ wrap_requests!(
     Identify,
     ReadDiagnostics,
     ReadJournal,
-    OperationStatus,
-    CancelOperation,
+    InvocationStatus,
+    CancelInvocation,
     ConfigureAuxGpio,
     PulseAuxGpio,
     Restart,
@@ -68,7 +68,7 @@ pub struct AuxGpioConfigured {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuxGpioPulseScheduled {
-    pub operation: OperationId,
+    pub invocation: InvocationId,
 
     pub gpio: AuxGpioId,
 
@@ -97,7 +97,7 @@ pub struct RequestId(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[repr(transparent)]
-pub struct OperationId(pub u32);
+pub struct InvocationId(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[repr(transparent)]
@@ -133,6 +133,9 @@ pub struct NodeDescription {
     pub info: NodeInfo,
 
     pub satellites: heapless::Vec<SatelliteReport, MAX_SATELLITES>,
+
+    /// The operations this node serves; anything else is answered with `Unsupported` or `UnknownOperation`.
+    pub operations: super::operation::OperationSet,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -145,12 +148,12 @@ pub struct NodeStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct OperationSnapshot {
-    pub id: OperationId,
+pub struct InvocationSnapshot {
+    pub id: InvocationId,
 
     pub channel: ChannelId,
 
-    pub state: OperationState,
+    pub state: InvocationState,
 
     pub error: Option<crate::error::Error>,
 
@@ -158,8 +161,8 @@ pub struct OperationSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CancelOperation {
-    pub operation: OperationId,
+pub struct CancelInvocation {
+    pub invocation: InvocationId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -180,8 +183,8 @@ pub struct ReadJournal {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct OperationStatus {
-    pub operation: OperationId,
+pub struct InvocationStatus {
+    pub invocation: InvocationId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -244,7 +247,7 @@ pub enum AuxGpioError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum OperationState {
+pub enum InvocationState {
     Active,
 
     Completed,
@@ -271,9 +274,9 @@ pub enum Request {
 
     ReadJournal(ReadJournal),
 
-    OperationStatus(OperationStatus),
+    InvocationStatus(InvocationStatus),
 
-    CancelOperation(CancelOperation),
+    CancelInvocation(CancelInvocation),
 
     ConfigureAuxGpio(ConfigureAuxGpio),
 
@@ -296,15 +299,25 @@ pub enum Response {
 
     Journal(JournalPage),
 
-    OperationStatus(OperationSnapshot),
+    InvocationStatus(InvocationSnapshot),
 
-    OperationCancelled,
+    /// The invocation as cancellation left it: terminal, or still `Active` while its cleanup runs.
+    InvocationCancelled(InvocationSnapshot),
 
-    AuxGpioConfigured { gpio: AuxGpioId, mode: AuxGpioMode },
+    AuxGpioConfigured {
+        gpio: AuxGpioId,
+        mode: AuxGpioMode,
+    },
 
-    AuxGpioPulseScheduled { operation: OperationId, gpio: AuxGpioId, duration_ms: u32 },
+    AuxGpioPulseScheduled {
+        invocation: InvocationId,
+        gpio: AuxGpioId,
+        duration_ms: u32,
+    },
 
-    RestartScheduled { bootloader: Option<Bootloader> },
+    RestartScheduled {
+        bootloader: Option<Bootloader>,
+    },
 
     Polled,
 }
@@ -322,7 +335,7 @@ impl From<AuxGpioConfigured> for crate::wire::Response {
 impl From<AuxGpioPulseScheduled> for crate::wire::Response {
     fn from(value: AuxGpioPulseScheduled) -> Self {
         Response::AuxGpioPulseScheduled {
-            operation: value.operation,
+            invocation: value.invocation,
             gpio: value.gpio,
             duration_ms: value.duration_ms,
         }
@@ -371,7 +384,7 @@ impl AuxGpioId {
     }
 }
 
-impl OperationState {
+impl InvocationState {
     #[must_use]
     pub const fn is_terminal(self) -> bool {
         !matches!(self, Self::Active)
@@ -406,7 +419,7 @@ mod tests {
         let scheduled: crate::wire::Response = AuxGpioPulseScheduled {
             gpio: AuxGpioId(2),
             duration_ms: 100,
-            operation: OperationId(514),
+            invocation: InvocationId(514),
         }
         .into();
         assert_eq!(
@@ -414,7 +427,7 @@ mod tests {
             Response::AuxGpioPulseScheduled {
                 gpio: AuxGpioId(2),
                 duration_ms: 100,
-                operation: OperationId(514)
+                invocation: InvocationId(514)
             }
             .into()
         );
@@ -431,9 +444,9 @@ mod tests {
 
     #[test]
     fn only_active_terminal() {
-        assert!(!OperationState::Active.is_terminal());
-        assert!(OperationState::Completed.is_terminal());
-        assert!(OperationState::Stopped.is_terminal());
-        assert!(OperationState::Failed.is_terminal());
+        assert!(!InvocationState::Active.is_terminal());
+        assert!(InvocationState::Completed.is_terminal());
+        assert!(InvocationState::Stopped.is_terminal());
+        assert!(InvocationState::Failed.is_terminal());
     }
 }

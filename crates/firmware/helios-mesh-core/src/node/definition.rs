@@ -74,6 +74,9 @@ pub trait Node: Sized {
 
     const NODE_TYPE: helios_mesh_protocol::nodes::NodeType;
 
+    /// The operations `handle_request` serves; `#[helios_mesh::node]` derives it from the routes.
+    const ROUTES: helios_mesh_protocol::wire::operation::OperationSet = helios_mesh_protocol::wire::operation::OperationSet::EMPTY;
+
     fn channels(&self) -> impl Iterator<Item = crate::jobs::ChannelRef<'_>> {
         core::iter::empty()
     }
@@ -86,11 +89,11 @@ pub trait Node: Sized {
 
     fn after_response(&mut self, _response: &mut wire::Response) {}
 
-    fn cancel_operation(&mut self, id: helios_mesh_protocol::node::OperationId) -> Result<(), helios_mesh_protocol::error::Error> {
+    fn cancel_invocation(&mut self, id: helios_mesh_protocol::node::InvocationId) -> Result<(), helios_mesh_protocol::error::Error> {
         self.channels().find(|channel| channel.status(id).is_some()).ok_or(helios_mesh_protocol::error::Error::NotFound)?.cancel(id)
     }
 
-    fn operation_status(&self, id: helios_mesh_protocol::node::OperationId) -> Option<helios_mesh_protocol::node::OperationSnapshot> {
+    fn invocation_status(&self, id: helios_mesh_protocol::node::InvocationId) -> Option<helios_mesh_protocol::node::InvocationSnapshot> {
         self.channels().find_map(|channel| channel.snapshot(id))
     }
 

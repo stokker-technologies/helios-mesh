@@ -33,19 +33,19 @@ work, cancellation, and cleanup; your application uses typed handles.
 
   Discover Gateway, Rotator, and Sidecar nodes and connect to their concrete
   Rust or Python handles. Python bindings include type stubs and asynchronous
-  operation handles.
+  invocation handles.
 
 - **Firmware-Owned Jobs**
 
   Submit bounded work to independent channels, await completion, or request
-  cancellation. Execution and cleanup failures remain distinct in operation
+  cancellation. Execution and cleanup failures remain distinct in invocation
   results; host disconnection does not cancel admitted work.
 
 - **Motion And GPIO**
 
   Configure two Rotator stepper channels with speed, acceleration, and duty
   limits. Sidecar provides two independent GPIOs with high-impedance, high,
-  low, and firmware-timed pulse operations. Motion is open loop and requires
+  low, and firmware-timed pulse invocations. Motion is open loop and requires
   homing after each restart.
 
 - **Diagnostics**
@@ -65,7 +65,7 @@ work, cancellation, and cleanup; your application uses typed handles.
 
 ### CLI
 
-Inspect nodes, submit bounded operations, read diagnostics, and flash compatible firmware.
+Inspect nodes, submit bounded invocations, read diagnostics, and flash compatible firmware.
 
 #### Examples
 
@@ -87,7 +87,7 @@ before connecting a load.
 
 ### Python
 
-Use typed discovery and asynchronous operation handles from the native Python extension.
+Use typed discovery and asynchronous invocation handles from the native Python extension.
 
 #### Examples
 
@@ -114,10 +114,10 @@ async def main():
     sidecar = await devices[0].connect()
     assert isinstance(sidecar, helios_mesh.SidecarNode)
 
-    operation = await sidecar.pulse_gpio(
+    invocation = await sidecar.pulse_gpio(
         helios_mesh.AuxGpioId(1), timedelta(milliseconds=250)
     )
-    result = await operation.completed()
+    result = await invocation.completed()
     print(result)
 
 
@@ -155,8 +155,8 @@ let ConnectedNode::Sidecar(sidecar) = device.connect().await? else {
     unreachable!("discovery rechecks the node type")
 };
 
-let operation = sidecar.pulse_gpio(AuxGpioId(1), Duration::from_millis(250)).await?;
-let result = operation.completed().await?;
+let invocation = sidecar.pulse_gpio(AuxGpioId(1), Duration::from_millis(250)).await?;
+let result = invocation.completed().await?;
 assert!(result.cleanup_error.is_none());
 ```
 

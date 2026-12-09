@@ -25,8 +25,8 @@ use core::{
 use embassy_time::{Duration, Timer};
 
 // Local Imports
-use super::{Channel, Job, JobError, JobOperation, JobOutcome, JobStatus};
-use helios_mesh_protocol::{error::Error, node::OperationId};
+use super::{Channel, Job, JobError, JobInvocation, JobOutcome, JobStatus};
+use helios_mesh_protocol::{error::Error, node::InvocationId};
 
 /* === Constants === */
 
@@ -39,7 +39,7 @@ pub const MAX_JOB_CHILDREN: usize = 8;
 /* === Structs === */
 
 pub struct JobContext {
-    operation: OperationId,
+    invocation: InvocationId,
     owner: usize,
     children: heapless::Vec<Child, MAX_JOB_CHILDREN>,
     child_error: Option<Error>,
@@ -47,7 +47,7 @@ pub struct JobContext {
 
 pub(super) struct Child {
     pub control: &'static dyn ChildControl,
-    pub id: OperationId,
+    pub id: InvocationId,
 }
 
 /* === Enums === */
@@ -55,18 +55,18 @@ pub(super) struct Child {
 /* === Traits === */
 
 pub(super) trait ChildControl {
-    fn cancel(&'static self, id: OperationId);
-    fn status(&'static self, id: OperationId) -> JobStatus;
-    fn poll_finished(&'static self, id: OperationId, cx: &mut Context<'_>) -> Poll<JobOutcome>;
-    fn release(&self, id: OperationId);
+    fn cancel(&'static self, id: InvocationId);
+    fn status(&'static self, id: InvocationId) -> JobStatus;
+    fn poll_finished(&'static self, id: InvocationId, cx: &mut Context<'_>) -> Poll<JobOutcome>;
+    fn release(&self, id: InvocationId);
 }
 
 /* === Implementations === */
 
 impl JobContext {
-    pub(super) fn new(operation: OperationId, owner: usize) -> Self {
+    pub(super) fn new(invocation: InvocationId, owner: usize) -> Self {
         Self {
-            operation,
+            invocation,
             owner,
             children: heapless::Vec::new(),
             child_error: None,
@@ -74,8 +74,8 @@ impl JobContext {
     }
 
     #[must_use]
-    pub const fn operation(&self) -> OperationId {
-        self.operation
+    pub const fn invocation(&self) -> InvocationId {
+        self.invocation
     }
 
     pub async fn sleep(&mut self, duration: Duration) {
@@ -84,7 +84,7 @@ impl JobContext {
 
     pub fn submit<J: Job<Resources = R> + 'static, R: 'static, const N: usize, const H: usize>(
         &mut self, channel: &Channel<J, R, N, H>, job: impl Into<J>,
-    ) -> Result<JobOperation<J, R, N, H>, Error> {
+    ) -> Result<JobInvocation<J, R, N, H>, Error> {
         if channel.scope_key() == self.owner {
             return Err(Error::Conflict);
         }
@@ -105,11 +105,11 @@ impl JobContext {
             return Err(Error::Busy);
         }
 
-        let operation = channel.submit(job)?;
+        let invocation = channel.submit(job)?;
         // The scope and caller each retain their own observation of the result.
-        let retained = channel.operation(operation.id()).expect("new operation has one observer");
+        let retained = channel.invocation(invocation.id()).expect("new invocation has one observer");
         self.children.push(retained.into_child()).unwrap_or_else(|_| unreachable!("scope capacity checked"));
-        Ok(operation)
+        Ok(invocation)
     }
 
     pub(super) async fn close(&mut self) -> Result<(), Error> {

@@ -29,7 +29,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal}
 use helios_mesh_core::jobs::{Channel, ChannelStorage, Duration, Job, JobContext, JobError, JobOutcome, JobStatus, MAX_JOB_CHILDREN};
 use helios_mesh_protocol::{
     error::Error,
-    node::{OperationId, OperationState},
+    node::{InvocationId, InvocationState},
 };
 
 /* === Constants === */
@@ -244,7 +244,7 @@ fn pending<F: Future>(future: Pin<&mut F>) {
     assert!(future.poll(&mut Context::from_waker(Waker::noop())).is_pending());
 }
 
-fn finished<J: Job<Resources = R> + 'static, R: 'static>(channel: Channel<J, R>, id: OperationId) -> JobOutcome {
+fn finished<J: Job<Resources = R> + 'static, R: 'static>(channel: Channel<J, R>, id: InvocationId) -> JobOutcome {
     match channel.status(id).unwrap() {
         JobStatus::Finished(outcome) => outcome,
         other => panic!("expected completion, got {other:?}"),
@@ -261,7 +261,7 @@ fn parent_exit_deadline() {
         let parent: Channel<Parent, Counts> = channel(3, Counts::default());
         let run = gate();
         let cleanups = [gate(), gate()];
-        let operation = parent
+        let invocation = parent
             .submit(Parent {
                 channels: [a, b],
                 run_gate: run,
@@ -280,7 +280,7 @@ fn parent_exit_deadline() {
         pending(b_worker.as_mut());
 
         match mode {
-            2 => operation.cancel().unwrap(),
+            2 => invocation.cancel().unwrap(),
             3 => embassy_time::MockDriver::get().advance(Duration::from_millis(120)),
             _ => run.signal(()),
         }
@@ -289,12 +289,12 @@ fn parent_exit_deadline() {
         pending(b_worker.as_mut());
         // Both children are cleaning up; parent still owns resources and is nonterminal.
         assert!(matches!(parent.try_resources(), Err(Error::Busy)));
-        assert_eq!(parent.status(operation.id()), Some(JobStatus::Running));
+        assert_eq!(parent.status(invocation.id()), Some(JobStatus::Running));
         cleanups[0].signal(());
         pending(a_worker.as_mut());
         pending(parent_worker.as_mut());
-        assert_eq!(parent.status(operation.id()), Some(JobStatus::Running));
-        operation.cancel().unwrap(); // Cannot interrupt teardown or replace the original result.
+        assert_eq!(parent.status(invocation.id()), Some(JobStatus::Running));
+        invocation.cancel().unwrap(); // Cannot interrupt teardown or replace the original result.
         cleanups[1].signal(());
         pending(b_worker.as_mut());
         pending(parent_worker.as_mut());
@@ -305,7 +305,7 @@ fn parent_exit_deadline() {
             3 => Err(JobError::Deadline),
             _ => Ok(()),
         };
-        let outcome = finished(parent, operation.id());
+        let outcome = finished(parent, invocation.id());
         assert_eq!(outcome.result, expected);
         assert_eq!(outcome.cleanup, Some(if mode == 1 || mode == 4 { Err(Error::Unavailable) } else { Ok(()) }));
         let resource = parent.try_resources().unwrap();
@@ -323,10 +323,10 @@ fn parent_exit_deadline() {
 #[test]
 fn scope_rejects_admission() {
     let channel = channel(1, ());
-    let operation = channel.submit(SelfSubmit { channel }).unwrap();
+    let invocation = channel.submit(SelfSubmit { channel }).unwrap();
     let mut worker = pin!(channel.run());
     pending(worker.as_mut());
-    assert_eq!(finished(channel, operation.id()).result, Ok(()));
+    assert_eq!(finished(channel, invocation.id()).result, Ok(()));
     assert!(channel.is_idle());
 }
 
@@ -334,13 +334,13 @@ fn scope_rejects_admission() {
 fn scope_capacity_child() {
     let child = Box::leak(Box::new(ChannelStorage::<Leaf, Counts, 16, 32>::new(1, Some(Counts::default())))).channel();
     let parent: Channel<Saturate, ()> = channel(2, ());
-    let operation = parent.submit(Saturate { child, run: gate(), cleanup: gate() }).unwrap();
+    let invocation = parent.submit(Saturate { child, run: gate(), cleanup: gate() }).unwrap();
     let mut parent_worker = pin!(parent.run());
     let mut child_worker = pin!(child.run());
     pending(parent_worker.as_mut());
     pending(child_worker.as_mut()); // All children cancelled while queued: no physical execution.
     pending(parent_worker.as_mut());
-    assert_eq!(finished(parent, operation.id()).result, Ok(()));
+    assert_eq!(finished(parent, invocation.id()).result, Ok(()));
     assert_eq!(child.try_resources().unwrap().runs, 0);
 }
 
@@ -348,7 +348,7 @@ fn scope_capacity_child() {
 fn deadline_execution_only() {
     let channel: LeafChannel = channel(1, Counts::default());
     let cleanup = gate();
-    let operation = channel
+    let invocation = channel
         .submit(Leaf {
             run_gate: gate(),
             cleanup_gate: cleanup,
@@ -365,23 +365,23 @@ fn deadline_execution_only() {
     pending(worker.as_mut());
     drop(guard);
     pending(worker.as_mut());
-    assert_eq!(channel.status(operation.id()), Some(JobStatus::Running));
+    assert_eq!(channel.status(invocation.id()), Some(JobStatus::Running));
     embassy_time::MockDriver::get().advance(Duration::from_millis(10));
     pending(worker.as_mut());
-    operation.cancel().unwrap();
+    invocation.cancel().unwrap();
     pending(worker.as_mut());
     assert!(matches!(channel.try_resources(), Err(Error::Busy)));
     cleanup.signal(());
     pending(worker.as_mut());
     assert_eq!(
-        finished(channel, operation.id()),
+        finished(channel, invocation.id()),
         JobOutcome {
             result: Err(JobError::Deadline),
             cleanup: Some(Err(Error::Unavailable))
         }
     );
-    let snapshot = channel.snapshot(operation.id()).unwrap();
-    assert_eq!(snapshot.state, OperationState::Failed);
+    let snapshot = channel.snapshot(invocation.id()).unwrap();
+    assert_eq!(snapshot.state, InvocationState::Failed);
     assert_eq!(snapshot.error, Some(Error::Unavailable));
     assert_eq!(snapshot.cleanup_error, Some(Error::Unavailable));
 }
@@ -391,7 +391,7 @@ fn completed_children_workflows() {
     let child: Channel<Quick, usize> = channel(1, 0);
     // Storage identity, not merely numeric channel ID, defines a self dependency.
     let parent: Channel<Sequential, ()> = channel(1, ());
-    let operation = parent.submit(Sequential { child }).unwrap();
+    let invocation = parent.submit(Sequential { child }).unwrap();
     let mut parent_worker = pin!(parent.run());
     let mut child_worker = pin!(child.run());
     for _ in 0..MAX_JOB_CHILDREN + 2 {
@@ -399,7 +399,7 @@ fn completed_children_workflows() {
         pending(child_worker.as_mut());
     }
     pending(parent_worker.as_mut());
-    assert_eq!(finished(parent, operation.id()).cleanup, Some(Ok(())));
+    assert_eq!(finished(parent, invocation.id()).cleanup, Some(Ok(())));
     assert_eq!(*child.try_resources().unwrap(), MAX_JOB_CHILDREN + 2);
 }
 
@@ -410,7 +410,7 @@ fn heterogeneous_children_workflow() {
     let parent: Channel<Mixed, ()> = channel(3, ());
     let run = gate();
     let cleanup = gate();
-    let operation = parent.submit(Mixed { quick, leaf, run, cleanup }).unwrap();
+    let invocation = parent.submit(Mixed { quick, leaf, run, cleanup }).unwrap();
     let mut parent_worker = pin!(parent.run());
     let mut quick_worker = pin!(quick.run());
     let mut leaf_worker = pin!(leaf.run());
@@ -421,7 +421,7 @@ fn heterogeneous_children_workflow() {
     cleanup.signal(());
     pending(leaf_worker.as_mut());
     pending(parent_worker.as_mut());
-    assert_eq!(finished(parent, operation.id()), JobOutcome { result: Ok(()), cleanup: Some(Ok(())) });
+    assert_eq!(finished(parent, invocation.id()), JobOutcome { result: Ok(()), cleanup: Some(Ok(())) });
     assert_eq!(*quick.try_resources().unwrap(), 1);
     assert_eq!(leaf.try_resources().unwrap().cleanups, 1);
 }
@@ -431,7 +431,7 @@ fn failed_second_automatically() {
     let first: LeafChannel = channel(1, Counts::default());
     let unavailable = Box::leak(Box::new(ChannelStorage::<Leaf, Counts>::new(2, None))).channel();
     let parent: Channel<Parent, Counts> = channel(3, Counts::default());
-    let operation = parent
+    let invocation = parent
         .submit(Parent {
             channels: [first, unavailable],
             run_gate: gate(),
@@ -445,11 +445,11 @@ fn failed_second_automatically() {
     let mut parent_worker = pin!(parent.run());
     let mut child_worker = pin!(first.run());
     pending(parent_worker.as_mut());
-    assert_eq!(parent.status(operation.id()), Some(JobStatus::Running));
+    assert_eq!(parent.status(invocation.id()), Some(JobStatus::Running));
     pending(child_worker.as_mut());
     pending(parent_worker.as_mut());
     assert_eq!(
-        finished(parent, operation.id()),
+        finished(parent, invocation.id()),
         JobOutcome {
             result: Err(JobError::Rejected(Error::Unavailable)),
             cleanup: Some(Ok(()))

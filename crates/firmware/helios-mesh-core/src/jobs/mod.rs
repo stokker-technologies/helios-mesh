@@ -17,7 +17,7 @@ mod scope;
 /* === Re-Exports === */
 
 pub use channel::ChannelStorage;
-pub use channel::{Channel, ChannelRef, JobOperation, ResourceGuard};
+pub use channel::{Channel, ChannelRef, JobInvocation, ResourceGuard};
 pub use embassy_time::Duration;
 pub use scope::{JobContext, MAX_JOB_CHILDREN};
 
@@ -31,7 +31,7 @@ use core::future::Future;
 // Local Imports
 use helios_mesh_protocol::{
     error::Error,
-    node::{ChannelId, OperationId, OperationSnapshot, OperationState},
+    node::{ChannelId, InvocationId, InvocationSnapshot, InvocationState},
 };
 
 /* === Constants === */
@@ -107,15 +107,15 @@ impl JobOutcome {
 
 impl JobStatus {
     #[must_use]
-    pub fn snapshot(self, id: OperationId, channel: ChannelId) -> OperationSnapshot {
+    pub fn snapshot(self, id: InvocationId, channel: ChannelId) -> InvocationSnapshot {
         let state = match self {
-            Self::Queued | Self::Running => OperationState::Active,
-            Self::Finished(JobOutcome { result: Err(JobError::Cancelled), .. }) => OperationState::Stopped,
-            Self::Finished(JobOutcome { result: Ok(()), .. }) => OperationState::Completed,
-            Self::Finished(_) => OperationState::Failed,
+            Self::Queued | Self::Running => InvocationState::Active,
+            Self::Finished(JobOutcome { result: Err(JobError::Cancelled), .. }) => InvocationState::Stopped,
+            Self::Finished(JobOutcome { result: Ok(()), .. }) => InvocationState::Completed,
+            Self::Finished(_) => InvocationState::Failed,
         };
 
-        OperationSnapshot {
+        InvocationSnapshot {
             id,
             channel,
             state,

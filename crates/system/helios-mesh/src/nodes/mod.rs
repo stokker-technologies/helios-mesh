@@ -135,7 +135,7 @@ impl SidecarNode {
         self.inner.configure_aux_gpio(gpio, mode).await
     }
 
-    pub async fn pulse_gpio(&self, gpio: AuxGpioId, duration: std::time::Duration) -> Result<crate::Operation> {
+    pub async fn pulse_gpio(&self, gpio: AuxGpioId, duration: std::time::Duration) -> Result<crate::Invocation> {
         self.inner.pulse_aux_gpio(gpio, duration).await
     }
 }

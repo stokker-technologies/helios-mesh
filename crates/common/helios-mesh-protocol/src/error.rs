@@ -18,7 +18,6 @@
 // Standard Library Imports
 
 // Third Party Imports
-use serde::{Deserialize, Serialize};
 
 // Local Imports
 use crate::node::{AuxGpioError, AuxGpioId, NodeId};
@@ -35,7 +34,8 @@ pub type Result<T> = core::result::Result<T, Error>;
 
 /* === Enums === */
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, thiserror::Error)]
+// Errors Encode As A Stable One-Byte Code; See `wire::operation`. New Codes Must Carry No Payload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
     #[error("{self:?}")]
     InvalidInput,
@@ -69,6 +69,13 @@ pub enum Error {
 
     #[error("{self:?}")]
     DuplicateRequestConflict,
+
+    #[error("{self:?}")]
+    UnknownOperation,
+
+    // A Code From Newer Firmware.
+    #[error("{self:?}")]
+    Unknown { code: u8 },
 }
 
 /* === Traits === */

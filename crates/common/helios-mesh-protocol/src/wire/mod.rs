@@ -17,6 +17,7 @@ pub mod gateway;
 pub mod mesh;
 pub mod motion;
 pub mod node;
+pub mod operation;
 
 /* === Re-Exports === */
 
@@ -35,7 +36,7 @@ use crate::{
 
 /* === Constants === */
 
-pub const PROTOCOL_VERSION: u8 = 14;
+pub const PROTOCOL_VERSION: u8 = 15;
 
 /* === Macros === */
 
@@ -72,7 +73,8 @@ pub struct Event {
 
 /* === Enums === */
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+// Requests, Responses And Event Payloads Encode As A Stable One-Byte Identifier And A Body; See `operation`.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Request {
     Node(node::Request),
 
@@ -82,7 +84,7 @@ pub enum Request {
 }
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Response {
     Node(node::Response),
 
@@ -93,9 +95,12 @@ pub enum Response {
     Error(Error),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EventPayload {
     Motion(motion::Event),
+
+    // An Event Kind From Newer Firmware; It Is Still Acknowledged So The Event Cursor Advances.
+    Unknown { kind: u8 },
 }
 
 /* === Traits === */

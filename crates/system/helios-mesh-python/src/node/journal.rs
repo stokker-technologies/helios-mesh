@@ -21,7 +21,7 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use super::{PyChannelId, PyNodeId, PyOperationId};
+use super::{PyChannelId, PyInvocationId, PyNodeId};
 use helios_mesh::node::{JournalEntry, JournalEvent, JournalPage};
 
 /* === Constants === */
@@ -81,7 +81,7 @@ impl PyJournalEvent {
             | JournalEvent::MeshRequestReceived { peer, .. }
             | JournalEvent::MeshResponseSent { peer, .. }
             | JournalEvent::MeshTransmit { peer, .. } => Some(PyNodeId::wrap(peer)),
-            JournalEvent::NodeEvicted { node } | JournalEvent::OperationCacheSaturated { node, .. } => Some(PyNodeId::wrap(node)),
+            JournalEvent::NodeEvicted { node } | JournalEvent::InvocationCacheSaturated { node, .. } => Some(PyNodeId::wrap(node)),
             JournalEvent::SatelliteState { .. }
             | JournalEvent::MotionStopped { .. }
             | JournalEvent::MotionCompleted { .. }
@@ -102,7 +102,7 @@ impl PyJournalEvent {
             JournalEvent::CapabilityEventQueued { .. }
             | JournalEvent::NodeEvicted { .. }
             | JournalEvent::SatelliteState { .. }
-            | JournalEvent::OperationCacheSaturated { .. }
+            | JournalEvent::InvocationCacheSaturated { .. }
             | JournalEvent::MotionStopped { .. }
             | JournalEvent::MotionCompleted { .. }
             | JournalEvent::I2cBaudApplied { .. } => None,
@@ -120,12 +120,12 @@ impl PyJournalEvent {
     }
 
     #[getter]
-    const fn operation(&self) -> Option<PyOperationId> {
+    const fn invocation(&self) -> Option<PyInvocationId> {
         match self.inner {
-            JournalEvent::MotionAccepted { operation, .. }
-            | JournalEvent::OperationCacheSaturated { operation, .. }
-            | JournalEvent::MotionStopped { operation, .. }
-            | JournalEvent::MotionCompleted { operation, .. } => Some(PyOperationId::wrap(operation)),
+            JournalEvent::MotionAccepted { invocation, .. }
+            | JournalEvent::InvocationCacheSaturated { invocation, .. }
+            | JournalEvent::MotionStopped { invocation, .. }
+            | JournalEvent::MotionCompleted { invocation, .. } => Some(PyInvocationId::wrap(invocation)),
             _ => None,
         }
     }

@@ -27,7 +27,7 @@ use helios_mesh::{
 };
 use helios_mesh_protocol::{
     motion,
-    node::{self, ChannelId as WireChannelId, NodeId, OperationId, OperationSnapshot, OperationState},
+    node::{self, ChannelId as WireChannelId, InvocationId, InvocationSnapshot, InvocationState, NodeId},
     wire::{Request, Response},
 };
 
@@ -36,7 +36,7 @@ use helios_mesh_protocol::{
 const NODE: NodeId = NodeId(641_905);
 const CHANNEL_1: WireChannelId = WireChannelId(1);
 const CHANNEL_2: WireChannelId = WireChannelId(2);
-const OPERATION: OperationId = OperationId(7);
+const INVOCATION: InvocationId = InvocationId(7);
 
 /* === Macros === */
 
@@ -76,6 +76,7 @@ fn describe_response(_descriptions: &[Description]) -> Response {
     node::Response::Description(node::NodeDescription {
         info: testing::info(NODE),
         satellites: heapless::Vec::new(),
+        operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
     })
     .into()
 }
@@ -86,15 +87,15 @@ async fn axes_builds_completes() {
     let responder = testing::respond(device, |request| match request {
         Request::Node(node::Request::Describe(_)) => describe_response(&[rotational(CHANNEL_2), rotational(CHANNEL_1)]),
         Request::Node(node::Request::Poll(_)) => node::Response::Polled.into(),
-        Request::Node(node::Request::OperationStatus(_)) => node::Response::OperationStatus(OperationSnapshot {
+        Request::Node(node::Request::InvocationStatus(_)) => node::Response::InvocationStatus(InvocationSnapshot {
             error: None,
             cleanup_error: None,
-            id: OPERATION,
+            id: INVOCATION,
             channel: CHANNEL_1,
-            state: OperationState::Completed,
+            state: InvocationState::Completed,
         })
         .into(),
-        Request::Motion(motion::Request::MoveRelative(_)) => motion::Response::Accepted { operation: OPERATION }.into(),
+        Request::Motion(motion::Request::MoveRelative(_)) => motion::Response::Accepted { invocation: INVOCATION }.into(),
         other => panic!("unexpected request: {other:?}"),
     });
     {
@@ -105,7 +106,7 @@ async fn axes_builds_completes() {
         assert_eq!(guard.axes()[0].id(), CHANNEL_1);
         assert_eq!(guard.axes()[1].id(), CHANNEL_2);
         let snapshot = guard.axes()[0].turn(45.0, None, None).await.unwrap();
-        assert_eq!(snapshot.state, OperationState::Completed);
+        assert_eq!(snapshot.state, InvocationState::Completed);
     }
     let seen = responder.await.unwrap();
     assert_eq!(
@@ -138,22 +139,22 @@ async fn stop_awaits_completion() {
     let responder = testing::respond(device, |request| match request {
         Request::Node(node::Request::Describe(_)) => describe_response(&[rotational(CHANNEL_1)]),
         Request::Node(node::Request::Poll(_)) => node::Response::Polled.into(),
-        Request::Node(node::Request::OperationStatus(_)) => node::Response::OperationStatus(OperationSnapshot {
+        Request::Node(node::Request::InvocationStatus(_)) => node::Response::InvocationStatus(InvocationSnapshot {
             error: None,
             cleanup_error: None,
-            id: OPERATION,
+            id: INVOCATION,
             channel: CHANNEL_1,
-            state: OperationState::Stopped,
+            state: InvocationState::Stopped,
         })
         .into(),
-        Request::Motion(motion::Request::Stop(_)) => motion::Response::Accepted { operation: OPERATION }.into(),
+        Request::Motion(motion::Request::Stop(_)) => motion::Response::Accepted { invocation: INVOCATION }.into(),
         other => panic!("unexpected request: {other:?}"),
     });
     {
         let node = testing::node(connection, NODE, false);
         let guard = testing::rotator(node.clone()).axes(None).await.unwrap();
         let snapshot = guard.axes()[0].stop().await.unwrap();
-        assert_eq!(snapshot.state, OperationState::Stopped);
+        assert_eq!(snapshot.state, InvocationState::Stopped);
     }
     responder.await.unwrap();
 }
@@ -180,17 +181,17 @@ async fn turn_together_axis() {
     let responder = testing::respond(device, |request| match request {
         Request::Node(node::Request::Describe(_)) => describe_response(&[rotational(CHANNEL_1), rotational(CHANNEL_2)]),
         Request::Node(node::Request::Poll(_)) => node::Response::Polled.into(),
-        Request::Node(node::Request::OperationStatus(status)) => node::Response::OperationStatus(OperationSnapshot {
+        Request::Node(node::Request::InvocationStatus(status)) => node::Response::InvocationStatus(InvocationSnapshot {
             error: None,
             cleanup_error: None,
-            id: status.operation,
+            id: status.invocation,
             channel: CHANNEL_1,
-            state: OperationState::Completed,
+            state: InvocationState::Completed,
         })
         .into(),
         Request::Motion(motion::Request::MoveTogether(together)) => {
-            let operations = together.moves.iter().map(|movement| OperationId(u32::from(movement.channel.0))).collect();
-            motion::Response::AcceptedTogether { operations }.into()
+            let invocations = together.moves.iter().map(|movement| InvocationId(u32::from(movement.channel.0))).collect();
+            motion::Response::AcceptedTogether { invocations }.into()
         }
         other => panic!("unexpected request: {other:?}"),
     });
@@ -199,7 +200,7 @@ async fn turn_together_axis() {
         let guard = testing::rotator(node.clone()).axes(None).await.unwrap();
         let snapshots = guard.turn_together(&[90.0, -90.0]).await.unwrap();
         assert_eq!(snapshots.len(), 2);
-        assert!(snapshots.iter().all(|snapshot| snapshot.state == OperationState::Completed));
+        assert!(snapshots.iter().all(|snapshot| snapshot.state == InvocationState::Completed));
     }
     responder.await.unwrap();
 }

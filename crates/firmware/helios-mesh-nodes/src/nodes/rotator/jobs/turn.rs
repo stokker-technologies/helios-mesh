@@ -22,7 +22,7 @@ use embassy_time::{Duration, Instant};
 
 // Local Imports
 use helios_mesh::{Job, JobContext, JobError, RequestError as Error};
-use helios_mesh::OperationId;
+use helios_mesh::InvocationId;
 use helios_mesh::motor;
 use helios_mesh::motion;
 use super::super::{MotorChannel, Requested};
@@ -39,7 +39,7 @@ pub struct Turn {
     pub(crate) requested: Requested,
     pub(crate) settings: motion::Settings,
     pub(crate) start: Instant,
-    pub(crate) active: Option<OperationId>,
+    pub(crate) active: Option<InvocationId>,
 }
 
 /* === Enums === */
@@ -58,11 +58,11 @@ impl Job for Turn {
         let acceleration = u32::from(self.settings.acceleration(config.limits)).saturating_mul(1_000_000);
         let distance = (i64::from(target) - i64::from(resources.position)).unsigned_abs();
         let timeout = Duration::from_millis(distance * 2_000 / u64::from(speed) + 30_000);
-        let operation = cx.operation();
-        resources.motor.try_move(motor::Move { operation, target_microdegrees: target, maximum_microdegrees_per_second: speed,
+        let invocation = cx.invocation();
+        resources.motor.try_move(motor::Move { invocation, target_microdegrees: target, maximum_microdegrees_per_second: speed,
             acceleration_microdegrees_per_second_squared: acceleration, start: self.start }).map_err(|_| Error::Busy)?;
-        self.active = Some(operation);
-        resources.completion(operation, timeout).await?;
+        self.active = Some(invocation);
+        resources.completion(invocation, timeout).await?;
         self.active = None;
         Ok(())
     }

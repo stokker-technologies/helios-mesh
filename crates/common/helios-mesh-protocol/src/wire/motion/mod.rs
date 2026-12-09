@@ -25,7 +25,7 @@ pub use stepper::{Limits, Mechanics, Microsteps, Power, StepperConfiguration};
 use serde::{Deserialize, Serialize};
 
 // Local Imports
-use crate::node::{ChannelId, MAX_CHANNELS, OperationId};
+use crate::node::{ChannelId, InvocationId, MAX_CHANNELS};
 
 /* === Constants === */
 
@@ -46,12 +46,12 @@ wrap_requests!(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Accepted {
-    pub operation: OperationId,
+    pub invocation: InvocationId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AcceptedTogether {
-    pub operations: heapless::Vec<OperationId, MAX_CHANNELS>,
+    pub invocations: heapless::Vec<InvocationId, MAX_CHANNELS>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -185,22 +185,22 @@ pub enum Request {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Response {
-    Accepted { operation: OperationId },
+    Accepted { invocation: InvocationId },
 
-    AcceptedTogether { operations: heapless::Vec<OperationId, MAX_CHANNELS> },
+    AcceptedTogether { invocations: heapless::Vec<InvocationId, MAX_CHANNELS> },
 
     Configured,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Event {
-    Homed { channel: ChannelId, operation: OperationId },
+    Homed { channel: ChannelId, invocation: InvocationId },
 
-    PositionReached { channel: ChannelId, operation: OperationId, requested: Target, actual: Target, timing: Timing },
+    PositionReached { channel: ChannelId, invocation: InvocationId, requested: Target, actual: Target, timing: Timing },
 
-    Stopped { channel: ChannelId, operation: OperationId },
+    Stopped { channel: ChannelId, invocation: InvocationId },
 
-    Failed { channel: ChannelId, operation: OperationId },
+    Failed { channel: ChannelId, invocation: InvocationId },
 }
 
 /* === Traits === */
@@ -209,13 +209,13 @@ pub enum Event {
 
 impl From<Accepted> for crate::wire::Response {
     fn from(value: Accepted) -> Self {
-        Response::Accepted { operation: value.operation }.into()
+        Response::Accepted { invocation: value.invocation }.into()
     }
 }
 
 impl From<AcceptedTogether> for crate::wire::Response {
     fn from(value: AcceptedTogether) -> Self {
-        Response::AcceptedTogether { operations: value.operations }.into()
+        Response::AcceptedTogether { invocations: value.invocations }.into()
     }
 }
 

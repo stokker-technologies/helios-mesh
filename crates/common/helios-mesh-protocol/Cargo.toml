@@ -33,6 +33,7 @@ thiserror.workspace = true
 heapless = { workspace = true }
 
 # Serialization
+cobs = { workspace = true }
 postcard = { workspace = true }
 serde = { workspace = true }
 

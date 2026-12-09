@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 // Local Imports
 use crate::{
     motion::{Target, Timing},
-    node::{ChannelId, NodeId, OperationId, RequestId},
+    node::{ChannelId, InvocationId, NodeId, RequestId},
     satellite::{SatelliteName, SatelliteState},
     wire::Event,
 };
@@ -89,7 +89,7 @@ pub struct JournalPage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum JournalEvent {
-    MotionAccepted { peer: NodeId, request_id: RequestId, channel: ChannelId, operation: OperationId, target: Target },
+    MotionAccepted { peer: NodeId, request_id: RequestId, channel: ChannelId, invocation: InvocationId, target: Target },
 
     CapabilityEventQueued { peer: NodeId, event: Event },
 
@@ -109,11 +109,11 @@ pub enum JournalEvent {
 
     SatelliteState { name: SatelliteName, state: SatelliteState },
 
-    OperationCacheSaturated { node: NodeId, operation: OperationId },
+    InvocationCacheSaturated { node: NodeId, invocation: InvocationId },
 
-    MotionStopped { channel: ChannelId, operation: OperationId, interrupted: Option<OperationId> },
+    MotionStopped { channel: ChannelId, invocation: InvocationId, interrupted: Option<InvocationId> },
 
-    MotionCompleted { channel: ChannelId, operation: OperationId, requested: Target, actual: Target, timing: Timing },
+    MotionCompleted { channel: ChannelId, invocation: InvocationId, requested: Target, actual: Target, timing: Timing },
 
     I2cBaudApplied { frequency_hz: u32, hcnt: u16, lcnt: u16, spklen: u8 },
 }
@@ -134,7 +134,7 @@ impl JournalEvent {
             | Self::MeshRequestReceived { peer, .. }
             | Self::MeshResponseSent { peer, .. }
             | Self::MeshTransmit { peer, .. } => peer.0 == node.0,
-            Self::NodeEvicted { node: evicted } | Self::OperationCacheSaturated { node: evicted, .. } => evicted.0 == node.0,
+            Self::NodeEvicted { node: evicted } | Self::InvocationCacheSaturated { node: evicted, .. } => evicted.0 == node.0,
             Self::SatelliteState { .. } | Self::MotionStopped { .. } | Self::MotionCompleted { .. } | Self::I2cBaudApplied { .. } => false,
         }
     }
@@ -152,7 +152,7 @@ impl JournalEvent {
             Self::MeshTransmit { .. } => "helios_mesh.mesh.transmit",
             Self::NodeEvicted { .. } => "helios_mesh.node.evicted",
             Self::SatelliteState { .. } => "helios_mesh.satellite.state",
-            Self::OperationCacheSaturated { .. } => "helios_mesh.operation-cache.saturated",
+            Self::InvocationCacheSaturated { .. } => "helios_mesh.invocation-cache.saturated",
             Self::MotionStopped { .. } => "helios_mesh.motion.stopped",
             Self::MotionCompleted { .. } => "helios_mesh.motion.completed",
             Self::I2cBaudApplied { .. } => "helios_mesh.i2c.baud-applied",
@@ -170,7 +170,7 @@ impl JournalEvent {
             | Self::MeshRequestReceived { peer, .. }
             | Self::MeshResponseSent { peer, .. }
             | Self::MeshTransmit { peer, .. } => Some(*peer),
-            Self::NodeEvicted { node } | Self::OperationCacheSaturated { node, .. } => Some(*node),
+            Self::NodeEvicted { node } | Self::InvocationCacheSaturated { node, .. } => Some(*node),
             Self::SatelliteState { .. } | Self::MotionStopped { .. } | Self::MotionCompleted { .. } | Self::I2cBaudApplied { .. } => None,
         }
     }
@@ -188,7 +188,7 @@ impl JournalEvent {
             Self::CapabilityEventQueued { .. }
             | Self::NodeEvicted { .. }
             | Self::SatelliteState { .. }
-            | Self::OperationCacheSaturated { .. }
+            | Self::InvocationCacheSaturated { .. }
             | Self::MotionStopped { .. }
             | Self::MotionCompleted { .. }
             | Self::I2cBaudApplied { .. } => None,
@@ -206,12 +206,12 @@ impl JournalEvent {
     }
 
     #[must_use]
-    pub const fn operation(&self) -> Option<OperationId> {
+    pub const fn invocation(&self) -> Option<InvocationId> {
         match self {
-            Self::MotionAccepted { operation, .. }
-            | Self::OperationCacheSaturated { operation, .. }
-            | Self::MotionStopped { operation, .. }
-            | Self::MotionCompleted { operation, .. } => Some(*operation),
+            Self::MotionAccepted { invocation, .. }
+            | Self::InvocationCacheSaturated { invocation, .. }
+            | Self::MotionStopped { invocation, .. }
+            | Self::MotionCompleted { invocation, .. } => Some(*invocation),
             _ => None,
         }
     }
@@ -238,19 +238,19 @@ mod tests {
         assert_eq!(event.peer(), Some(NodeId(42)));
         assert_eq!(event.request_id(), Some(RequestId(9)));
         assert_eq!(event.channel(), None);
-        assert_eq!(event.operation(), None);
+        assert_eq!(event.invocation(), None);
         assert!(event.involves(NodeId(42)));
 
         let event = JournalEvent::MotionStopped {
             channel: ChannelId(2),
-            operation: OperationId(7),
+            invocation: InvocationId(7),
             interrupted: None,
         };
         assert_eq!(event.name(), "helios_mesh.motion.stopped");
         assert_eq!(event.peer(), None);
         assert_eq!(event.request_id(), None);
         assert_eq!(event.channel(), Some(ChannelId(2)));
-        assert_eq!(event.operation(), Some(OperationId(7)));
+        assert_eq!(event.invocation(), Some(InvocationId(7)));
 
         let event = JournalEvent::SatelliteState {
             name: SatelliteName::Radio,
@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(event.peer(), None);
         assert_eq!(event.request_id(), None);
         assert_eq!(event.channel(), None);
-        assert_eq!(event.operation(), None);
+        assert_eq!(event.invocation(), None);
         assert!(!event.involves(NodeId(42)));
     }
 }

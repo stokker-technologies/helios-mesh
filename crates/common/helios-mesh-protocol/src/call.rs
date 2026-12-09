@@ -26,7 +26,7 @@ use crate::{
     error::Error,
     gateway::{self, NodePage},
     motion,
-    node::{self, MAX_CHANNELS, NodeDescription, NodeStatus, OperationId, OperationSnapshot},
+    node::{self, InvocationId, InvocationSnapshot, MAX_CHANNELS, NodeDescription, NodeStatus},
     wire,
 };
 
@@ -65,16 +65,17 @@ call!(node::ReadDiagnostics => NodeDiagnostics,
 call!(node::ReadJournal => JournalPage,
     wire::Response::Node(node::Response::Journal(page)) => page);
 
-call!(node::CancelOperation => (), wire::Response::Node(node::Response::OperationCancelled) => ());
+call!(node::CancelInvocation => InvocationSnapshot,
+    wire::Response::Node(node::Response::InvocationCancelled(snapshot)) => snapshot);
 
-call!(node::OperationStatus => OperationSnapshot,
-    wire::Response::Node(node::Response::OperationStatus(snapshot)) => snapshot);
+call!(node::InvocationStatus => InvocationSnapshot,
+    wire::Response::Node(node::Response::InvocationStatus(snapshot)) => snapshot);
 
 call!(node::ConfigureAuxGpio => (),
     wire::Response::Node(node::Response::AuxGpioConfigured { .. }) => ());
 
-call!(node::PulseAuxGpio => node::OperationId,
-    wire::Response::Node(node::Response::AuxGpioPulseScheduled { operation, .. }) => operation);
+call!(node::PulseAuxGpio => node::InvocationId,
+    wire::Response::Node(node::Response::AuxGpioPulseScheduled { invocation, .. }) => invocation);
 
 call!(node::Restart => (),
     wire::Response::Node(node::Response::RestartScheduled { .. }) => ());
@@ -85,20 +86,20 @@ call!(node::Poll => (),
 call!(gateway::Nodes => NodePage,
     wire::Response::Gateway(gateway::Response::Nodes(page)) => page);
 
-call!(motion::MoveTo => OperationId,
-    wire::Response::Motion(motion::Response::Accepted { operation }) => operation);
+call!(motion::MoveTo => InvocationId,
+    wire::Response::Motion(motion::Response::Accepted { invocation }) => invocation);
 
-call!(motion::MoveRelative => OperationId,
-    wire::Response::Motion(motion::Response::Accepted { operation }) => operation);
+call!(motion::MoveRelative => InvocationId,
+    wire::Response::Motion(motion::Response::Accepted { invocation }) => invocation);
 
-call!(motion::MoveTogether => heapless::Vec<OperationId, MAX_CHANNELS>,
-    wire::Response::Motion(motion::Response::AcceptedTogether { operations }) => operations);
+call!(motion::MoveTogether => heapless::Vec<InvocationId, MAX_CHANNELS>,
+    wire::Response::Motion(motion::Response::AcceptedTogether { invocations }) => invocations);
 
-call!(motion::Stop => OperationId,
-    wire::Response::Motion(motion::Response::Accepted { operation }) => operation);
+call!(motion::Stop => InvocationId,
+    wire::Response::Motion(motion::Response::Accepted { invocation }) => invocation);
 
-call!(motion::SetHome => OperationId,
-    wire::Response::Motion(motion::Response::Accepted { operation }) => operation);
+call!(motion::SetHome => InvocationId,
+    wire::Response::Motion(motion::Response::Accepted { invocation }) => invocation);
 
 call!(motion::Configure => (),
     wire::Response::Motion(motion::Response::Configured) => ());
@@ -148,20 +149,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pulse_decodes_operation() {
+    fn pulse_decodes_invocation() {
         let response = node::Response::AuxGpioPulseScheduled {
-            operation: crate::node::OperationId(1),
+            invocation: crate::node::InvocationId(1),
             gpio: node::AuxGpioId(2),
             duration_ms: 60_000,
         }
         .into();
-        assert_eq!(node::PulseAuxGpio::decode(response), Ok(node::OperationId(1)));
+        assert_eq!(node::PulseAuxGpio::decode(response), Ok(node::InvocationId(1)));
     }
 
     #[test]
     fn decode_extracts_output() {
-        let response = wire::Response::Motion(motion::Response::Accepted { operation: OperationId(7) });
-        assert_eq!(motion::MoveTo::decode(response), Ok(OperationId(7)));
+        let response = wire::Response::Motion(motion::Response::Accepted { invocation: InvocationId(7) });
+        assert_eq!(motion::MoveTo::decode(response), Ok(InvocationId(7)));
     }
 
     #[test]

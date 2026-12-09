@@ -12,7 +12,7 @@ the event loop and honors task cancellation.
 
 `helios_mesh`'s own fake transport (`helios_mesh::transport::testing`) is
 `#[cfg(test)] pub(crate)`, unreachable from this crate, so a pending,
-never-completing binding wait cannot be faked through a real `Operation`.
+never-completing binding wait cannot be faked through a real `Invocation`.
 `helios_mesh._native._PendingProbe` (`crates/system/helios-mesh-python/src/testing.rs`) is the
 smallest seam that fakes it: an awaitable that never resolves on its own,
 paired with a flag recording whether its Rust future was dropped.

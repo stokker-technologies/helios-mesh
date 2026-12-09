@@ -1148,6 +1148,7 @@ dependencies = [
 name = "helios-mesh-protocol"
 version = "0.1.5"
 dependencies = [
+ "cobs",
  "heapless",
  "helios-mesh-macros",
  "postcard",

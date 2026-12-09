@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 
 // Local Imports
 use crate::{
-    codec::CodecError,
+    codec::{CodecError, decode_body},
+    error::Error,
     node::{EventId, NodeId, RequestId, SessionId},
     wire::{Event, PROTOCOL_VERSION, Request, Response},
 };
@@ -30,6 +31,9 @@ use crate::{
 /* === Constants === */
 
 pub const MAX_PACKET_SIZE: usize = 96;
+
+// Postcard Encodes `Message::Request` As Variant Zero.
+const MESSAGE_REQUEST: u32 = 0;
 
 /* === Macros === */
 
@@ -52,12 +56,36 @@ pub struct Envelope {
     pub message: Message,
 }
 
+/// The frozen prefix of every mesh packet.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+pub struct Header {
+    pub version: u8,
+
+    pub source: NodeId,
+
+    pub session: SessionId,
+
+    pub destination: NodeId,
+
+    pub request_id: RequestId,
+}
+
 /* === Enums === */
+
+/// A received packet: an envelope, or a request whose body this node cannot serve but whose header it can answer.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Frame {
+    Envelope(Envelope),
+
+    Rejected { header: Header, error: Error },
+}
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Message {
-    Request { request: Request, acknowledged_session: SessionId, acknowledged_event: EventId },
+    // Each Body Comes Last, So A Receiver That Rejects Its Identifier Has Already Read Every Other Field.
+    Request { acknowledged_session: SessionId, acknowledged_event: EventId, request: Request },
 
     Response { response: Response, event: Option<Event> },
 }
@@ -83,6 +111,26 @@ pub fn decode(bytes: &[u8]) -> Result<Envelope, CodecError> {
     postcard::from_bytes(bytes).map_err(|_| CodecError::InvalidFrame)
 }
 
+/// Like [`decode`], but a request packet with a readable header and an unservable body becomes [`Frame::Rejected`].
+pub fn decode_frame(bytes: &[u8]) -> Result<Frame, CodecError> {
+    if let Ok(envelope) = decode(bytes)
+        && envelope.is_supported()
+    {
+        return Ok(Frame::Envelope(envelope));
+    }
+    let (header, rest) = postcard::take_from_bytes::<Header>(bytes).map_err(|_| CodecError::InvalidFrame)?;
+    // Only requests are answered; a response this node cannot read is dropped like any other bad packet.
+    let (variant, rest) = postcard::take_from_bytes::<u32>(rest).map_err(|_| CodecError::InvalidFrame)?;
+    if variant != MESSAGE_REQUEST {
+        return Err(CodecError::InvalidFrame);
+    }
+    let (_acknowledged, body) = postcard::take_from_bytes::<(SessionId, EventId)>(rest).map_err(|_| CodecError::InvalidFrame)?;
+    match decode_body(header.version, body) {
+        Err(error) => Ok(Frame::Rejected { header, error }),
+        Ok(_) => Err(CodecError::InvalidFrame),
+    }
+}
+
 /* === Private Functions === */
 
 /* === Tests === */
@@ -99,7 +147,7 @@ mod tests {
             Configuration, Configure, Event as MotionEvent, Limits, Mechanics, Microsteps, MoveTo, Power, Settings, StepperConfiguration,
             Target, Timing,
         },
-        node::{self, AuxGpioMode, ChannelId, FIRMWARE_VERSION, NodeDescription, NodeInfo, NodeStatus, NodeSummary, OperationId},
+        node::{self, AuxGpioMode, ChannelId, FIRMWARE_VERSION, InvocationId, NodeDescription, NodeInfo, NodeStatus, NodeSummary},
         satellite::{self, SatelliteName, SatelliteReport, SatelliteState},
         wire::EventPayload,
     };
@@ -117,7 +165,7 @@ mod tests {
             id: EventId(63),
             payload: EventPayload::Motion(MotionEvent::PositionReached {
                 channel: ChannelId(2),
-                operation: OperationId(63),
+                invocation: InvocationId(63),
                 requested: Target::Rotational { microdegrees: -45_000_000 },
                 actual: Target::Rotational { microdegrees: -45_000_000 },
                 timing: Timing::default(),
@@ -249,12 +297,12 @@ mod tests {
         assert!(motion_length <= 32);
         assert!(configuration_length <= 64);
         assert_eq!(status_length, 26);
-        assert_eq!(event_length, 27);
-        assert_eq!(envelope_length, 15);
+        assert_eq!(event_length, 26);
+        assert_eq!(envelope_length, 14);
         assert_eq!(response_length, status_length + event_length + envelope_length);
-        assert_eq!(response_length, 68);
+        assert_eq!(response_length, 66);
         assert!(response_length <= MAX_PACKET_SIZE);
-        assert_eq!(MAX_PACKET_SIZE - response_length, 28);
+        assert_eq!(MAX_PACKET_SIZE - response_length, 30);
     }
 
     #[test]
@@ -263,7 +311,7 @@ mod tests {
             id: EventId(u32::MAX),
             payload: EventPayload::Motion(MotionEvent::PositionReached {
                 channel: ChannelId(u8::MAX),
-                operation: OperationId(u32::MAX),
+                invocation: InvocationId(u32::MAX),
                 requested: Target::Rotational { microdegrees: i32::MIN },
                 actual: Target::Rotational { microdegrees: i32::MAX },
                 timing: Timing {
@@ -319,7 +367,7 @@ mod tests {
         // in `NodeStatus`, this exact
         // scenario once encoded to 100 bytes, 4 over the 96-byte budget, so
         // the responder's `shed_oversized_event` dropped the completion
-        // event and every affected operation fell back to the 2-second
+        // event and every affected invocation fell back to the 2-second
         // `RECONCILE_AFTER_MS` reconciliation instead of resolving on this
         // exchange -- the hardware regression this test locks shut.
         let status = NodeStatus {
@@ -335,7 +383,7 @@ mod tests {
             id: EventId(5_000_000),
             payload: EventPayload::Motion(MotionEvent::PositionReached {
                 channel: ChannelId(4),
-                operation: OperationId(5_000_000),
+                invocation: InvocationId(5_000_000),
                 requested: Target::Rotational { microdegrees: -180_000_000 },
                 actual: Target::Rotational { microdegrees: -179_999_640 },
                 timing: Timing {
@@ -406,6 +454,10 @@ mod tests {
                 firmware: FIRMWARE_VERSION,
             },
             satellites: current_rotator_satellites(),
+            // Every operation, so the set's size is its worst case.
+            operations: crate::wire::operation::OPERATIONS
+                .iter()
+                .fold(crate::wire::operation::OperationSet::EMPTY, crate::wire::operation::OperationSet::with),
         };
         let envelope = Envelope {
             version: PROTOCOL_VERSION,
@@ -478,7 +530,7 @@ mod tests {
             timestamp_ms: (1_u64 << 42) - 1,
             event: JournalEvent::MotionCompleted {
                 channel: ChannelId(u8::MAX),
-                operation: OperationId(u32::MAX),
+                invocation: InvocationId(u32::MAX),
                 requested: Target::Rotational { microdegrees: i32::MIN },
                 actual: Target::Rotational { microdegrees: i32::MAX },
                 timing: Timing {
@@ -513,7 +565,7 @@ mod tests {
             timestamp_ms: 3_600_000,
             event: JournalEvent::MotionCompleted {
                 channel: ChannelId(2),
-                operation: OperationId(5_000_000),
+                invocation: InvocationId(5_000_000),
                 requested: Target::Rotational { microdegrees: 10_000_000 },
                 actual: Target::Rotational { microdegrees: 9_999_640 },
                 timing: Timing {

@@ -23,10 +23,7 @@ use embassy_time::{Duration, with_timeout};
 
 // Local Imports
 use crate::node::{Handle, Node, Origin, Submission};
-use helios_mesh_protocol::{
-    codec::{MAX_FRAME_SIZE, decode_request, encode_response},
-    wire::RequestEnvelope,
-};
+use helios_mesh_protocol::codec::{MAX_FRAME_SIZE, RequestFrame, decode_request_frame, encode_response};
 
 /* === Constants === */
 
@@ -75,7 +72,7 @@ impl Accumulator {
         self.length = 0;
     }
 
-    fn push(&mut self, byte: u8) -> Option<RequestEnvelope> {
+    fn push(&mut self, byte: u8) -> Option<RequestFrame> {
         if self.length == self.buffer.len() {
             self.length = 0;
         }
@@ -86,7 +83,7 @@ impl Accumulator {
         }
         let frame_length = self.length;
         self.length = 0;
-        decode_request(&mut self.buffer[..frame_length]).ok()
+        decode_request_frame(&mut self.buffer[..frame_length]).ok()
     }
 }
 
@@ -105,15 +102,20 @@ where
         let mut packet = [0; READ_CHUNK];
         while let Ok(length) = transport.read(&mut packet).await {
             for &byte in &packet[..length] {
-                if let Some(envelope) = frames.push(byte) {
-                    node.submit(Submission {
-                        origin: Origin::Usb,
-                        version: envelope.version,
-                        request_id: envelope.request_id,
-                        destination: envelope.destination,
-                        request: envelope.request,
-                    })
-                    .await;
+                match frames.push(byte) {
+                    Some(RequestFrame::Request(envelope)) => {
+                        node.submit(Submission {
+                            origin: Origin::Usb,
+                            version: envelope.version,
+                            request_id: envelope.request_id,
+                            destination: envelope.destination,
+                            request: envelope.request,
+                        })
+                        .await;
+                    }
+                    // The Frozen Header Still Names The Request, So The Host Gets An Answer Instead Of A Timeout.
+                    Some(RequestFrame::Rejected { header, error }) => node.reject_usb(header.request_id, error).await,
+                    None => {}
                 }
             }
         }
@@ -155,7 +157,8 @@ where
 #[cfg(test)]
 mod tests {
     use helios_mesh_protocol::{
-        codec::encode_request,
+        codec::{RequestFrame, RequestHeader, encode_request},
+        error::Error,
         node::{self, NodeId, RequestId},
         wire::{PROTOCOL_VERSION, Request},
     };
@@ -186,6 +189,27 @@ mod tests {
         for &byte in frame {
             decoded = frames.push(byte);
         }
-        assert_eq!(decoded, Some(envelope()));
+        assert_eq!(decoded, Some(RequestFrame::Request(envelope())));
+    }
+
+    #[test]
+    fn other_version_rejected() {
+        let mut frames = Accumulator::new();
+        let mut buffer = [0; helios_mesh_protocol::codec::MAX_FRAME_SIZE];
+        let older = helios_mesh_protocol::wire::RequestEnvelope {
+            version: PROTOCOL_VERSION - 1,
+            ..envelope()
+        };
+        let frame = encode_request(&older, &mut buffer).unwrap();
+        let mut decoded = None;
+        for &byte in frame {
+            decoded = frames.push(byte);
+        }
+        let header = RequestHeader {
+            version: PROTOCOL_VERSION - 1,
+            request_id: RequestId(7),
+            destination: NodeId(566_114),
+        };
+        assert_eq!(decoded, Some(RequestFrame::Rejected { header, error: Error::UnsupportedVersion }));
     }
 }

@@ -16,8 +16,8 @@ mod core;
 /* === Re-Exports === */
 
 pub use core::{
-    DISCOVERY_COLLECTION_WINDOW_MS, DiscoveryOutcome, Error as CoordinatorError, FailureOutcome, GatewayCore, MAX_MANAGED_NODES,
-    MAX_QUEUED_REQUESTS, MAX_TRACKED_OPERATIONS, NodeRecord, OperationCache, Priority, ScheduledRequest,
+    DISCOVERY_COLLECTION_WINDOW_MS, DiscoveryOutcome, Error as CoordinatorError, FailureOutcome, GatewayCore, InvocationCache,
+    MAX_MANAGED_NODES, MAX_QUEUED_REQUESTS, MAX_TRACKED_INVOCATIONS, NodeRecord, Priority, ScheduledRequest,
 };
 
 /* === Imports === */
@@ -44,7 +44,7 @@ use helios_mesh_protocol::{
     diagnostics::JournalEvent,
     error::Error,
     gateway, motion,
-    node::{self as wire_node, ChannelId, EventId, NodeDescription, NodeId, NodeInfo, OperationId, OperationState, RequestId, SessionId},
+    node::{self as wire_node, ChannelId, EventId, InvocationId, InvocationState, NodeDescription, NodeId, NodeInfo, RequestId, SessionId},
     wire::{
         Event, EventPayload, PROTOCOL_VERSION, Request, RequestEnvelope, Response, ResponseEnvelope,
         mesh::{Envelope, Message},
@@ -54,7 +54,7 @@ use helios_mesh_protocol::{
 /* === Constants === */
 
 const MAINTENANCE_INTERVAL_MS: u64 = 30_000;
-const OPERATION_EVENT_POLL_INTERVAL_MS: u64 = 250;
+const INVOCATION_EVENT_POLL_INTERVAL_MS: u64 = 250;
 
 /* === Macros === */
 
@@ -200,7 +200,7 @@ where
             }
 
             if let Some(due) = self.inner.core.due_maintenance(now_ms) {
-                let priority = if self.inner.core.operations().has_active(due) { Priority::Operation } else { Priority::Maintenance };
+                let priority = if self.inner.core.invocations().has_active(due) { Priority::Invocation } else { Priority::Maintenance };
                 let _ = self.inner.core.enqueue(ScheduledRequest::new(
                     due,
                     maintenance_request(&self.inner.core, due, now_ms),
@@ -255,13 +255,13 @@ where
             respond(node, reply, gateway::Response::Nodes(page).into()).await;
             return;
         }
-        // Remote operation status answered from the local projection when the
-        // operation is known; otherwise ask the node itself.
-        if let Request::Node(wire_node::Request::OperationStatus(query)) = &envelope.request
-            && let Some(snapshot) = self.inner.core.operations().status(envelope.destination, query.operation)
+        // Remote invocation status answered from the local projection when the
+        // invocation is known; otherwise ask the node itself.
+        if let Request::Node(wire_node::Request::InvocationStatus(query)) = &envelope.request
+            && let Some(snapshot) = self.inner.core.invocations().status(envelope.destination, query.invocation)
             && snapshot.state.is_terminal()
         {
-            respond(node, reply, wire_node::Response::OperationStatus(snapshot).into()).await;
+            respond(node, reply, wire_node::Response::InvocationStatus(snapshot).into()).await;
             return;
         }
 
@@ -277,13 +277,13 @@ where
         let now_ms = Instant::now().as_millis();
         let scheduled =
             ScheduledRequest::new(destination, envelope.request, priority, now_ms, now_ms.saturating_add(100)).with_reply(reply);
-        // `enqueue_checked` also refuses a motion admission the operation
+        // `enqueue_checked` also refuses a motion admission the invocation
         // cache could not retain in its worst case, *before* the node ever
         // sees the request: forwarding it regardless and only catching a
         // tracking failure after the node has already accepted and started
         // real motion would leave that motion committed but unreachable by
         // id (worst case for `MoveTogether`, which the node accepts as one
-        // atomic pair). `observe_operation_response`'s post-hoc override
+        // atomic pair). `observe_invocation_response`'s post-hoc override
         // remains as defense in depth for the gap between this check and
         // the exchange actually completing, when capacity can still move.
         if self.inner.core.enqueue_checked(scheduled).is_err() {
@@ -329,7 +329,7 @@ where
             if self.inner.core.observe_failure(scheduled.node, now_ms) == Ok(FailureOutcome::Evicted) {
                 diagnostics.record(JournalEvent::NodeEvicted { node: scheduled.node });
             }
-            self.schedule_operation_collection(scheduled.node, now_ms);
+            self.schedule_invocation_collection(scheduled.node, now_ms);
             if let Some(reply) = scheduled.reply {
                 respond(node, reply, unreachable_error(true).into()).await;
             }
@@ -337,8 +337,8 @@ where
         };
         let _ = self.inner.core.observe_cursor(scheduled.node, cursor.session, cursor.event, now_ms);
         let override_response =
-            observe_operation_response(&mut self.inner.core, scheduled.node, &scheduled.request, &exchange.response, now_ms, diagnostics);
-        self.schedule_operation_collection(scheduled.node, now_ms);
+            observe_invocation_response(&mut self.inner.core, scheduled.node, &scheduled.request, &exchange.response, now_ms, diagnostics);
+        self.schedule_invocation_collection(scheduled.node, now_ms);
         self.push_nearby(node, scheduled.node).await;
         if let Some(stats) = self.inner.round_trip.stats() {
             node.observe_round_trip(stats).await;
@@ -545,9 +545,9 @@ where
         None
     }
 
-    fn schedule_operation_collection(&mut self, node: NodeId, now_ms: u64) {
-        if self.inner.core.operations().has_active(node) {
-            let _ = self.inner.core.bring_maintenance_forward(node, now_ms.saturating_add(OPERATION_EVENT_POLL_INTERVAL_MS));
+    fn schedule_invocation_collection(&mut self, node: NodeId, now_ms: u64) {
+        if self.inner.core.invocations().has_active(node) {
+            let _ = self.inner.core.bring_maintenance_forward(node, now_ms.saturating_add(INVOCATION_EVENT_POLL_INTERVAL_MS));
         }
     }
 
@@ -595,7 +595,7 @@ fn observe_event(
     event: Option<Event>, diagnostics: &Diagnostics,
 ) {
     if source_session != cursor.session {
-        core.operations_mut().clear_node(source);
+        core.invocations_mut().clear_node(source);
         cursor.session = source_session;
         cursor.event = EventId(0);
     }
@@ -606,7 +606,7 @@ fn observe_event(
         return;
     }
     cursor.event = event.id;
-    observe_operation_event(core, source, event, Instant::now().as_millis());
+    observe_invocation_event(core, source, event, Instant::now().as_millis());
     diagnostics.record(JournalEvent::CapabilityEventReturned { peer: source, request_id, event });
 }
 
@@ -629,38 +629,38 @@ fn absorb_broadcast_response(
 }
 
 fn maintenance_request(core: &GatewayCore, node: NodeId, now_ms: u64) -> Request {
-    core.operations().stale_active(node, now_ms).map_or(Request::Node(wire_node::Request::Status(wire_node::Status)), |operation| {
-        Request::Node(wire_node::Request::OperationStatus(wire_node::OperationStatus { operation }))
+    core.invocations().stale_active(node, now_ms).map_or(Request::Node(wire_node::Request::Status(wire_node::Status)), |invocation| {
+        Request::Node(wire_node::Request::InvocationStatus(wire_node::InvocationStatus { invocation }))
     })
 }
 
-fn observe_operation_response(
+fn observe_invocation_response(
     core: &mut GatewayCore, node: NodeId, request: &Request, response: &Response, now_ms: u64, diagnostics: &Diagnostics,
 ) -> Option<Response> {
-    let operations = core.operations_mut();
-    let track = |operations: &mut OperationCache, operation: OperationId, channel: ChannelId| {
-        let tracked = operations.accepted(node, operation, channel, now_ms).is_ok();
+    let invocations = core.invocations_mut();
+    let track = |invocations: &mut InvocationCache, invocation: InvocationId, channel: ChannelId| {
+        let tracked = invocations.accepted(node, invocation, channel, now_ms).is_ok();
         if !tracked {
-            diagnostics.record(JournalEvent::OperationCacheSaturated { node, operation });
+            diagnostics.record(JournalEvent::InvocationCacheSaturated { node, invocation });
         }
         tracked
     };
     match (request, response) {
         (
             Request::Node(wire_node::Request::PulseAuxGpio(request)),
-            Response::Node(wire_node::Response::AuxGpioPulseScheduled { operation, .. }),
-        ) => (!track(operations, *operation, ChannelId(request.gpio.0))).then(|| Error::Busy.into()),
-        // A `Stop`'s own operation is tracked exactly like any other
+            Response::Node(wire_node::Response::AuxGpioPulseScheduled { invocation, .. }),
+        ) => (!track(invocations, *invocation, ChannelId(request.gpio.0))).then(|| Error::Busy.into()),
+        // A `Stop`'s own invocation is tracked exactly like any other
         // admission -- no bulk side-inference about the channel's
-        // previously active operation. The node is the sole authority on
-        // whether (and which) operation actually stopped: its `Stopped`
-        // event names the operation it interrupted, if any
+        // previously active invocation. The node is the sole authority on
+        // whether (and which) invocation actually stopped: its `Stopped`
+        // event names the invocation it interrupted, if any
         // (`motor::Outcome::Stopped`'s `interrupted` field, reflected in
-        // the node's own ring), and any operation this cache is still
+        // the node's own ring), and any invocation this cache is still
         // tracking as Active on the same channel self-corrects through the
-        // existing stale-operation reconciliation (`stale_active`,
+        // existing stale-invocation reconciliation (`stale_active`,
         // `RECONCILE_AFTER_MS`) instead of a same-instant guess that can be
-        // wrong for an operation the stop never touched.
+        // wrong for an invocation the stop never touched.
         (
             Request::Motion(
                 motion::Request::MoveTo(motion::MoveTo { channel, .. })
@@ -668,51 +668,52 @@ fn observe_operation_response(
                 | motion::Request::SetHome(motion::SetHome { channel, .. })
                 | motion::Request::Stop(motion::Stop { channel, .. }),
             ),
-            Response::Motion(motion::Response::Accepted { operation }),
-        ) => (!track(operations, *operation, *channel)).then(|| Error::Busy.into()),
+            Response::Motion(motion::Response::Accepted { invocation }),
+        ) => (!track(invocations, *invocation, *channel)).then(|| Error::Busy.into()),
         (
             Request::Motion(motion::Request::MoveTogether(request)),
-            Response::Motion(motion::Response::AcceptedTogether { operations: accepted }),
+            Response::Motion(motion::Response::AcceptedTogether { invocations: accepted }),
         ) => {
             let mut saturated = false;
-            for (movement, operation) in request.moves.iter().zip(accepted.iter()) {
-                if !track(operations, *operation, movement.channel) {
+            for (movement, invocation) in request.moves.iter().zip(accepted.iter()) {
+                if !track(invocations, *invocation, movement.channel) {
                     saturated = true;
                 }
             }
             saturated.then(|| Error::Busy.into())
         }
-        (Request::Node(wire_node::Request::OperationStatus(_)), Response::Node(wire_node::Response::OperationStatus(status))) => {
+        (Request::Node(wire_node::Request::CancelInvocation(_)), Response::Node(wire_node::Response::InvocationCancelled(status)))
+        | (Request::Node(wire_node::Request::InvocationStatus(_)), Response::Node(wire_node::Response::InvocationStatus(status))) => {
             // Already-real information from the node itself (its true
             // current state), forwarded unchanged either way: whether the
             // cache can retain it only affects whether the *next* poll is a
             // free cache hit or another live exchange, never the honesty of
             // this answer.
-            operations.observe(node, *status, now_ms);
+            invocations.observe(node, *status, now_ms);
             None
         }
         // A reconciliation query (see `maintenance_request`) found the node
-        // no longer remembers the operation at all: its own bounded history
+        // no longer remembers the invocation at all: its own bounded history
         // has rotated past it, almost always because it finished long
         // enough ago that this gateway's projection fell behind truth. This
         // is not "never existed" — the gateway itself accepted it — so it
         // must never surface as `NotFound` to a host still waiting on it
-        // (reserved for operations that were never accepted, or a node that
+        // (reserved for invocations that were never accepted, or a node that
         // left the registry). `Failed` is the honest mapping: the true
         // outcome is now unknowable, so the host gets an actionable
-        // `OperationFailed` rather than either hanging on a stale `Active`
+        // `InvocationFailed` rather than either hanging on a stale `Active`
         // forever or receiving a misleading raw `NotFound`. A genuine
         // session change (the node actually rebooted) already cleared this
         // node's whole projection earlier in the same exchange
-        // (`observe_event`'s `clear_node`), so `operations.status` finding
+        // (`observe_event`'s `clear_node`), so `invocations.status` finding
         // nothing here means exactly "not tracked" and this is a no-op —
         // including the case this same fix closes off going forward: an
         // admission the cache never retained in the first place no longer
         // reaches a host as a real-looking `Accepted`, so it can no longer
         // leave a host still waiting on an id only this arm could recover.
-        (Request::Node(wire_node::Request::OperationStatus(query)), Response::Error(Error::NotFound)) => {
-            if let Some(snapshot) = operations.status(node, query.operation) {
-                operations.terminal(node, query.operation, snapshot.channel, OperationState::Failed, now_ms);
+        (Request::Node(wire_node::Request::InvocationStatus(query)), Response::Error(Error::NotFound)) => {
+            if let Some(snapshot) = invocations.status(node, query.invocation) {
+                invocations.terminal(node, query.invocation, snapshot.channel, InvocationState::Failed, now_ms);
             }
             None
         }
@@ -720,15 +721,17 @@ fn observe_operation_response(
     }
 }
 
-fn observe_operation_event(core: &mut GatewayCore, node: NodeId, event: Event, now_ms: u64) {
-    let (channel, operation, state) = match event.payload {
-        EventPayload::Motion(motion::Event::Homed { channel, operation } | motion::Event::PositionReached { channel, operation, .. }) => {
-            (channel, operation, OperationState::Completed)
+fn observe_invocation_event(core: &mut GatewayCore, node: NodeId, event: Event, now_ms: u64) {
+    let (channel, invocation, state) = match event.payload {
+        EventPayload::Motion(motion::Event::Homed { channel, invocation } | motion::Event::PositionReached { channel, invocation, .. }) => {
+            (channel, invocation, InvocationState::Completed)
         }
-        EventPayload::Motion(motion::Event::Stopped { channel, operation }) => (channel, operation, OperationState::Stopped),
-        EventPayload::Motion(motion::Event::Failed { channel, operation }) => (channel, operation, OperationState::Failed),
+        EventPayload::Motion(motion::Event::Stopped { channel, invocation }) => (channel, invocation, InvocationState::Stopped),
+        EventPayload::Motion(motion::Event::Failed { channel, invocation }) => (channel, invocation, InvocationState::Failed),
+        // A Kind From Newer Firmware Names No Invocation This Gateway Tracks; Its Cursor Still Advances.
+        EventPayload::Unknown { .. } => return,
     };
-    core.operations_mut().terminal(node, operation, channel, state, now_ms);
+    core.invocations_mut().terminal(node, invocation, channel, state, now_ms);
 }
 
 fn advance(request_id: &mut RequestId) {
@@ -739,7 +742,7 @@ fn advance(request_id: &mut RequestId) {
 
 #[cfg(test)]
 mod tests {
-    use helios_mesh_protocol::node::{ChannelId, FIRMWARE_VERSION, OperationId, OperationSnapshot};
+    use helios_mesh_protocol::node::{ChannelId, FIRMWARE_VERSION, InvocationId, InvocationSnapshot};
 
     use super::*;
 
@@ -758,17 +761,19 @@ mod tests {
             },
 
             satellites: heapless::Vec::new(),
+
+            operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
         }
     }
 
     #[test]
-    fn broadcast_reply_operations() {
+    fn broadcast_reply_invocations() {
         let node = NodeId(566_114);
         let diagnostics = Diagnostics::new();
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
         core.observe_cursor(node, SessionId(42), EventId(7), 0).unwrap();
-        core.operations_mut().accepted(node, OperationId(1), ChannelId(1), 0).unwrap();
+        core.invocations_mut().accepted(node, InvocationId(1), ChannelId(1), 0).unwrap();
 
         // Exactly what one broadcast sweep's collection window does for
         // every response it hears: `service_broadcast_discovery` calling
@@ -795,10 +800,10 @@ mod tests {
             "the event cursor must be untouched by a broadcast echo"
         );
         assert!(
-            core.operations().status(node, OperationId(1)).is_some(),
-            "a broadcast echo from an already-registered node must not clear its tracked operations"
+            core.invocations().status(node, InvocationId(1)).is_some(),
+            "a broadcast echo from an already-registered node must not clear its tracked invocations"
         );
-        assert!(core.operations().has_active(node));
+        assert!(core.invocations().has_active(node));
     }
 
     #[test]
@@ -812,6 +817,8 @@ mod tests {
             },
 
             satellites: heapless::Vec::new(),
+
+            operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
         };
 
         assert_eq!(
@@ -822,61 +829,61 @@ mod tests {
     }
 
     #[test]
-    fn stalled_operation_cadence() {
+    fn stalled_invocation_cadence() {
         let node = NodeId(566_114);
-        let operation = OperationId(1);
+        let invocation = InvocationId(1);
         let channel = ChannelId(1);
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
-        core.operations_mut().accepted(node, operation, channel, 0).unwrap();
+        core.invocations_mut().accepted(node, invocation, channel, 0).unwrap();
 
         let mut now_ms = 0;
         let mut reconciled = false;
         for _ in 0..40 {
-            // The real drain cadence: one operation-collection exchange
-            // every OPERATION_EVENT_POLL_INTERVAL_MS. The completion event
+            // The real drain cadence: one invocation-collection exchange
+            // every INVOCATION_EVENT_POLL_INTERVAL_MS. The completion event
             // itself never arrives at any of these ticks -- it was lost at
             // the node, permanently, before this simulation even starts.
-            now_ms += OPERATION_EVENT_POLL_INTERVAL_MS;
+            now_ms += INVOCATION_EVENT_POLL_INTERVAL_MS;
             match maintenance_request(&core, node, now_ms) {
-                Request::Node(wire_node::Request::OperationStatus(query)) => {
+                Request::Node(wire_node::Request::InvocationStatus(query)) => {
                     // The on-air exchange succeeds and the node reports its
                     // true, already-completed state -- exactly what
-                    // `observe_operation_response`'s `OperationStatus`
+                    // `observe_invocation_response`'s `InvocationStatus`
                     // branch applies for a real reconciliation response.
-                    core.operations_mut().accepted(node, query.operation, channel, now_ms).unwrap();
-                    core.operations_mut().terminal(node, query.operation, channel, OperationState::Completed, now_ms);
+                    core.invocations_mut().accepted(node, query.invocation, channel, now_ms).unwrap();
+                    core.invocations_mut().terminal(node, query.invocation, channel, InvocationState::Completed, now_ms);
                     reconciled = true;
                     break;
                 }
                 Request::Node(wire_node::Request::Status(_)) => {
-                    // A plain dynamic-status poll carries no operation
+                    // A plain dynamic-status poll carries no invocation
                     // information at all: it cannot, by itself, ever
-                    // resolve this operation without the lost event.
+                    // resolve this invocation without the lost event.
                 }
                 other => panic!("unexpected maintenance request: {other:?}"),
             }
         }
 
-        assert!(reconciled, "the operation must reconcile within a bounded number of collection ticks");
-        assert_eq!(core.operations().status(node, operation).unwrap().state, OperationState::Completed);
-        assert!(!core.operations().has_active(node));
+        assert!(reconciled, "the invocation must reconcile within a bounded number of collection ticks");
+        assert_eq!(core.invocations().status(node, invocation).unwrap().state, InvocationState::Completed);
+        assert!(!core.invocations().has_active(node));
     }
 
     #[test]
     fn reconciliation_notfound_notfound() {
         let node = NodeId(566_114);
-        let operation = OperationId(1);
+        let invocation = InvocationId(1);
         let channel = ChannelId(1);
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
-        core.operations_mut().accepted(node, operation, channel, 0).unwrap();
+        core.invocations_mut().accepted(node, invocation, channel, 0).unwrap();
         let diagnostics = Diagnostics::new();
 
-        let override_response = observe_operation_response(
+        let override_response = observe_invocation_response(
             &mut core,
             node,
-            &Request::Node(wire_node::Request::OperationStatus(wire_node::OperationStatus { operation })),
+            &Request::Node(wire_node::Request::InvocationStatus(wire_node::InvocationStatus { invocation })),
             &Response::Error(Error::NotFound),
             2_000,
             &diagnostics,
@@ -884,61 +891,62 @@ mod tests {
         assert_eq!(override_response, None, "the reconciliation remap only updates the cache; nothing new is sent to a host here");
 
         // The host-visible outcome must never be a raw NotFound for an
-        // operation the gateway itself accepted: the cache still holds it,
+        // invocation the gateway itself accepted: the cache still holds it,
         // so the host's next cache read is answered from here, not
         // forwarded to the node (where it would hit the same NotFound).
-        let snapshot = core.operations().status(node, operation).expect("a gateway-accepted operation must stay resolvable from the cache");
-        assert_eq!(snapshot.state, OperationState::Failed, "an unknowable outcome must resolve to an actionable terminal state");
-        assert!(!core.operations().has_active(node));
+        let snapshot =
+            core.invocations().status(node, invocation).expect("a gateway-accepted invocation must stay resolvable from the cache");
+        assert_eq!(snapshot.state, InvocationState::Failed, "an unknowable outcome must resolve to an actionable terminal state");
+        assert!(!core.invocations().has_active(node));
     }
 
     #[test]
     fn accepting_stop_channel() {
         let node = NodeId(566_114);
         let channel = ChannelId(2);
-        let unrelated_operation = OperationId(294);
-        let stop_operation = OperationId(300);
+        let unrelated_invocation = InvocationId(294);
+        let stop_invocation = InvocationId(300);
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
         let diagnostics = Diagnostics::new();
 
         // The retried admission's acceptance, tracked normally: this
-        // operation has nothing to do with the stop that follows.
-        core.operations_mut().accepted(node, unrelated_operation, channel, 207_000).unwrap();
+        // invocation has nothing to do with the stop that follows.
+        core.invocations_mut().accepted(node, unrelated_invocation, channel, 207_000).unwrap();
 
         // A `Stop` on the same channel is accepted -- for its own,
-        // different operation. Nothing about this exchange names
-        // `unrelated_operation`.
-        let response = observe_operation_response(
+        // different invocation. Nothing about this exchange names
+        // `unrelated_invocation`.
+        let response = observe_invocation_response(
             &mut core,
             node,
             &Request::Motion(motion::Request::Stop(motion::Stop { channel })),
-            &Response::Motion(motion::Response::Accepted { operation: stop_operation }),
+            &Response::Motion(motion::Response::Accepted { invocation: stop_invocation }),
             207_200,
             &diagnostics,
         );
         assert_eq!(response, None, "the stop's own admission has room; nothing overrides it");
 
-        // A client-style read of the unrelated operation, taken right
+        // A client-style read of the unrelated invocation, taken right
         // after the stop was accepted, must still see it running -- not a
         // same-instant guess that it stopped too.
         assert_eq!(
-            core.operations().status(node, unrelated_operation).unwrap().state,
-            OperationState::Active,
-            "accepting a stop for a different operation must not disturb this one"
+            core.invocations().status(node, unrelated_invocation).unwrap().state,
+            InvocationState::Active,
+            "accepting a stop for a different invocation must not disturb this one"
         );
 
         // The node's own authoritative completion arrives, exactly as the
         // soak's journal recorded it (normal PositionReached, no Stop ever
         // reaching this channel's motor).
-        observe_operation_event(
+        observe_invocation_event(
             &mut core,
             node,
             Event {
                 id: EventId(1),
                 payload: EventPayload::Motion(motion::Event::PositionReached {
                     channel,
-                    operation: unrelated_operation,
+                    invocation: unrelated_invocation,
                     requested: motion::Target::Rotational { microdegrees: 0 },
                     actual: motion::Target::Rotational { microdegrees: 0 },
                     timing: motion::Timing::default(),
@@ -947,8 +955,8 @@ mod tests {
             207_475,
         );
         assert_eq!(
-            core.operations().status(node, unrelated_operation).unwrap().state,
-            OperationState::Completed,
+            core.invocations().status(node, unrelated_invocation).unwrap().state,
+            InvocationState::Completed,
             "the node's own completion is authoritative and must be observable"
         );
     }
@@ -957,12 +965,12 @@ mod tests {
     fn move_relative_admission() {
         let node = NodeId(566_114);
         let channel = ChannelId(1);
-        let operation = OperationId(1);
+        let invocation = InvocationId(1);
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
         let diagnostics = Diagnostics::new();
 
-        let response = observe_operation_response(
+        let response = observe_invocation_response(
             &mut core,
             node,
             &Request::Motion(motion::Request::MoveRelative(motion::MoveRelative {
@@ -970,20 +978,20 @@ mod tests {
                 delta: motion::Delta::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),
             })),
-            &Response::Motion(motion::Response::Accepted { operation }),
+            &Response::Motion(motion::Response::Accepted { invocation }),
             1_000,
             &diagnostics,
         );
         assert_eq!(response, None, "the cache has room; nothing overrides it");
 
         assert_eq!(
-            core.operations().status(node, operation),
-            Some(OperationSnapshot {
+            core.invocations().status(node, invocation),
+            Some(InvocationSnapshot {
                 error: None,
                 cleanup_error: None,
-                id: operation,
+                id: invocation,
                 channel,
-                state: OperationState::Active
+                state: InvocationState::Active
             }),
             "a MoveRelative acceptance must populate the cache exactly like MoveTo/SetHome/Stop, \
              so the next status read is a cache hit instead of a live exchange"
@@ -991,21 +999,21 @@ mod tests {
     }
 
     #[test]
-    fn saturated_operation_untracked() {
+    fn saturated_invocation_untracked() {
         let node = NodeId(566_114);
         let channel = ChannelId(1);
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
         let diagnostics = Diagnostics::new();
 
-        // Saturate every tracked-operation slot with a still-active entry,
+        // Saturate every tracked-invocation slot with a still-active entry,
         // so the cache has no free slot and no terminal entry to evict.
-        for id in 1..=u32::try_from(MAX_TRACKED_OPERATIONS).unwrap() {
-            core.operations_mut().accepted(node, OperationId(id), channel, 0).unwrap();
+        for id in 1..=u32::try_from(MAX_TRACKED_INVOCATIONS).unwrap() {
+            core.invocations_mut().accepted(node, InvocationId(id), channel, 0).unwrap();
         }
 
-        let new_operation = OperationId(u32::try_from(MAX_TRACKED_OPERATIONS).unwrap() + 1);
-        let response = observe_operation_response(
+        let new_invocation = InvocationId(u32::try_from(MAX_TRACKED_INVOCATIONS).unwrap() + 1);
+        let response = observe_invocation_response(
             &mut core,
             node,
             &Request::Motion(motion::Request::MoveTo(motion::MoveTo {
@@ -1013,12 +1021,12 @@ mod tests {
                 target: motion::Target::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),
             })),
-            &Response::Motion(motion::Response::Accepted { operation: new_operation }),
+            &Response::Motion(motion::Response::Accepted { invocation: new_invocation }),
             1_000,
             &diagnostics,
         );
 
-        assert_eq!(response, Some(Error::Busy.into()), "a host must never be handed an operation id the saturated cache could not track");
-        assert!(core.operations().status(node, new_operation).is_none(), "the untracked operation must not appear in the cache at all");
+        assert_eq!(response, Some(Error::Busy.into()), "a host must never be handed an invocation id the saturated cache could not track");
+        assert!(core.invocations().status(node, new_invocation).is_none(), "the untracked invocation must not appear in the cache at all");
     }
 }

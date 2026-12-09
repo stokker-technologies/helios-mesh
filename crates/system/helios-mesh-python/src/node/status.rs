@@ -21,8 +21,10 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use super::{PyAuxGpioAccess, PyAuxGpioMode, PyChannelId, PyNodeInfo, PyOperationId, PyOperationState, PySatelliteName, PySatelliteState};
-use helios_mesh::node::{NodeStatus, OperationSnapshot, SatelliteReport};
+use super::{
+    PyAuxGpioAccess, PyAuxGpioMode, PyChannelId, PyInvocationId, PyInvocationState, PyNodeInfo, PySatelliteName, PySatelliteState,
+};
+use helios_mesh::node::{InvocationSnapshot, NodeStatus, SatelliteReport};
 
 /* === Constants === */
 
@@ -44,10 +46,10 @@ pub(crate) struct PyNodeStatus {
     inner: NodeStatus,
 }
 
-#[pyclass(name = "OperationSnapshot", module = "helios_mesh.node", frozen, skip_from_py_object)]
+#[pyclass(name = "InvocationSnapshot", module = "helios_mesh.node", frozen, skip_from_py_object)]
 #[derive(Clone)]
-pub(crate) struct PyOperationSnapshot {
-    inner: OperationSnapshot,
+pub(crate) struct PyInvocationSnapshot {
+    inner: InvocationSnapshot,
 }
 
 /* === Enums === */
@@ -105,14 +107,14 @@ impl PyNodeStatus {
     }
 }
 
-impl PyOperationSnapshot {
-    pub(crate) const fn wrap(inner: OperationSnapshot) -> Self {
+impl PyInvocationSnapshot {
+    pub(crate) const fn wrap(inner: InvocationSnapshot) -> Self {
         Self { inner }
     }
 }
 
 #[pymethods]
-impl PyOperationSnapshot {
+impl PyInvocationSnapshot {
     #[getter]
     fn error(&self) -> Option<String> {
         self.inner.error.map(|error| error.to_string())
@@ -122,8 +124,8 @@ impl PyOperationSnapshot {
         self.inner.cleanup_error.map(|error| error.to_string())
     }
     #[getter]
-    const fn id(&self) -> PyOperationId {
-        PyOperationId::wrap(self.inner.id)
+    const fn id(&self) -> PyInvocationId {
+        PyInvocationId::wrap(self.inner.id)
     }
 
     #[getter]
@@ -132,13 +134,13 @@ impl PyOperationSnapshot {
     }
 
     #[getter]
-    const fn state(&self) -> PyOperationState {
-        PyOperationState::wrap(self.inner.state)
+    const fn state(&self) -> PyInvocationState {
+        PyInvocationState::wrap(self.inner.state)
     }
 
     fn __repr__(&self) -> String {
         format!(
-            "OperationSnapshot(id=OperationId({}), channel=ChannelId({}), state={:?})",
+            "InvocationSnapshot(id=InvocationId({}), channel=ChannelId({}), state={:?})",
             self.inner.id.0, self.inner.channel.0, self.inner.state
         )
     }

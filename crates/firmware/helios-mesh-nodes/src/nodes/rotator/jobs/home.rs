@@ -44,9 +44,9 @@ impl Job for Home {
     type Resources = MotorChannel;
     fn initialize(&self, resources: &MotorChannel) -> Result<(), Error> { if resources.faulted { return Err(Error::Unavailable); } resources.configuration.ok_or(Error::Conflict).map(|_| ()) }
     async fn run(&mut self, resources: &mut MotorChannel, cx: &mut JobContext) -> Result<(), Error> {
-        resources.motor.try_set_home(cx.operation()).map_err(|_| Error::Busy)?;
+        resources.motor.try_set_home(cx.invocation()).map_err(|_| Error::Busy)?;
         self.active = true;
-        resources.completion(cx.operation(), Duration::from_secs(30)).await?;
+        resources.completion(cx.invocation(), Duration::from_secs(30)).await?;
         self.active = false;
         Ok(())
     }

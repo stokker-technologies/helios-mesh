@@ -17,8 +17,8 @@ pub use helios_mesh_protocol::diagnostics::{
     JOURNAL_PAGE_SIZE, JournalEntry, JournalEvent, JournalPage, JournalSummary, NodeDiagnostics, RequestDiagnostics,
 };
 pub use helios_mesh_protocol::node::{
-    AUX_GPIO_COUNT, AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode, Bootloader, ChannelId, FirmwareVersion, MAX_CHANNELS,
-    NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary, OperationId, OperationSnapshot, OperationState,
+    AUX_GPIO_COUNT, AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode, Bootloader, ChannelId, FirmwareVersion, InvocationId,
+    InvocationSnapshot, InvocationState, MAX_CHANNELS, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
 };
 pub use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteName, SatelliteReport, SatelliteState};
 
@@ -62,9 +62,9 @@ pub struct NodeHandle {
 }
 
 #[derive(Clone)]
-pub struct Operation {
+pub struct Invocation {
     node: NodeHandle,
-    id: OperationId,
+    id: InvocationId,
 }
 
 /* === Enums === */
@@ -229,7 +229,7 @@ impl NodeHandle {
         self.request(node::ConfigureAuxGpio { gpio, mode }).await
     }
 
-    pub(crate) async fn pulse_aux_gpio(&self, gpio: AuxGpioId, duration: Duration) -> Result<Operation> {
+    pub(crate) async fn pulse_aux_gpio(&self, gpio: AuxGpioId, duration: Duration) -> Result<Invocation> {
         if !gpio.is_valid() {
             return Err(Error::AuxGpio { gpio, reason: AuxGpioError::InvalidId });
         }
@@ -244,15 +244,15 @@ impl NodeHandle {
             });
         }
         let id = self.request(node::PulseAuxGpio { gpio, duration_ms }).await?;
-        Ok(self.operation(id))
+        Ok(self.invocation(id))
     }
 
     pub async fn restart(&self, bootloader: Option<Bootloader>) -> Result<()> {
         self.request(node::Restart { bootloader }).await
     }
 
-    pub async fn operation_status(&self, operation: OperationId) -> Result<OperationSnapshot> {
-        self.request(node::OperationStatus { operation }).await
+    pub async fn invocation_status(&self, invocation: InvocationId) -> Result<InvocationSnapshot> {
+        self.request(node::InvocationStatus { invocation }).await
     }
 
     pub async fn poll(&self) -> Result<()> {
@@ -266,8 +266,8 @@ impl NodeHandle {
     }
 
     #[must_use]
-    pub fn operation(&self, id: OperationId) -> Operation {
-        Operation { node: self.clone(), id }
+    pub fn invocation(&self, id: InvocationId) -> Invocation {
+        Invocation { node: self.clone(), id }
     }
 
     pub(crate) fn channels() -> impl core::future::Future<Output = Result<Vec<Description>>> {
@@ -317,29 +317,30 @@ impl NodeHandle {
     }
 }
 
-impl Operation {
-    pub async fn cancel(&self) -> Result<()> {
-        self.node.request(node::CancelOperation { operation: self.id }).await
+impl Invocation {
+    /// Requests cancellation and returns the invocation as cancellation left it; await `settled` for its final state.
+    pub async fn cancel(&self) -> Result<InvocationSnapshot> {
+        self.node.request(node::CancelInvocation { invocation: self.id }).await
     }
 
     #[must_use]
-    pub const fn id(&self) -> OperationId {
+    pub const fn id(&self) -> InvocationId {
         self.id
     }
 
-    pub async fn status(&self) -> Result<OperationSnapshot> {
-        self.node.operation_status(self.id).await
+    pub async fn status(&self) -> Result<InvocationSnapshot> {
+        self.node.invocation_status(self.id).await
     }
 
-    pub async fn completed(&self) -> Result<OperationSnapshot> {
+    pub async fn completed(&self) -> Result<InvocationSnapshot> {
         let snapshot = self.settled().await?;
         match snapshot.state {
-            OperationState::Stopped => Err(Error::OperationStopped(self.id)),
+            InvocationState::Stopped => Err(Error::InvocationStopped(self.id)),
             _ => Ok(snapshot),
         }
     }
 
-    pub async fn settled(&self) -> Result<OperationSnapshot> {
+    pub async fn settled(&self) -> Result<InvocationSnapshot> {
         let mut unreachable_since: Option<std::time::Instant> = None;
         let mut next_roster_check = self.node.is_remote().then(|| tokio::time::Instant::now() + ROSTER_SILENCE_CHECK_INTERVAL);
         loop {
@@ -371,7 +372,7 @@ impl Operation {
                 Err(error) => return Err(error),
             };
             match snapshot.state {
-                OperationState::Active => {
+                InvocationState::Active => {
                     if let Some(deadline) = next_roster_check {
                         let now = tokio::time::Instant::now();
                         if now >= deadline {
@@ -381,8 +382,8 @@ impl Operation {
                     }
                     tokio::time::sleep(COMPLETION_POLL_INTERVAL).await;
                 }
-                OperationState::Failed => return Err(Error::OperationFailed(self.id)),
-                OperationState::Completed | OperationState::Stopped => return Ok(snapshot),
+                InvocationState::Failed => return Err(Error::InvocationFailed(self.id)),
+                InvocationState::Completed | InvocationState::Stopped => return Ok(snapshot),
             }
         }
     }
@@ -461,7 +462,11 @@ mod tests {
     fn description(coordinator: bool) -> NodeDescription {
         let mut info = testing::info(NodeId(0));
         info.node_type = if coordinator { crate::NodeType::Gateway } else { crate::NodeType::Sidecar };
-        NodeDescription { info, satellites: heapless::Vec::new() }
+        NodeDescription {
+            info,
+            satellites: heapless::Vec::new(),
+            operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
+        }
     }
 
     #[test]

@@ -45,6 +45,7 @@ pub use helios_mesh_macros::{jobs, node, node_catalog, route};
 pub use helios_mesh_protocol::error::Error as RequestError;
 pub use helios_mesh_protocol::node::{AuxGpioConfigured, AuxGpioId, AuxGpioMode, AuxGpioPulseScheduled, ConfigureAuxGpio, PulseAuxGpio};
 pub use helios_mesh_protocol::nodes::{NodeDefinition, NodeType};
+pub use helios_mesh_protocol::wire::operation::{Operation, OperationRequest, OperationSet};
 pub use helios_mesh_protocol::wire::{Request, Response};
 
 #[cfg(feature = "host")]
@@ -57,7 +58,7 @@ pub use gateway::{GatewayNode, NODE_PAGE_SIZE, NodePage, NodeTarget};
 pub use motion::{AxesGuard, Axis, StepperConfig};
 
 #[cfg(feature = "host")]
-pub use node::{DeviceSelector, NodeHandle, Operation, touch_bootloader};
+pub use node::{DeviceSelector, Invocation, NodeHandle, touch_bootloader};
 
 #[cfg(feature = "host")]
 pub use transport::{UsbDevice, usb_devices};
@@ -70,7 +71,7 @@ pub use helios_mesh_core::node::{Ctx as Context, Node, Outcome};
 
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::jobs::{
-    Channel, ChannelRef, Job, JobContext, JobError, JobOperation, JobOutcome, JobStatus, MAX_JOB_CHILDREN, ResourceGuard,
+    Channel, ChannelRef, Job, JobContext, JobError, JobInvocation, JobOutcome, JobStatus, MAX_JOB_CHILDREN, ResourceGuard,
 };
 
 #[cfg(not(feature = "host"))]
@@ -93,7 +94,7 @@ pub use helios_mesh_protocol::node::Response as NodeResponse;
 pub use helios_mesh_protocol::node::{
     AuxGpioAccess, AuxGpioError, Bootloader, FirmwareVersion, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
 };
-pub use helios_mesh_protocol::node::{ChannelId, OperationId, OperationSnapshot, OperationState};
+pub use helios_mesh_protocol::node::{ChannelId, InvocationId, InvocationSnapshot, InvocationState};
 
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::{boot::BootReport, diagnostics::Diagnostics};
@@ -125,7 +126,7 @@ pub use helios_mesh_protocol::motion::{
     Timing as MotionTiming,
 };
 pub use helios_mesh_protocol::node::{
-    AUX_GPIO_COUNT, CancelOperation, Describe, Identify, MAX_CHANNELS, MAX_NODE_LABEL, NodeLabel, OperationStatus, Poll, ReadDiagnostics,
+    AUX_GPIO_COUNT, CancelInvocation, Describe, Identify, InvocationStatus, MAX_CHANNELS, MAX_NODE_LABEL, NodeLabel, Poll, ReadDiagnostics,
     ReadJournal, RequestId, Restart, SessionId, Status,
 };
 pub use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteReport, SatelliteState};

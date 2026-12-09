@@ -14,25 +14,25 @@
 /* === Re-Exports === */
 
 pub use crate::{
-    AuxGpioAccess, AuxGpioConfigured, AuxGpioError, AuxGpioId, AuxGpioMode, AuxGpioPulseScheduled, Bootloader, CancelOperation, ChannelId,
-    ConfigureAuxGpio, ConfigureMotion, Describe, Error, FirmwareVersion, Identify, JournalEntry, JournalEvent, JournalPage, JournalSummary,
-    Limits, Mechanics, Microsteps, MotionAccepted, MotionAcceptedTogether, MotionConfiguration, MotionConfigured, MotionDelta,
-    MotionDescription, MotionKind, MotionResponse, MotionSettings, MotionTarget, MotionTiming, MoveRelative, MoveTo, MoveTogether,
-    NodeDefinition, NodeDescription, NodeDiagnostics, NodeId, NodeInfo, NodeLabel, NodeResponse, NodeStatus, NodeSummary, NodeType,
-    OperationId, OperationSnapshot, OperationState, OperationStatus, Poll, Power, PulseAuxGpio, ReadDiagnostics, ReadJournal, Request,
-    RequestDiagnostics, RequestError, RequestId, Response, Restart, Result, SatelliteName, SatelliteReport, SatelliteState, SessionId,
-    SetHome, Status, StepperConfiguration, Stop, jobs, node, node_catalog, route,
+    AuxGpioAccess, AuxGpioConfigured, AuxGpioError, AuxGpioId, AuxGpioMode, AuxGpioPulseScheduled, Bootloader, CancelInvocation, ChannelId,
+    ConfigureAuxGpio, ConfigureMotion, Describe, Error, FirmwareVersion, Identify, InvocationId, InvocationSnapshot, InvocationState,
+    InvocationStatus, JournalEntry, JournalEvent, JournalPage, JournalSummary, Limits, Mechanics, Microsteps, MotionAccepted,
+    MotionAcceptedTogether, MotionConfiguration, MotionConfigured, MotionDelta, MotionDescription, MotionKind, MotionResponse,
+    MotionSettings, MotionTarget, MotionTiming, MoveRelative, MoveTo, MoveTogether, NodeDefinition, NodeDescription, NodeDiagnostics,
+    NodeId, NodeInfo, NodeLabel, NodeResponse, NodeStatus, NodeSummary, NodeType, Poll, Power, PulseAuxGpio, ReadDiagnostics, ReadJournal,
+    Request, RequestDiagnostics, RequestError, RequestId, Response, Restart, Result, SatelliteName, SatelliteReport, SatelliteState,
+    SessionId, SetHome, Status, StepperConfiguration, Stop, jobs, node, node_catalog, route,
 };
 
 #[cfg(feature = "host")]
 pub use crate::{
-    AxesGuard, Axis, Call, CallError, Candidate, ConnectedNode, DeviceSelector, DiscoveredNode, GatewayNode, NodeHandle, NodePage,
-    NodeTarget, Operation, RotatorNode, SidecarNode, StepperConfig, UsbDevice, discover, discover_type, timing_of, usb_devices,
+    AxesGuard, Axis, Call, CallError, Candidate, ConnectedNode, DeviceSelector, DiscoveredNode, GatewayNode, Invocation, NodeHandle,
+    NodePage, NodeTarget, RotatorNode, SidecarNode, StepperConfig, UsbDevice, discover, discover_type, timing_of, usb_devices,
 };
 
 #[cfg(feature = "firmware")]
 pub use crate::{
-    BootReport, Channel, ChannelRef, Context, Diagnostics, Duration, Job, JobContext, JobError, JobOperation, JobOutcome, JobStatus,
+    BootReport, Channel, ChannelRef, Context, Diagnostics, Duration, Job, JobContext, JobError, JobInvocation, JobOutcome, JobStatus,
     MotorCompletions, MotorConfig, MotorHandle, MotorMove, MotorOutcome, Node, Origin, Outcome, ResourceGuard, StatusRow, StatusRows,
     StatusValue, motor, nearest_heading_target,
 };

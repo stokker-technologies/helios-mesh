@@ -185,8 +185,8 @@ fn expand_node(mut implementation: ItemImpl) -> syn::Result<proc_macro2::TokenSt
                             | "Identify"
                             | "ReadDiagnostics"
                             | "ReadJournal"
-                            | "OperationStatus"
-                            | "CancelOperation"
+                            | "InvocationStatus"
+                            | "CancelInvocation"
                             | "Restart"
                             | "Poll"
                     ) {
@@ -223,6 +223,13 @@ fn expand_node(mut implementation: ItemImpl) -> syn::Result<proc_macro2::TokenSt
         }
     });
     implementation.items.push(syn::parse_quote! { type Request = helios_mesh::Request; });
+    let route_types = routes.iter().map(|route| {
+        let Some(FnArg::Typed(argument)) = route.sig.inputs.last() else { unreachable!() };
+        argument.ty.clone()
+    });
+    implementation.items.push(syn::parse_quote! {
+        const ROUTES: helios_mesh::OperationSet = helios_mesh::OperationSet::EMPTY #(.with(<#route_types as helios_mesh::OperationRequest>::OPERATION))*;
+    });
     if routes.is_empty() {
         implementation.items.push(syn::parse_quote! {
             fn handle_request(&mut self, _cx: &mut helios_mesh::Context<'_, Self>, _request: Self::Request) -> impl core::future::Future<Output = helios_mesh::Outcome> {

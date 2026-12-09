@@ -22,7 +22,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 // Local Imports
-use helios_mesh::node::{AuxGpioId, ChannelId, NodeId, OperationId};
+use helios_mesh::node::{AuxGpioId, ChannelId, InvocationId, NodeId};
 
 /* === Constants === */
 
@@ -44,10 +44,10 @@ pub(crate) struct PyChannelId {
     pub(crate) inner: ChannelId,
 }
 
-#[pyclass(name = "OperationId", module = "helios_mesh.node", frozen, skip_from_py_object)]
+#[pyclass(name = "InvocationId", module = "helios_mesh.node", frozen, skip_from_py_object)]
 #[derive(Clone)]
-pub(crate) struct PyOperationId {
-    pub(crate) inner: OperationId,
+pub(crate) struct PyInvocationId {
+    pub(crate) inner: InvocationId,
 }
 
 #[pyclass(name = "AuxGpioId", module = "helios_mesh.node", frozen, skip_from_py_object)]
@@ -143,17 +143,17 @@ impl PyChannelId {
     }
 }
 
-impl PyOperationId {
-    pub(crate) const fn wrap(inner: OperationId) -> Self {
+impl PyInvocationId {
+    pub(crate) const fn wrap(inner: InvocationId) -> Self {
         Self { inner }
     }
 }
 
 #[pymethods]
-impl PyOperationId {
+impl PyInvocationId {
     #[new]
     const fn new(value: u32) -> Self {
-        Self::wrap(OperationId(value))
+        Self::wrap(InvocationId(value))
     }
 
     #[getter]
@@ -166,7 +166,7 @@ impl PyOperationId {
     }
 
     fn __repr__(&self) -> String {
-        format!("OperationId({})", self.inner.0)
+        format!("InvocationId({})", self.inner.0)
     }
 
     fn __eq__(&self, other: &Self) -> bool {

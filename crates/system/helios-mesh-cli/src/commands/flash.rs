@@ -33,7 +33,7 @@ use crate::{
     node_action,
 };
 use helios_mesh::{
-    DeviceSelector, NodeHandle,
+    DeviceSelector, NodeHandle, UsbDevice,
     node::{Bootloader, NodeId},
 };
 
@@ -131,6 +131,8 @@ async fn touch_bootloader(target: &Target) -> Result<Option<(NodeId, PathBuf)>> 
     };
     match wait_for_volume_within(TOUCH_TIMEOUT, Progress::Silent).await? {
         VolumeWait::Found(volume) => Ok(Some((device.id, volume))),
+        // The Board Left USB, So It Took The Touch And Its Bootloader Volume Is Still Mounting.
+        VolumeWait::TimedOut(_) if !still_attached(&device) => Ok(Some((device.id, wait_for_volume(Progress::Announce).await?))),
         VolumeWait::TimedOut(_) => {
             eprintln!(
                 "node {:06} did not answer the bootloader touch (its firmware predates maintenance contract v1);                  restarting it through the protocol instead",
@@ -139,6 +141,10 @@ async fn touch_bootloader(target: &Target) -> Result<Option<(NodeId, PathBuf)>> 
             Ok(None)
         }
     }
+}
+
+fn still_attached(device: &UsbDevice) -> bool {
+    helios_mesh::usb_devices().map_or(true, |devices| devices.iter().any(|attached| attached.port == device.port))
 }
 
 async fn restart_via_protocol(target: &Target) -> Result<(NodeId, PathBuf)> {

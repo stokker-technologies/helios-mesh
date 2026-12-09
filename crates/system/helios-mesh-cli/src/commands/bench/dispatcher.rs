@@ -27,7 +27,7 @@ use super::percentile;
 use crate::error::{Error, Result};
 use helios_mesh::{
     DeviceSelector, GatewayNode, NodeHandle,
-    node::{NodeId, OperationSnapshot},
+    node::{InvocationSnapshot, NodeId},
     usb_devices,
 };
 
@@ -57,7 +57,7 @@ pub(crate) struct Args {
 }
 
 struct MotorProbe {
-    motion: JoinHandle<helios_mesh::Result<OperationSnapshot>>,
+    motion: JoinHandle<helios_mesh::Result<InvocationSnapshot>>,
 }
 
 /* === Enums === */
@@ -156,8 +156,8 @@ async fn prepare_motor(node: &NodeHandle, degrees: f64) -> Result<MotorProbe> {
     let first = channels.first().ok_or(helios_mesh::Error::NotFound)?.channel;
     let axes = helios_mesh::RotatorNode::from_handle(node.clone()).await?.axes(Some(&[first])).await?;
     axes.axes()[0].zero().await?;
-    let operation = axes.axes()[0].start_turn(degrees, None, None).await?;
-    let motion = tokio::spawn(async move { operation.completed().await });
+    let invocation = axes.axes()[0].start_turn(degrees, None, None).await?;
+    let motion = tokio::spawn(async move { invocation.completed().await });
     Ok(MotorProbe { motion })
 }
 
@@ -166,7 +166,7 @@ async fn finish_motor_probe(probe: Option<MotorProbe>) -> Result<()> {
         return Ok(());
     };
     let status = probe.motion.await.map_err(|error| Error::Bench(error.to_string()))??;
-    println!("motor_core=exercised operation={} state={:?}", status.id.0, status.state);
+    println!("motor_core=exercised invocation={} state={:?}", status.id.0, status.state);
     Ok(())
 }
 

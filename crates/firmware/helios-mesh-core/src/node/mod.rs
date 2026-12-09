@@ -59,11 +59,27 @@ use helios_mesh_protocol::{
     diagnostics::JournalEvent,
     error::Error,
     node::{self as wire_node, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary, RequestId, SessionId},
+    nodes::NodeType,
     satellite::{MAX_SATELLITES, SatelliteReport},
-    wire::{self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope},
+    wire::{
+        self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope, gateway,
+        operation::{OperationRequest, OperationSet},
+    },
 };
 
 /* === Constants === */
+
+// Node Operations The Runtime Answers For Every Node Type; Auxiliary GPIO Operations Belong To The Node's Routes.
+const RUNTIME_OPERATIONS: OperationSet = OperationSet::EMPTY
+    .with(wire_node::Describe::OPERATION)
+    .with(wire_node::Status::OPERATION)
+    .with(wire_node::Identify::OPERATION)
+    .with(wire_node::ReadDiagnostics::OPERATION)
+    .with(wire_node::ReadJournal::OPERATION)
+    .with(wire_node::InvocationStatus::OPERATION)
+    .with(wire_node::CancelInvocation::OPERATION)
+    .with(wire_node::Restart::OPERATION)
+    .with(wire_node::Poll::OPERATION);
 
 const TICK: Duration = Duration::from_millis(250);
 const INPUT_CAPACITY: usize = 8;
@@ -160,6 +176,7 @@ where
 #[allow(clippy::large_enum_variant)]
 enum Input {
     Request(Submission),
+    Rejected { origin: Origin, request_id: RequestId, error: Error },
     Remote(ResponseEnvelope),
     Nearby(peers::Record),
     RoundTrip(RoundTripStats),
@@ -293,6 +310,11 @@ impl<R: Node + 'static> Handle<R> {
         self.shared.inputs.send(Input::Request(submission)).await;
     }
 
+    /// Answers a USB request whose header decoded but whose body this firmware cannot serve.
+    pub async fn reject_usb(&self, request_id: RequestId, error: Error) {
+        self.shared.inputs.send(Input::Rejected { origin: Origin::Usb, request_id, error }).await;
+    }
+
     pub async fn next_usb_response(&self) -> ResponseEnvelope {
         self.shared.usb_responses.receive().await
     }
@@ -328,6 +350,10 @@ where
             match select(self.shared.inputs.receive(), ticker.next()).await {
                 Either::First(Input::Request(submission)) => {
                     self.handle_submission(submission).await;
+                }
+                Either::First(Input::Rejected { origin, request_id, error }) => {
+                    self.shared.diagnostics.request_received();
+                    self.finish_request(origin, request_id, error.into(), false).await;
                 }
                 Either::First(Input::Remote(envelope)) => self.complete_remote(envelope),
                 Either::First(Input::Nearby(record)) => {
@@ -410,7 +436,7 @@ where
         // Envelope-level routing. A request whose destination is a remote
         // node — and a mesh-brokerage request on any destination — belongs to
         // the attached coordinator. One consistent foreign-node rule applies
-        // to everything else, ReadDiagnostics/ReadJournal/OperationStatus
+        // to everything else, ReadDiagnostics/ReadJournal/InvocationStatus
         // included: destination != self and not forwardable => NotFound.
         let local = submission.destination == self.shared.identity.node || submission.destination == NodeId::BROADCAST;
         let brokered = matches!(submission.request, wire::Request::Gateway(_)) && self.inner.coordinator.is_some();
@@ -510,15 +536,21 @@ where
             wire_node::Request::ReadJournal(request) => {
                 wire_node::Response::Journal(self.shared.diagnostics.page(request.after_sequence)).into()
             }
-            wire_node::Request::CancelOperation(request) => match self.inner.role.cancel_operation(request.operation) {
-                Ok(()) => wire_node::Response::OperationCancelled.into(),
+            // Cleanup Can Outlast A Radio Reply, So This Answers With The State Cancellation Left; A Still Active
+            // Invocation Reports Its Terminal State Through Its Event And `node.invocation_status`.
+            wire_node::Request::CancelInvocation(request) => match self.inner.role.cancel_invocation(request.invocation) {
+                Ok(()) => self
+                    .inner
+                    .role
+                    .invocation_status(request.invocation)
+                    .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::InvocationCancelled(snapshot).into()),
                 Err(error) => error.into(),
             },
-            wire_node::Request::OperationStatus(request) => self
+            wire_node::Request::InvocationStatus(request) => self
                 .inner
                 .role
-                .operation_status(request.operation)
-                .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::OperationStatus(snapshot).into()),
+                .invocation_status(request.invocation)
+                .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::InvocationStatus(snapshot).into()),
             wire_node::Request::ConfigureAuxGpio(_) | wire_node::Request::PulseAuxGpio(_) => Error::Unsupported.into(),
             wire_node::Request::Restart(request) => {
                 self.inner.platform.restart(request.bootloader);
@@ -665,31 +697,15 @@ pub(crate) fn node_summary<R: Node>(node: NodeId) -> NodeSummary {
 /* === Private Functions === */
 
 const fn origin_allows(origin: Origin, request: &wire::Request) -> bool {
-    struct Access {
-        usb: bool,
-        mesh: bool,
-    }
-    let access = match request {
-        wire::Request::Gateway(_) => Access { usb: true, mesh: false },
-        wire::Request::Node(_) | wire::Request::Motion(_) => Access { usb: true, mesh: true },
-    };
+    let operation = request.operation();
     match origin {
-        Origin::Usb => access.usb,
-        Origin::Lora { .. } => access.mesh,
+        Origin::Usb => operation.usb,
+        Origin::Lora { .. } => operation.mesh,
     }
 }
 
 const fn is_write(request: &wire::Request) -> bool {
-    matches!(
-        request,
-        wire::Request::Motion(_)
-            | wire::Request::Node(
-                wire_node::Request::ConfigureAuxGpio(_)
-                    | wire_node::Request::PulseAuxGpio(_)
-                    | wire_node::Request::Restart(_)
-                    | wire_node::Request::CancelOperation(_)
-            )
-    )
+    request.operation().write
 }
 
 fn admit_write_binding(binding: &mut Binding, origin: Origin, request: &wire::Request, now_ms: u64) -> Result<(), Error> {
@@ -700,7 +716,17 @@ fn admit_write_binding(binding: &mut Binding, origin: Origin, request: &wire::Re
 }
 
 fn node_description<R: Node>(node: NodeId, satellites: heapless::Vec<SatelliteReport, MAX_SATELLITES>) -> NodeDescription {
-    NodeDescription { info: node_info::<R>(node), satellites }
+    NodeDescription {
+        info: node_info::<R>(node),
+        satellites,
+        operations: node_operations::<R>(),
+    }
+}
+
+fn node_operations<R: Node>() -> OperationSet {
+    let operations = RUNTIME_OPERATIONS.union(R::ROUTES);
+    // The Gateway's Coordinator Answers Node Listings Ahead Of The Node's Own Routes.
+    if R::NODE_TYPE == NodeType::Gateway { operations.with(gateway::Nodes::OPERATION) } else { operations }
 }
 
 /* === Tests === */
@@ -759,6 +785,24 @@ mod tests {
         assert!(!origin_allows(lora(), &nodes));
         assert!(origin_allows(Origin::Usb, &describe));
         assert!(origin_allows(lora(), &describe));
+    }
+
+    #[test]
+    fn describe_lists_operations() {
+        struct GatewayRole;
+        impl Node for GatewayRole {
+            type Request = wire::Request;
+            type Config = ();
+            const NODE_TYPE: NodeType = NodeType::Gateway;
+            fn handle_request(&mut self, _cx: &mut Ctx<'_, Self>, _request: Self::Request) -> impl Future<Output = Outcome> {
+                core::future::ready(Outcome::reply(Error::Unsupported))
+            }
+        }
+
+        let sidecar = node_operations::<WedgeRole>();
+        assert!(sidecar.contains(wire_node::Describe::OPERATION) && sidecar.contains(wire_node::CancelInvocation::OPERATION));
+        assert!(!sidecar.contains(wire_node::PulseAuxGpio::OPERATION) && !sidecar.contains(gateway::Nodes::OPERATION));
+        assert!(node_operations::<GatewayRole>().contains(gateway::Nodes::OPERATION));
     }
 
     #[test]
@@ -983,7 +1027,7 @@ mod tests {
                     Outcome::reply(wire_node::Response::AuxGpioPulseScheduled {
                         gpio: request.gpio,
                         duration_ms: request.duration_ms,
-                        operation: helios_mesh_protocol::node::OperationId(1),
+                        invocation: helios_mesh_protocol::node::InvocationId(1),
                     })
                 }
                 _ => Outcome::reply(Error::Unsupported),

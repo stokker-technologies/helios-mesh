@@ -30,7 +30,7 @@ use helios_mesh_protocol::{
     node::{self as wire_node, NodeId, RequestId, SessionId},
     wire::{
         PROTOCOL_VERSION, Request,
-        mesh::{self, Envelope, Message},
+        mesh::{self, Envelope, Frame, Message},
     },
 };
 
@@ -76,8 +76,26 @@ where
         let node_id = self.node.node_id();
         let session_id = self.node.session_id();
         loop {
-            match self.link.receive_timeout(RECEIVE_SLICE).await {
-                Ok(incoming) => {
+            match self.link.receive_frame_timeout(RECEIVE_SLICE).await {
+                Ok(Frame::Rejected { header, error }) => {
+                    // The Frozen Header Names The Sender And Request, So A Request This Firmware Cannot Serve
+                    // (Another Wire Version Or An Unknown Command) Still Gets A Clean Answer.
+                    if !header.source.is_device() || header.destination != node_id {
+                        continue;
+                    }
+                    let outgoing = Envelope {
+                        version: PROTOCOL_VERSION,
+                        source: node_id,
+                        session: session_id,
+                        destination: header.source,
+                        request_id: header.request_id,
+                        message: Message::Response { response: error.into(), event: None },
+                    };
+                    if self.link.send(&outgoing).await.is_err() {
+                        warn!("radio rejection failed");
+                    }
+                }
+                Ok(Frame::Envelope(incoming)) => {
                     let Message::Request {
                         request,
                         acknowledged_session,
@@ -222,7 +240,9 @@ mod tests {
 
     fn envelope_with_event(timing: helios_mesh_protocol::motion::Timing) -> Envelope {
         use helios_mesh_protocol::motion::{Event as MotionEvent, Target};
-        use helios_mesh_protocol::node::{AuxGpioMode, ChannelId, EventId, FIRMWARE_VERSION, NodeInfo, NodeStatus, OperationId, RequestId};
+        use helios_mesh_protocol::node::{
+            AuxGpioMode, ChannelId, EventId, FIRMWARE_VERSION, InvocationId, NodeInfo, NodeStatus, RequestId,
+        };
         use helios_mesh_protocol::wire::{Event, EventPayload, Response};
         let status = NodeStatus {
             info: NodeInfo {
@@ -245,7 +265,7 @@ mod tests {
                     id: EventId(63),
                     payload: EventPayload::Motion(MotionEvent::PositionReached {
                         channel: ChannelId(2),
-                        operation: OperationId(63),
+                        invocation: InvocationId(63),
                         requested: Target::Rotational { microdegrees: -45_000_000 },
                         actual: Target::Rotational { microdegrees: -45_000_000 },
                         timing,

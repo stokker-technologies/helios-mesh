@@ -19,8 +19,14 @@
 
 // Third Party Imports
 
+use serde::Deserialize;
+
 // Local Imports
-use crate::wire::{RequestEnvelope, ResponseEnvelope};
+use crate::{
+    error::Error,
+    node::{NodeId, RequestId},
+    wire::{PROTOCOL_VERSION, Request, RequestEnvelope, ResponseEnvelope, operation},
+};
 
 /* === Constants === */
 
@@ -32,11 +38,29 @@ pub const MAX_FRAME_SIZE: usize = 256;
 
 /* === Structs === */
 
+/// The frozen prefix of every request frame, identical since wire version 14.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+pub struct RequestHeader {
+    pub version: u8,
+
+    pub request_id: RequestId,
+
+    pub destination: NodeId,
+}
+
 /* === Enums === */
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodecError {
     InvalidFrame,
+}
+
+/// A request frame whose header decoded: either a request, or a rejection to answer with the header's request id.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RequestFrame {
+    Request(RequestEnvelope),
+
+    Rejected { header: RequestHeader, error: Error },
 }
 
 /* === Traits === */
@@ -51,6 +75,33 @@ pub fn encode_request<'a>(request: &RequestEnvelope, buffer: &'a mut [u8]) -> Re
 
 pub fn decode_request(buffer: &mut [u8]) -> Result<RequestEnvelope, CodecError> {
     postcard::from_bytes_cobs(buffer).map_err(|_| CodecError::InvalidFrame)
+}
+
+/// Decodes the frozen header first, so a frame from another version or for an unknown operation still gets an answer.
+pub fn decode_request_frame(buffer: &mut [u8]) -> Result<RequestFrame, CodecError> {
+    let length = cobs::decode_in_place(buffer).map_err(|_| CodecError::InvalidFrame)?;
+    let (header, body) = postcard::take_from_bytes::<RequestHeader>(&buffer[..length]).map_err(|_| CodecError::InvalidFrame)?;
+    match decode_body(header.version, body) {
+        Ok(request) => Ok(RequestFrame::Request(RequestEnvelope {
+            version: header.version,
+            request_id: header.request_id,
+            destination: header.destination,
+            request,
+        })),
+        Err(error) => Ok(RequestFrame::Rejected { header, error }),
+    }
+}
+
+/// Decodes a request body after its header, classifying why it cannot be served.
+pub fn decode_body(version: u8, body: &[u8]) -> Result<Request, Error> {
+    if version != PROTOCOL_VERSION {
+        return Err(Error::UnsupportedVersion);
+    }
+    match body.first() {
+        Some(&id) if operation::is_known_operation(id) => postcard::from_bytes(body).map_err(|_| Error::InvalidInput),
+        Some(_) => Err(Error::UnknownOperation),
+        None => Err(Error::InvalidInput),
+    }
 }
 
 pub fn encode_response<'a>(response: &ResponseEnvelope, buffer: &'a mut [u8]) -> Result<&'a [u8], CodecError> {
@@ -196,7 +247,7 @@ mod tests {
             version: PROTOCOL_VERSION,
             request_id: request.request_id,
             response: crate::node::Response::AuxGpioPulseScheduled {
-                operation: crate::node::OperationId(1),
+                invocation: crate::node::InvocationId(1),
                 gpio: AuxGpioId(2),
                 duration_ms: 60_000,
             }

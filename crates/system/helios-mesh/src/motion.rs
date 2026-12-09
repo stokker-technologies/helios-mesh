@@ -28,7 +28,7 @@ pub use helios_mesh_protocol::motion::{Delta, Description, Kind, Target, Timing}
 // Local Imports
 use crate::{
     Error, Result,
-    node::{ChannelId, JournalEvent, MAX_CHANNELS, NodeHandle, Operation},
+    node::{ChannelId, Invocation, JournalEvent, MAX_CHANNELS, NodeHandle},
 };
 use helios_mesh_protocol::{motion, node, wire as protocol_wire};
 
@@ -114,25 +114,25 @@ impl Axis {
         &self.description
     }
 
-    pub async fn turn(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<node::OperationSnapshot> {
+    pub async fn turn(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<node::InvocationSnapshot> {
         self.start_turn(degrees, speed, acceleration).await?.completed().await
     }
 
-    pub async fn move_to(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<node::OperationSnapshot> {
+    pub async fn move_to(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<node::InvocationSnapshot> {
         self.start_move_to(degrees, speed, acceleration).await?.completed().await
     }
 
-    pub async fn zero(&self) -> Result<node::OperationSnapshot> {
+    pub async fn zero(&self) -> Result<node::InvocationSnapshot> {
         self.start_zero().await?.completed().await
     }
 
-    pub async fn stop(&self) -> Result<node::OperationSnapshot> {
+    pub async fn stop(&self) -> Result<node::InvocationSnapshot> {
         self.start_stop().await?.settled().await
     }
 
-    pub async fn start_turn(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<Operation> {
+    pub async fn start_turn(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<Invocation> {
         let delta = self.rotational_delta(degrees)?;
-        let operation = self
+        let invocation = self
             .node
             .request(motion::MoveRelative {
                 channel: self.id(),
@@ -140,12 +140,12 @@ impl Axis {
                 settings: wire::Settings { speed, acceleration },
             })
             .await?;
-        Ok(self.node.operation(operation))
+        Ok(self.node.invocation(invocation))
     }
 
-    pub async fn start_move_to(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<Operation> {
+    pub async fn start_move_to(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<Invocation> {
         let target = self.rotational_target(degrees)?;
-        let operation = self
+        let invocation = self
             .node
             .request(motion::MoveTo {
                 channel: self.id(),
@@ -153,17 +153,17 @@ impl Axis {
                 settings: wire::Settings { speed, acceleration },
             })
             .await?;
-        Ok(self.node.operation(operation))
+        Ok(self.node.invocation(invocation))
     }
 
-    pub async fn start_zero(&self) -> Result<Operation> {
-        let operation = self.node.request(motion::SetHome { channel: self.id() }).await?;
-        Ok(self.node.operation(operation))
+    pub async fn start_zero(&self) -> Result<Invocation> {
+        let invocation = self.node.request(motion::SetHome { channel: self.id() }).await?;
+        Ok(self.node.invocation(invocation))
     }
 
-    pub async fn start_stop(&self) -> Result<Operation> {
-        let operation = self.node.request(motion::Stop { channel: self.id() }).await?;
-        Ok(self.node.operation(operation))
+    pub async fn start_stop(&self) -> Result<Invocation> {
+        let invocation = self.node.request(motion::Stop { channel: self.id() }).await?;
+        Ok(self.node.invocation(invocation))
     }
 
     fn rotational_delta(&self, degrees: f64) -> Result<motion::Delta> {
@@ -191,16 +191,16 @@ impl AxesGuard {
         &self.axes
     }
 
-    pub async fn turn_together(&self, degrees: &[f64]) -> Result<Vec<node::OperationSnapshot>> {
-        let operations = self.start_turn_together(degrees).await?;
-        let mut snapshots = Vec::with_capacity(operations.len());
-        for operation in operations {
-            snapshots.push(operation.completed().await?);
+    pub async fn turn_together(&self, degrees: &[f64]) -> Result<Vec<node::InvocationSnapshot>> {
+        let invocations = self.start_turn_together(degrees).await?;
+        let mut snapshots = Vec::with_capacity(invocations.len());
+        for invocation in invocations {
+            snapshots.push(invocation.completed().await?);
         }
         Ok(snapshots)
     }
 
-    pub async fn start_turn_together(&self, degrees: &[f64]) -> Result<Vec<Operation>> {
+    pub async fn start_turn_together(&self, degrees: &[f64]) -> Result<Vec<Invocation>> {
         if degrees.len() != self.axes.len() {
             return Err(Error::InvalidArgument("turn_together needs exactly one degrees value per selected axis"));
         }
@@ -215,8 +215,8 @@ impl AxesGuard {
                 })
                 .map_err(|_| Error::InvalidArgument("more axes than motion channels"))?;
         }
-        let operations = self.node.request(motion::MoveTogether { moves: wire_moves }).await?;
-        Ok(operations.into_iter().map(|operation| self.node.operation(operation)).collect())
+        let invocations = self.node.request(motion::MoveTogether { moves: wire_moves }).await?;
+        Ok(invocations.into_iter().map(|invocation| self.node.invocation(invocation)).collect())
     }
 }
 
@@ -242,6 +242,7 @@ pub fn timing_of(event: &JournalEvent) -> Option<Timing> {
             motion::Event::PositionReached { timing, .. } => Some(*timing),
             _ => None,
         },
+        protocol_wire::EventPayload::Unknown { .. } => None,
     }
 }
 
@@ -334,12 +335,12 @@ pub mod wire {
 
 #[cfg(test)]
 mod tests {
-    use helios_mesh_protocol::node::{ChannelId as WireChannelId, EventId, NodeId, OperationId, RequestId};
+    use helios_mesh_protocol::node::{ChannelId as WireChannelId, EventId, InvocationId, NodeId, RequestId};
 
     use super::*;
     const NODE: NodeId = NodeId(641_905);
     const CHANNEL_1: WireChannelId = WireChannelId(1);
-    const OPERATION: OperationId = OperationId(7);
+    const INVOCATION: InvocationId = InvocationId(7);
 
     #[test]
     fn normalizes_absolute_angles() {
@@ -363,7 +364,7 @@ mod tests {
         };
         let event = JournalEvent::MotionCompleted {
             channel: CHANNEL_1,
-            operation: OPERATION,
+            invocation: INVOCATION,
             requested: Target::Rotational { microdegrees: 0 },
             actual: Target::Rotational { microdegrees: 0 },
             timing,
@@ -385,7 +386,7 @@ mod tests {
                 id: EventId(1),
                 payload: protocol_wire::EventPayload::Motion(motion::Event::PositionReached {
                     channel: CHANNEL_1,
-                    operation: OPERATION,
+                    invocation: INVOCATION,
                     requested: Target::Rotational { microdegrees: 0 },
                     actual: Target::Rotational { microdegrees: 0 },
                     timing,
