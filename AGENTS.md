@@ -1,23 +1,64 @@
 # Repository Instructions
 
-Helios Mesh is a Stokker Technologies Rust and RP2040 firmware project.
+Helios Mesh is a Rust library, gateway, and Python package for controlling
+RP2040 LoRa mesh nodes (Feather RP2040 RFM95). Read
+[CONTRIBUTING.md](CONTRIBUTING.md) for the full task and CI reference.
 
-- Use repository mise tasks and preserve project-owned automation.
-- Run targeted tasks locally; hosted CI and Nightly provide full validation.
-- Preserve the host contracts in `crates/system/helios-mesh/README.md` and the hardware,
-  wiring, and firmware contracts in `crates/firmware/helios-mesh-board-feather-rp2040/README.md`.
-- Preserve wire version 15 and its encoding. Protocol changes require an explicit
-  decision, a version bump, and matching firmware on all participating boards.
-- Keep workspace packages and firmware synchronized. Nonbreaking releases increment the patch version; breaking changes before 1.0 increment the minor.
-- Cargo metadata owns Apache-2.0 licensing. Native manifests own dependencies;
-  mise owns profile arguments, build, tests, and package recipes.
-- Build once for the selected profile; lanes consume the archive and wheel.
-  Host archives exclude ARM binaries. Linux cross-compiles all RP2040 images.
-- GitHub is authoritative. GitLab is a one-way mirror with CI disabled. Native
-  Linux and Windows results are both required; neither certifies physical RF,
-  electrical behavior, or macOS.
-- Keep private specifications, machine state, and temporary diagnostics in their
-  allowed ignored locations. `AGENTS.md` is hand-owned; `CLAUDE.md` references it.
-- Use Conventional Commits. After SOURCE COMPLETE, run check tasks and targeted deterministic proof. Dev reviews squash immediately; stable tagging requires green required hosted CI on the exact release commit.
-- Dev pushes run quick checks and Product Build; reviews run tests. Linux and Windows are equally required.
-- Runtime policy lives in `tools/project.toml`; local authoring metadata lives in `.stkr/project.toml`.
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `crates/common/helios-mesh-protocol` | Wire types, operation table, `module!` contracts |
+| `crates/system/helios-mesh` | Public Rust facade for hosts and firmware authors |
+| `crates/system/helios-mesh-{cli,python,macros}` | CLI, PyO3 adapter, authoring macros |
+| `crates/firmware/helios-mesh-core` | Node runtime: dispatcher, invocations, journal, mesh |
+| `crates/firmware/helios-mesh-{nodes,drivers,board-feather-rp2040}` | Node images, drivers, board wiring |
+| `tools/python` | Project automation behind the mise tasks |
+| `tools/project.toml`, `.stkr/project.toml` | Runtime policy; local authoring metadata |
+
+Contracts live in `crates/system/helios-mesh/README.md` (host API, wire rules)
+and `crates/firmware/helios-mesh-board-feather-rp2040/README.md` (hardware,
+wiring, flashing). Update them in the same change as the behavior.
+
+## Vocabulary
+
+Follow Harmos. The node runtime is the host; modules are compile-time plugins
+with dotted ids (`helios.motion`). Hosts call **operations** by dotted name
+(`node.status`, `helios.motion.move_to`); work that outlives its response is an
+**invocation**, executed by a firmware job. Node kinds are dotted labels
+(`helios.gateway`, `helios.rotator`, `helios.sidecar`). The Gateway is an
+opaque router.
+
+## Protocol
+
+- The wire version is 16. Breaking changes are fine before 1.0; no backwards
+  compatibility is kept. Any wire change bumps the version and ships host and
+  firmware together.
+- Runtime operation ids (`0x00`-`0x3F`) are never reused or renumbered; module
+  operations take per-node slots from `0x40`.
+- Firmware updates are USB only (1200-baud touch into BOOTSEL); no OTA.
+
+## Tasks
+
+Use mise tasks, not ad hoc commands. Run `mise run prepare` once, then:
+
+- `mise run format` before committing.
+- `mise run check` (or `-- --language rust|python|repository`): taplo,
+  cargo-machete, clippy with warnings denied, Python lints, workflow syntax.
+- `mise run build:rust:focused -- test <cargo args> -- <filter>` for targeted
+  Rust tests; `mise run test -- --language <l> --layer <layer>` for one lane.
+
+Run targeted checks locally; hosted CI covers Linux and Windows (both
+required) and builds all RP2040 images on Linux. Hardware flashing and RF tests
+need an explicit decision and physical setup.
+
+## Workflow
+
+- Branch from `dev`, use Conventional Commits, open one PR into `dev`, squash
+  merge. Releases bump versions in `chore(release): prepare vX` commits.
+- Use git only; never jj.
+- Workspace crates and firmware share one version. Cargo owns dependencies and
+  licensing (Apache-2.0); mise owns build, test, and package recipes.
+- GitHub is authoritative; GitLab is a one-way mirror.
+- Keep specifications, machine state, and diagnostics under the ignored
+  `.stkr/` paths. `AGENTS.md` is hand-owned; `CLAUDE.md` only references it.
