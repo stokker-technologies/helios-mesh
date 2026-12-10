@@ -200,7 +200,13 @@ pub fn respond(
                 }
             }
             let envelope = decode_request(&mut frame).expect("host sends valid request frames");
-            let response = script(&envelope.request);
+            // Every handle that called an operation releases its lease when dropped; the device accepts it.
+            let response = match &envelope.request {
+                Request::Node(helios_mesh_protocol::node::Request::ReleaseLease(_)) => {
+                    helios_mesh_protocol::node::Response::LeaseReleased.into()
+                }
+                request => script(request),
+            };
             send_response(&mut device, envelope.request_id, response).await;
             seen.push(envelope);
         }

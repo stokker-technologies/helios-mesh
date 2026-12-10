@@ -47,6 +47,8 @@ from helios_mesh._native import JournalEvent as JournalEvent
 from helios_mesh._native import JournalPage as JournalPage
 from helios_mesh._native import JournalSummary as JournalSummary
 from helios_mesh._native import LaneId as LaneId
+from helios_mesh._native import Lease as Lease
+from helios_mesh._native import LeaseStatus as LeaseStatus
 from helios_mesh._native import NodeDescription as NodeDescription
 from helios_mesh._native import NodeDiagnostics as NodeDiagnostics
 from helios_mesh._native import NodeHandle as NodeHandle
@@ -83,6 +85,8 @@ __all__ = [
     "JournalPage",
     "JournalSummary",
     "LaneId",
+    "Lease",
+    "LeaseStatus",
     "NodeDescription",
     "NodeDiagnostics",
     "NodeHandle",

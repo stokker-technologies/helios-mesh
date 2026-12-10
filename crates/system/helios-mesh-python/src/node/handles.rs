@@ -24,7 +24,7 @@ use pyo3::prelude::*;
 
 // Local Imports
 use super::{
-    PyBootloader, PyDeviceSelector, PyInvocationId, PyInvocationSnapshot, PyJournalEntry, PyJournalPage, PyNodeDescription,
+    PyBootloader, PyDeviceSelector, PyInvocationId, PyInvocationSnapshot, PyJournalEntry, PyJournalPage, PyLeaseStatus, PyNodeDescription,
     PyNodeDiagnostics, PyNodeId, PyNodeStatus,
 };
 use crate::runtime::awaitable;
@@ -41,6 +41,13 @@ use crate::runtime::awaitable;
 #[derive(Clone)]
 pub(crate) struct PyNodeHandle {
     pub(crate) inner: helios_mesh::NodeHandle,
+}
+
+/// `async with node.lease():` holds the node's lease for the block and releases it on exit.
+#[pyclass(name = "Lease", module = "helios_mesh.node", frozen, skip_from_py_object)]
+pub(crate) struct PyLease {
+    node: helios_mesh::NodeHandle,
+    duration: Option<Duration>,
 }
 
 #[pyclass(name = "Invocation", module = "helios_mesh.node", frozen, skip_from_py_object)]
@@ -135,6 +142,34 @@ impl PyNodeHandle {
         awaitable(py, async move { node.poll().await })
     }
 
+    /// Takes the node's lease, or renews it, for `duration` seconds of silence (60 by default).
+    #[pyo3(signature = (duration = None))]
+    fn acquire_lease<'py>(&self, py: Python<'py>, duration: Option<f64>) -> PyResult<Bound<'py, PyAny>> {
+        let node = self.inner.clone();
+        let duration = lease_duration(duration)?;
+        awaitable(py, async move { node.acquire_lease(duration).await.map(PyLeaseStatus::wrap) })
+    }
+
+    /// Ends this host's lease; the node cancels the work started under it.
+    fn release_lease<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let node = self.inner.clone();
+        awaitable(py, async move { node.release_lease().await })
+    }
+
+    fn lease_status<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let node = self.inner.clone();
+        awaitable(py, async move { node.lease().await.map(PyLeaseStatus::wrap) })
+    }
+
+    /// A context manager that holds the lease for an `async with` block.
+    #[pyo3(signature = (duration = None))]
+    fn lease(&self, duration: Option<f64>) -> PyResult<PyLease> {
+        Ok(PyLease {
+            node: self.inner.clone(),
+            duration: lease_duration(duration)?,
+        })
+    }
+
     /// Reads the node's catalog: `{"operations": [...], "events": [...]}`, one dict per entry with its identifier (when
     /// registered), key, fingerprint and the per-node identifier or kind it takes.
     fn catalog<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
@@ -224,9 +259,38 @@ impl PyInvocation {
     }
 }
 
+#[pymethods]
+impl PyLease {
+    fn __aenter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let node = self.node.clone();
+        let duration = self.duration;
+        awaitable(py, async move { node.acquire_lease(duration).await.map(PyLeaseStatus::wrap) })
+    }
+
+    fn __aexit__<'py>(
+        &self, py: Python<'py>, exc_type: &Bound<'py, PyAny>, exc_value: &Bound<'py, PyAny>, traceback: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let _ = (exc_type, exc_value, traceback);
+        let node = self.node.clone();
+        awaitable(py, async move { node.release_lease().await.map(|()| false) })
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Lease(node=NodeId({}))", self.node.id().0)
+    }
+}
+
 /* === Public Functions === */
 
 /* === Private Functions === */
+
+fn lease_duration(seconds: Option<f64>) -> PyResult<Option<Duration>> {
+    seconds
+        .map(|seconds| {
+            Duration::try_from_secs_f64(seconds).map_err(|_| PyValueError::new_err("a lease duration is a positive number of seconds"))
+        })
+        .transpose()
+}
 
 fn json_awaitable(
     py: Python<'_>, future: impl Future<Output = helios_mesh::Result<serde_json::Value>> + Send + 'static,

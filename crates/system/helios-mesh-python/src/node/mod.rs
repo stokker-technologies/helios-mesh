@@ -27,11 +27,11 @@ pub(crate) use diagnostics::{PyJournalSummary, PyNodeDiagnostics, PyRequestDiagn
 pub(crate) use enums::{
     PyAuxGpioAccess, PyAuxGpioError, PyAuxGpioMode, PyBootloader, PyInvocationState, PySatelliteName, PySatelliteState,
 };
-pub(crate) use handles::{PyInvocation, PyNodeHandle};
+pub(crate) use handles::{PyInvocation, PyLease, PyNodeHandle};
 pub(crate) use identity::{PyAuxGpioId, PyInvocationId, PyLaneId, PyNodeId};
 pub(crate) use journal::{PyJournalEntry, PyJournalEvent, PyJournalPage};
 pub(crate) use selection::PyDeviceSelector;
-pub(crate) use status::{PyInvocationSnapshot, PyNodeStatus, PySatelliteReport};
+pub(crate) use status::{PyInvocationSnapshot, PyLeaseStatus, PyNodeStatus, PySatelliteReport};
 
 /* === Imports === */
 
@@ -65,6 +65,8 @@ const CLASSES: &[ClassAdder] = &[
     add_class::<PySatelliteReport>,
     add_class::<PyNodeStatus>,
     add_class::<PyInvocationSnapshot>,
+    add_class::<PyLeaseStatus>,
+    add_class::<PyLease>,
     add_class::<PyRequestDiagnostics>,
     add_class::<PyJournalSummary>,
     add_class::<PyNodeDiagnostics>,

@@ -14,6 +14,7 @@
 mod context;
 pub mod definition;
 pub mod invocations;
+pub mod lease;
 pub mod services;
 pub mod storage;
 #[cfg(feature = "std")]
@@ -24,6 +25,7 @@ pub mod testing;
 pub use context::{Context, InvalidDocument, Origin};
 pub use definition::{Handle, MAX_STATUS_ROWS, Node, Operations, StatusRow, StatusRows, StatusValue};
 pub use invocations::{MAX_QUEUED, MAX_RECORDS, WORKERS};
+pub use lease::{LEASE_DURATION_MS, Lease, LeaseEnd};
 
 /* === Imports === */
 
@@ -46,9 +48,9 @@ use embedded_storage::nor_flash::NorFlash;
 use self::{
     context::ConfigCell,
     invocations::{Call, First, Invocations},
+    lease::Admission,
     services::{
         Services,
-        binding::Binding,
         events::Events,
         peers::{self, Peers},
         replay::{Cache as ReplayCache, Lookup as ReplayLookup},
@@ -164,7 +166,7 @@ struct Inner<F, P> {
     forwards: Forwards,
     activity: Option<RequestActivity>,
     round_trip: Option<RoundTripStats>,
-    binding: Binding,
+    lease: Lease,
 }
 
 pub struct Runtime<R: Node, F: NorFlash, P: Platform> {
@@ -285,7 +287,7 @@ where
                 forwards: Forwards::new(),
                 activity: None,
                 round_trip: None,
-                binding: Binding::new(),
+                lease: Lease::new(),
             },
         }
     }
@@ -403,7 +405,10 @@ where
                     self.inner.round_trip = Some(stats);
                     self.publish_ui();
                 }
-                Either3::Second(()) => self.handle_tick(),
+                Either3::Second(()) => {
+                    self.handle_tick();
+                    self.tick_lease().await;
+                }
                 Either3::Third(()) => self.report_settled(),
             }
         }
@@ -478,12 +483,13 @@ where
             self.inner.services.peers.observe(peer, now_ms);
         }
 
-        // Binding precedes replay: retrying any request from the bound
-        // gateway/session is still fresh traffic and must refresh its silence
-        // deadline, while the replay cache below still prevents a repeated
-        // physical effect.
-        let write = admitted.is_some_and(|admitted| admitted.write);
-        if let Err(error) = admit_write_binding(&mut self.inner.binding, submission.origin, write, now_ms) {
+        // The lease precedes replay: retrying any request from the holder is
+        // still fresh traffic and must renew it, while the replay cache below
+        // still prevents a repeated physical effect. Forwarded requests are
+        // the remote node's business.
+        if let Some(admitted) = admitted
+            && let Err(error) = self.admit_lease(submission.origin, admitted.write, now_ms).await
+        {
             return Some(error.into());
         }
 
@@ -556,6 +562,15 @@ where
                 // A staged config store completes before the response is sent.
                 if self.persist_staged_config() { response } else { Error::Unavailable.into() }
             }
+            (
+                wire::Request::Node(
+                    request @ (wire_node::Request::Restart(_)
+                    | wire_node::Request::ReadLease(_)
+                    | wire_node::Request::AcquireLease(_)
+                    | wire_node::Request::ReleaseLease(_)),
+                ),
+                None,
+            ) => self.answer_lease(request, submission.origin).await,
             (wire::Request::Node(request), None) => self.answer_node(request),
             _ => Error::UnknownOperation.into(),
         }
@@ -648,11 +663,11 @@ where
                 .invocations
                 .status(request.invocation)
                 .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::InvocationStatus(snapshot).into()),
-            wire_node::Request::Restart(request) => {
-                self.inner.platform.restart(request.bootloader);
-                wire_node::Response::RestartScheduled { bootloader: request.bootloader }.into()
-            }
             wire_node::Request::Poll(_) => wire_node::Response::Polled.into(),
+            wire_node::Request::Restart(_)
+            | wire_node::Request::ReadLease(_)
+            | wire_node::Request::AcquireLease(_)
+            | wire_node::Request::ReleaseLease(_) => unreachable!("lease requests are answered by answer_lease"),
         }
     }
 
@@ -716,6 +731,79 @@ where
             defmt::warn!("USB response channel full; dropping oldest queued response");
             let _ = self.shared.usb_responses.try_receive();
             let _ = self.shared.usb_responses.try_send(response);
+        }
+    }
+
+    /// Applies the lease to a local request: a write on a free node acquires it, and a takeover ends the old one first.
+    async fn admit_lease(&mut self, origin: Origin, write: bool, now_ms: u64) -> Result<(), Error> {
+        let caller = Lease::caller(origin);
+        match self.inner.lease.admit(caller, write)? {
+            Admission::Open => Ok(()),
+            Admission::Held => {
+                self.inner.lease.renew(now_ms);
+                Ok(())
+            }
+            Admission::Acquire => self.begin_lease(caller, now_ms).await,
+            Admission::Takeover => {
+                self.end_lease(LeaseEnd::TakenOver).await;
+                self.begin_lease(caller, now_ms).await
+            }
+        }
+    }
+
+    async fn begin_lease(&mut self, holder: wire_node::LeaseHolder, now_ms: u64) -> Result<(), Error> {
+        self.inner.lease.start(holder, now_ms);
+        if let Err(error) = self.role.initialize(holder).await {
+            self.end_lease(LeaseEnd::InitializeFailed).await;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Ends the lease, if one is held: running work is cancelled and its cleanup awaited before `finalize`.
+    async fn end_lease(&mut self, end: LeaseEnd) {
+        if self.inner.lease.end().is_none() {
+            return;
+        }
+        self.invocations.cancel_all();
+        self.invocations.settled().await;
+        self.role.finalize(end).await;
+    }
+
+    async fn answer_lease(&mut self, request: wire_node::Request, origin: Origin) -> Response {
+        let now_ms = Instant::now().as_millis();
+        match request {
+            wire_node::Request::AcquireLease(request) => {
+                // Admission already took or renewed the lease for this caller.
+                if let Some(duration_ms) = request.duration_ms
+                    && let Err(error) = self.inner.lease.set_duration(duration_ms, now_ms)
+                {
+                    return error.into();
+                }
+                wire_node::Response::Lease(self.inner.lease.status(now_ms)).into()
+            }
+            wire_node::Request::ReleaseLease(_) => match self.inner.lease.holder() {
+                // USB outranks every holder, so it may release any lease.
+                Some(holder) if holder == Lease::caller(origin) || origin == Origin::Usb => {
+                    self.end_lease(LeaseEnd::Released).await;
+                    wire_node::Response::LeaseReleased.into()
+                }
+                Some(holder) => Error::Leased { holder }.into(),
+                None => wire_node::Response::LeaseReleased.into(),
+            },
+            wire_node::Request::Restart(request) => {
+                self.end_lease(LeaseEnd::Restart).await;
+                self.inner.platform.restart(request.bootloader);
+                wire_node::Response::RestartScheduled { bootloader: request.bootloader }.into()
+            }
+            _ => wire_node::Response::Lease(self.inner.lease.status(now_ms)).into(),
+        }
+    }
+
+    async fn tick_lease(&mut self) {
+        let now_ms = Instant::now().as_millis();
+        if self.inner.lease.tick(now_ms, self.invocations.busy()) {
+            self.end_lease(LeaseEnd::Expired).await;
         }
     }
 
@@ -816,13 +904,6 @@ const fn origin_allows(origin: Origin, admitted: Admitted) -> bool {
         Origin::Usb => admitted.usb,
         Origin::Lora { .. } => admitted.mesh,
     }
-}
-
-fn admit_write_binding(binding: &mut Binding, origin: Origin, write: bool, now_ms: u64) -> Result<(), Error> {
-    let Origin::Lora { peer, session, .. } = origin else {
-        return Ok(());
-    };
-    binding.admit(peer, session, write, now_ms).map_err(|gateway| Error::BoundElsewhere { gateway })
 }
 
 fn node_description<R: Node>(node: NodeId, satellites: heapless::Vec<SatelliteReport, MAX_SATELLITES>, gateway: bool) -> NodeDescription {
@@ -986,53 +1067,165 @@ mod tests {
         assert_eq!(resolve::<MotionRole>(&wire::Request::Operation(forged)).unwrap_err(), Error::InvalidInput);
     }
 
-    #[test]
-    fn dispatcher_binding_expires() {
-        let mut binding = Binding::new();
+    /// An operation that runs until cancelled.
+    struct Hold;
 
-        assert_eq!(admit_write_binding(&mut binding, lora(), true, 0), Ok(()));
-        assert_eq!(
-            admit_write_binding(&mut binding, lora_from(OTHER_GATEWAY, SessionId(8)), true, 1,),
-            Err(Error::BoundElsewhere { gateway: GATEWAY })
-        );
-        assert_eq!(
-            admit_write_binding(&mut binding, lora_from(OTHER_GATEWAY, SessionId(8)), false, 2,),
-            Ok(()),
-            "reads from another gateway remain open while the write binding is held"
-        );
-        assert_eq!(
-            admit_write_binding(&mut binding, lora(), false, services::binding::BINDING_TIMEOUT_MS - 1,),
-            Ok(()),
-            "even a replayable read from the holder is admitted before replay lookup and refreshes"
-        );
-        assert_eq!(
-            admit_write_binding(&mut binding, lora_from(OTHER_GATEWAY, SessionId(8)), true, services::binding::BINDING_TIMEOUT_MS,),
-            Err(Error::BoundElsewhere { gateway: GATEWAY }),
-            "the holder's just-refreshed deadline remains authoritative"
-        );
-        assert_eq!(
-            admit_write_binding(&mut binding, lora_from(OTHER_GATEWAY, SessionId(8)), true, 2 * services::binding::BINDING_TIMEOUT_MS - 1,),
-            Ok(()),
-            "the next radio write binds after 30 seconds of holder silence"
-        );
+    impl Operation for Hold {
+        type Request = ();
+
+        type Response = ();
+
+        const METADATA: Metadata = Metadata::new("test.hold", "Hold");
+
+        const WRITE: bool = true;
+    }
+
+    #[derive(Default)]
+    struct LeaseNode {
+        initialized: Cell<u32>,
+        refuse: Cell<bool>,
+        finalized: core::cell::RefCell<std::vec::Vec<LeaseEnd>>,
+        cleanups: Cell<u32>,
+    }
+
+    impl Node for LeaseNode {
+        type Config = ();
+
+        type Operations = (Hold,);
+
+        type Events = ();
+
+        const METADATA: Metadata = Metadata::new("test.lease", "Lease");
+
+        fn initialize(&self, _holder: wire_node::LeaseHolder) -> impl core::future::Future<Output = Result<(), Error>> {
+            self.initialized.set(self.initialized.get() + 1);
+            core::future::ready(if self.refuse.get() { Err(Error::Unavailable) } else { Ok(()) })
+        }
+
+        fn finalize(&self, end: LeaseEnd) -> impl core::future::Future<Output = ()> {
+            self.finalized.borrow_mut().push(end);
+            core::future::ready(())
+        }
+    }
+
+    impl Handle<Hold> for LeaseNode {
+        async fn call(&self, _cx: &Context<'_, Self>, (): ()) -> Result<(), Error> {
+            core::future::pending().await
+        }
+
+        fn cleanup(&self, _cx: &Context<'_, Self>) -> impl core::future::Future<Output = Result<(), Error>> {
+            self.cleanups.set(self.cleanups.get() + 1);
+            core::future::ready(Ok(()))
+        }
+    }
+
+    fn hold(origin: Origin, request_id: u32) -> Submission {
+        Submission {
+            origin,
+            version: PROTOCOL_VERSION,
+            request_id: RequestId(request_id),
+            destination: NODE,
+            request: OperationCall::new::<Hold>(OPERATION_BASE, &()).unwrap().into(),
+        }
+    }
+
+    fn lease_request(origin: Origin, request_id: u32, request: wire_node::Request) -> Submission {
+        Submission {
+            request: request.into(),
+            ..hold(origin, request_id)
+        }
     }
 
     #[test]
-    fn dispatcher_binding_bypass() {
-        let mut binding = Binding::new();
-        admit_write_binding(&mut binding, lora(), true, 0).unwrap();
+    fn lease_follows_holder() {
+        const STEPS: usize = 10_000;
+        let node = std::boxed::Box::leak(std::boxed::Box::new(Runtime::compose(
+            Identity { node: NODE, session: SessionId(1) },
+            WedgeFlash,
+            ReplayPlatform,
+            BootReport::default(),
+            LeaseNode::default(),
+        )));
+        let (mut runner, _handle) = node.split();
+        let (role, shared, invocations) = (runner.role, runner.shared, runner.invocations);
+        // One set of workers serves the whole story, as in the runner; work outlives each request.
+        let story = async {
+            let state = |response: Option<Response>| response.and_then(|response| response.invocation().map(|snapshot| snapshot.state));
 
-        assert_eq!(
-            admit_write_binding(&mut binding, lora_from(GATEWAY, SessionId(2)), true, 1,),
-            Ok(()),
-            "a different session of the same gateway takes over immediately on a write"
-        );
-        assert_eq!(admit_write_binding(&mut binding, Origin::Usb, true, 2), Ok(()), "physical USB writes bypass the radio binding");
-        assert_eq!(
-            admit_write_binding(&mut binding, lora_from(OTHER_GATEWAY, SessionId(3)), true, 3,),
-            Err(Error::BoundElsewhere { gateway: GATEWAY }),
-            "a USB write neither establishes nor clears the radio binding"
-        );
+            // A write on a free node takes the lease; reads from anyone stay open, writes from another gateway do not.
+            let first =
+                runner.admit_test(hold(lora(), 1), 0).await.and_then(|response| response.invocation().map(|snapshot| snapshot.id)).unwrap();
+            assert_eq!(role.initialized.get(), 1);
+            let holder = wire_node::LeaseHolder::Gateway { node: GATEWAY, session: SessionId(1) };
+            assert_eq!(runner.admit_test(hold(lora_from(OTHER_GATEWAY, SessionId(8)), 2), 0).await, Some(Error::Leased { holder }.into()));
+            let status = runner
+                .admit_test(
+                    lease_request(lora_from(OTHER_GATEWAY, SessionId(8)), 3, wire_node::Request::ReadLease(wire_node::ReadLease)),
+                    0,
+                )
+                .await;
+            assert!(matches!(status, Some(Response::Node(wire_node::Response::Lease(status))) if status.holder == Some(holder)));
+
+            // USB takes the lease over: the holder's work is cancelled and cleaned up before finalize.
+            assert_eq!(state(runner.admit_test(hold(Origin::Usb, 4), 0).await), Some(InvocationState::Active));
+            assert_eq!(invocations.status(first).unwrap().state, InvocationState::Stopped);
+            assert_eq!(role.cleanups.get(), 1);
+            assert_eq!(*role.finalized.borrow(), [LeaseEnd::TakenOver]);
+            assert_eq!(role.initialized.get(), 2);
+            assert_eq!(runner.admit_test(hold(lora(), 5), 0).await, Some(Error::Leased { holder: wire_node::LeaseHolder::Usb }.into()));
+
+            // Releasing ends the lease and its work; the next write starts a new one.
+            let released =
+                runner.admit_test(lease_request(Origin::Usb, 6, wire_node::Request::ReleaseLease(wire_node::ReleaseLease)), 0).await;
+            assert_eq!(released, Some(wire_node::Response::LeaseReleased.into()));
+            assert_eq!(role.cleanups.get(), 2);
+            assert_eq!(*role.finalized.borrow(), [LeaseEnd::TakenOver, LeaseEnd::Released]);
+            assert!(!invocations.busy());
+
+            // A failed initialize refuses the write and still finalizes.
+            role.refuse.set(true);
+            assert_eq!(runner.admit_test(hold(lora(), 7), 0).await, Some(Error::Unavailable.into()));
+            assert_eq!(*role.finalized.borrow(), [LeaseEnd::TakenOver, LeaseEnd::Released, LeaseEnd::InitializeFailed]);
+            assert!(!invocations.busy());
+        };
+        poll_bounded(with_workers(role, shared, invocations, story), STEPS).expect("the story should finish");
+    }
+
+    #[test]
+    fn lease_acquire_sets_duration() {
+        const STEPS: usize = 10_000;
+        let node = std::boxed::Box::leak(std::boxed::Box::new(Runtime::compose(
+            Identity { node: NODE, session: SessionId(1) },
+            WedgeFlash,
+            ReplayPlatform,
+            BootReport::default(),
+            LeaseNode::default(),
+        )));
+        let (mut runner, _handle) = node.split();
+        let (role, shared, invocations) = (runner.role, runner.shared, runner.invocations);
+        // One set of workers serves the whole story, as in the runner; work outlives each request.
+        let story = async {
+            let acquire = |duration_ms| wire_node::Request::AcquireLease(wire_node::AcquireLease { duration_ms });
+            let Some(Response::Node(wire_node::Response::Lease(status))) =
+                runner.admit_test(lease_request(lora(), 1, acquire(Some(5_000))), 0).await
+            else {
+                panic!("acquire answers with the lease")
+            };
+            assert_eq!(status.holder, Some(wire_node::LeaseHolder::Gateway { node: GATEWAY, session: SessionId(1) }));
+            assert_eq!(status.duration_ms, 5_000);
+            assert_eq!(role.initialized.get(), 1);
+            assert_eq!(runner.admit_test(lease_request(lora(), 2, acquire(Some(10))), 0).await, Some(Error::InvalidInput.into()));
+            // Another gateway may neither acquire nor release it.
+            let other = lora_from(OTHER_GATEWAY, SessionId(8));
+            assert!(matches!(
+                runner.admit_test(lease_request(other, 3, acquire(None)), 0).await,
+                Some(Response::Error(Error::Leased { .. }))
+            ));
+            let release = wire_node::Request::ReleaseLease(wire_node::ReleaseLease);
+            assert!(matches!(runner.admit_test(lease_request(other, 4, release), 0).await, Some(Response::Error(Error::Leased { .. }))));
+            assert!(role.finalized.borrow().is_empty());
+        };
+        poll_bounded(with_workers(role, shared, invocations, story), STEPS).expect("the story should finish");
     }
 
     #[test]
@@ -1289,7 +1482,7 @@ mod tests {
                 parts.0,
                 parts.1,
                 parts.2,
-                runner.admit_test(lora_gpio_write(GATEWAY, SessionId(1), REQUEST), services::binding::BINDING_TIMEOUT_MS - 1),
+                runner.admit_test(lora_gpio_write(GATEWAY, SessionId(1), REQUEST), u64::from(LEASE_DURATION_MS) - 1),
             ),
             STEPS,
         )
@@ -1302,14 +1495,19 @@ mod tests {
                 parts.0,
                 parts.1,
                 parts.2,
-                runner.admit_test(lora_gpio_write(OTHER_GATEWAY, SessionId(8), RequestId(42)), services::binding::BINDING_TIMEOUT_MS),
+                runner.admit_test(lora_gpio_write(OTHER_GATEWAY, SessionId(8), RequestId(42)), u64::from(LEASE_DURATION_MS)),
             ),
             STEPS,
         )
         .expect("the competing write should complete");
         assert_eq!(
             rejected,
-            Some(Error::BoundElsewhere { gateway: GATEWAY }.into()),
+            Some(
+                Error::Leased {
+                    holder: wire_node::LeaseHolder::Gateway { node: GATEWAY, session: SessionId(1) }
+                }
+                .into()
+            ),
             "the replay refreshed the holder before returning its cached response"
         );
         assert_eq!(runner.role.writes.get(), 1);
@@ -1339,7 +1537,7 @@ mod tests {
                 parts.0,
                 parts.1,
                 parts.2,
-                runner.admit_test(lora_gpio_pulse(GATEWAY, SessionId(1), REQUEST), services::binding::BINDING_TIMEOUT_MS - 1),
+                runner.admit_test(lora_gpio_pulse(GATEWAY, SessionId(1), REQUEST), u64::from(LEASE_DURATION_MS) - 1),
             ),
             STEPS,
         )
@@ -1352,14 +1550,19 @@ mod tests {
                 parts.0,
                 parts.1,
                 parts.2,
-                runner.admit_test(lora_gpio_pulse(OTHER_GATEWAY, SessionId(8), RequestId(42)), services::binding::BINDING_TIMEOUT_MS),
+                runner.admit_test(lora_gpio_pulse(OTHER_GATEWAY, SessionId(8), RequestId(42)), u64::from(LEASE_DURATION_MS)),
             ),
             STEPS,
         )
         .expect("the competing write should complete");
         assert_eq!(
             rejected,
-            Some(Error::BoundElsewhere { gateway: GATEWAY }.into()),
+            Some(
+                Error::Leased {
+                    holder: wire_node::LeaseHolder::Gateway { node: GATEWAY, session: SessionId(1) }
+                }
+                .into()
+            ),
             "the replay refreshed the holder before returning its cached response"
         );
         assert_eq!(runner.role.writes.get(), 1);
@@ -1496,7 +1699,13 @@ mod tests {
             ..lora_gpio_write(NodeId(GATEWAY.0 + 1), SessionId(2), RequestId(2))
         };
         assert!(poll_bounded(runner.handle_submission(read), 10_000).is_some());
-        assert_eq!(runner.shared.mesh_replies.try_receive().unwrap().response, Error::BoundElsewhere { gateway: GATEWAY }.into());
+        assert_eq!(
+            runner.shared.mesh_replies.try_receive().unwrap().response,
+            Error::Leased {
+                holder: wire_node::LeaseHolder::Gateway { node: GATEWAY, session: SessionId(1) }
+            }
+            .into()
+        );
         assert_eq!(runner.role.writes.get(), 1);
 
         runner.role.gateway_request.set(true);

@@ -254,6 +254,33 @@ the invocation completes. `helios_mesh.register_operation(json)`
 registers another operation's descriptor; missing or mismatched operations
 raise `OperationError`. `NodeInfo.identifier` is the node's dotted identifier.
 
+## Leases
+
+A node runs writes for one holder at a time: its lease holder, a USB host or a
+gateway in one boot session. Reads stay open to everyone.
+
+- A write on a free node takes the lease implicitly, saving a LoRa round
+  trip. `node.lease.acquire { duration_ms }` takes it explicitly or changes
+  its duration (60 s by default, 1 s to 10 minutes), `node.lease.release`
+  ends it, and `node.lease` reads the holder and the time left.
+- Every command from the holder renews the lease. Expiry is frozen while any
+  invocation runs, so a long move needs no renewal; the countdown resumes
+  when the node is idle.
+- USB always outranks a gateway: a USB write takes the lease from a gateway
+  holder, never the reverse. A rebooted gateway reclaims its own lease on its
+  next write. Any other write from someone else answers `Leased { holder }`.
+- Every lease end, release included, cancels the work started under it and
+  waits for each operation's cleanup before the node's `finalize` runs. A host
+  that wants long work to finish keeps the lease until it completes.
+
+In Rust, `NodeHandle::acquire_lease(duration)`, `release_lease()`, and
+`lease()` map to these operations. A handle that called an operation releases
+the lease, best effort, when its last clone drops; expiry is the guarantee if
+that release never arrives. In Python, `async with node.lease():` holds the
+lease for a block, with `acquire_lease`, `release_lease`, and `lease_status`
+alongside; a refused write raises `LeasedError`. The CLI waits for each command's
+work to finish before it exits and releases.
+
 ## Device Selection
 
 The CLI uses one command tree. With exactly one node attached over USB, that
@@ -291,7 +318,8 @@ Source builds do not require a published package.
 `pulse_gpio`. Python invocations are native awaitables, so calls on
 independent lanes can run with `asyncio.gather`. `invocation.cancel()` requests cleanup without
 terminating the worker and returns the snapshot cancellation left; await
-`settled()` for the final state. Disconnecting the host does not cancel admitted work.
+`settled()` for the final state. Losing the connection does not cancel admitted
+work; releasing the lease does (see [Leases](#leases)).
 Execution and cleanup failures remain distinct in invocation snapshots.
 
 Universal requests live on the typed handle's `node()` accessor in Rust and
@@ -368,9 +396,9 @@ Radio routing is a gateway-to-leaf star on one channel, not multi-hop relaying.
 Each leaf has its own request sequence at the gateway; duplicate detection uses
 source ID, source boot session, and request ID at the receiving node. Distinct
 physical boards must have distinct six-digit IDs; there is no duplicate-ID
-negotiation. Write binding belongs to each leaf, so adding another leaf does not
-take another leaf's binding. `BoundElsewhere` rejects writes from another gateway;
-reads, including the typed-handle `Describe`, remain open.
+negotiation. Each leaf has its own lease, so adding another leaf does not take
+another leaf's lease. `Leased` rejects writes from another gateway; reads,
+including the typed-handle `Describe`, remain open.
 
 The deterministic firmware harness in `helios-mesh-core/tests/runtime/mesh.rs` drives
 the production gateway dispatcher, coordinator, link, and codec with scheduled
@@ -382,10 +410,9 @@ model RF capture, airtime overlap, signal strength, or board scheduling.
 
 Transport establishes request origin; caller metadata does not establish it.
 Gateway brokerage arriving over radio is rejected before replay and dispatch.
-Ordinary node reads remain open over radio; mutations use the firmware's
-[write binding](../../firmware/helios-mesh-board-feather-rp2040/README.md#radio-write-binding).
-A radio source ID is a transport identity, not a cryptographically authenticated
-principal. USB bypasses this radio write binding.
+Ordinary node reads remain open over radio; writes need the node's
+[lease](#leases). A radio source ID is a transport identity, not a
+cryptographically authenticated principal.
 
 `diagnostics` projects the selected node's live request counters; `events` reads
 its bounded in-memory journal. `record journal.jsonl` follows events into the
@@ -395,7 +422,8 @@ are local to each node; compare intervals and ordering rather than absolute
 timestamps between boards. Capture evidence before rebooting.
 
 `restart` reboots the selected attached node; `--node <id> restart` forwards
-the request and follows radio write-binding admission. `--bootloader` enters
+the request and needs the node's lease like any write; the lease ends,
+cancelling its work, before the node restarts. `--bootloader` enters
 the selected node's USB BOOTSEL mode.
 
 Connection requests include queueing, USB writing and response waiting in their existing deadline.

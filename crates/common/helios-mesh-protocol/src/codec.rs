@@ -197,11 +197,11 @@ mod tests {
     }
 
     #[test]
-    fn bound_elsewhere_framing() {
+    fn leased_framing() {
         let response = ResponseEnvelope {
             version: PROTOCOL_VERSION,
             request_id: crate::node::RequestId(63),
-            response: Response::Error(Error::BoundElsewhere { gateway: NodeId(273_282) }),
+            response: Response::Error(Error::Leased { holder: crate::node::LeaseHolder::Usb }),
         };
         let mut buffer = [0_u8; MAX_FRAME_SIZE];
         let frame_length = encode_response(&response, &mut buffer).unwrap().len();

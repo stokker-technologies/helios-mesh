@@ -223,6 +223,9 @@ operations! {
     Node(node)::Restart = 0x0A, "node.restart", usb: true, mesh: true, write: true;
     Node(node)::Poll = 0x0B, "node.poll", usb: true, mesh: true, write: false;
     Node(node)::Catalog = 0x0D, "node.catalog", usb: true, mesh: true, write: false;
+    Node(node)::ReadLease = 0x0E, "node.lease", usb: true, mesh: true, write: false;
+    Node(node)::AcquireLease = 0x0F, "node.lease.acquire", usb: true, mesh: true, write: true;
+    Node(node)::ReleaseLease = 0x10, "node.lease.release", usb: true, mesh: true, write: false;
     Gateway(gateway)::Nodes = 0x20, "gateway.nodes", usb: true, mesh: false, write: false;
 }
 
@@ -240,6 +243,8 @@ impl Serialize for Response {
             Self::Node(N::RestartScheduled { bootloader }) => tagged(serializer, 0x0A, bootloader),
             Self::Node(N::Polled) => tagged(serializer, 0x0B, &()),
             Self::Node(N::Catalog(body)) => tagged(serializer, 0x0D, body),
+            Self::Node(N::Lease(body)) => tagged(serializer, 0x0E, body),
+            Self::Node(N::LeaseReleased) => tagged(serializer, 0x10, &()),
             Self::Gateway(gateway::Response::Nodes(body)) => tagged(serializer, 0x20, body),
             Self::Operation(payload) => tagged(serializer, RESPONSE_OPERATION, payload),
             Self::Error(error) => tagged(serializer, RESPONSE_ERROR, error),
@@ -260,6 +265,8 @@ tagged_deserialize!(Response, "a response", |id, seq| {
         0x0A => N::RestartScheduled { bootloader: body(&mut seq)? }.into(),
         0x0B => N::Polled.into(),
         0x0D => N::Catalog(body(&mut seq)?).into(),
+        0x0E => N::Lease(body(&mut seq)?).into(),
+        0x10 => N::LeaseReleased.into(),
         0x20 => gateway::Response::Nodes(body(&mut seq)?).into(),
         RESPONSE_OPERATION => Response::Operation(body(&mut seq)?),
         RESPONSE_ERROR => Response::Error(body(&mut seq)?),
@@ -333,7 +340,7 @@ impl Serialize for Error {
             Self::NotFound => tagged(serializer, 0x05, &()),
             Self::Busy => tagged(serializer, 0x06, &()),
             Self::Conflict => tagged(serializer, 0x07, &()),
-            Self::BoundElsewhere { gateway } => tagged(serializer, 0x08, gateway),
+            Self::Leased { holder } => tagged(serializer, 0x08, holder),
             Self::Unavailable => tagged(serializer, 0x09, &()),
             Self::UnsupportedVersion => tagged(serializer, 0x0A, &()),
             Self::DuplicateRequestConflict => tagged(serializer, 0x0B, &()),
@@ -356,7 +363,7 @@ tagged_deserialize!(Error, "an error", |code, seq| {
         0x05 => Error::NotFound,
         0x06 => Error::Busy,
         0x07 => Error::Conflict,
-        0x08 => Error::BoundElsewhere { gateway: body(&mut seq)? },
+        0x08 => Error::Leased { holder: body(&mut seq)? },
         0x09 => Error::Unavailable,
         0x0A => Error::UnsupportedVersion,
         0x0B => Error::DuplicateRequestConflict,
@@ -425,6 +432,9 @@ mod tests {
                 (0x0A, "node.restart"),
                 (0x0B, "node.poll"),
                 (0x0D, "node.catalog"),
+                (0x0E, "node.lease"),
+                (0x0F, "node.lease.acquire"),
+                (0x10, "node.lease.release"),
                 (0x20, "gateway.nodes"),
             ]
         );
@@ -536,8 +546,14 @@ mod tests {
     fn newer_codes_decode_as_unknown() {
         assert_eq!(postcard::from_bytes::<Error>(&[0x60]).unwrap(), Error::Unknown { code: 0x60 });
         assert_eq!(postcard::from_bytes::<EventPayload>(&[0x30, 0x01]).unwrap(), EventPayload::Unknown { kind: 0x30 });
-        let response = Response::Error(Error::BoundElsewhere { gateway: NodeId(5) });
-        assert_eq!(encode(&response), [RESPONSE_ERROR, 0x08, 0x05]);
+        let response = Response::Error(Error::Leased {
+            holder: crate::node::LeaseHolder::Gateway {
+                node: NodeId(5),
+                session: crate::node::SessionId(2),
+            },
+        });
+        // The holder's variant, then its gateway and session.
+        assert_eq!(encode(&response), [RESPONSE_ERROR, 0x08, 0x01, 0x05, 0x02]);
         assert_eq!(postcard::from_bytes::<Response>(&encode(&response)).unwrap(), response);
     }
 

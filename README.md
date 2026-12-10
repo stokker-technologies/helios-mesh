@@ -48,8 +48,13 @@ work, cancellation, and cleanup; your application uses typed handles.
   Every call runs as an invocation on the node. Calls on different lanes run
   in parallel, calls on the same lane queue by priority, and hosts await
   completion or request cancellation. Execution and cleanup failures remain
-  distinct in invocation results; host disconnection does not cancel admitted
-  work.
+  distinct in invocation results.
+
+- **Leases**
+
+  A node runs writes for one host at a time. The first write takes the lease,
+  USB outranks a gateway, and expiry pauses while work runs; releasing the
+  lease cancels its work and runs the node's `finalize`.
 
 - **Motion And GPIO**
 
@@ -90,7 +95,9 @@ mise run dev:cli -- --node <sidecar-id> gpio-pulse 1 1000
 
 The Sidecar times an active-low pulse locally: it drives the pin low for the
 duration, then cleanup releases it to high impedance with a pulled-up high idle.
-Once admitted, the pulse continues if the host disconnects. GPIO 1 is D11 on
+The CLI waits for the pulse to finish, then releases the node's lease, which
+would cancel work still running; a host that loses its connection instead
+leaves the pulse running. GPIO 1 is D11 on
 the built-in Sidecar image; check the
 [hardware and GPIO limits](crates/firmware/helios-mesh-board-feather-rp2040/README.md#hardware-and-gpio-safety)
 before connecting a load.

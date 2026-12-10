@@ -21,12 +21,12 @@ use core::future::Future;
 // Third Party Imports
 
 // Local Imports
-use super::{context::Context, storage::Document};
+use super::{context::Context, lease::LeaseEnd, storage::Document};
 use crate::ui::RoundTripStats;
 use helios_mesh_protocol::{
     contract::{Catalog, Events, Lane, Metadata, Operation, OperationDefinition, Payload, decode_payload, encode_payload},
     error::Error,
-    node::{LaneSet, MAX_LANES},
+    node::{LaneSet, LeaseHolder, MAX_LANES},
     nodes, wire,
 };
 
@@ -127,6 +127,18 @@ pub trait Node: Sized + 'static {
     fn restore(&self, _config: &Self::Config) {}
 
     fn tick(&self) {}
+
+    /// Runs when a caller takes the node's lease, before its first write; an error refuses that write and
+    /// ends the lease at once.
+    fn initialize(&self, _holder: LeaseHolder) -> impl Future<Output = Result<(), Error>> {
+        core::future::ready(Ok(()))
+    }
+
+    /// Runs exactly once after every attempted [`Node::initialize`], however the lease ended, once all the
+    /// work started under it has been cancelled and cleaned up.
+    fn finalize(&self, _end: LeaseEnd) -> impl Future<Output = ()> {
+        core::future::ready(())
+    }
 
     fn status(&self, _out: &mut StatusRows) {}
 }

@@ -20,7 +20,7 @@
 // Third Party Imports
 
 // Local Imports
-use crate::node::{AuxGpioError, AuxGpioId, NodeId};
+use crate::node::{AuxGpioError, AuxGpioId, LeaseHolder};
 
 /* === Constants === */
 
@@ -58,8 +58,9 @@ pub enum Error {
     #[error("{self:?}")]
     Conflict,
 
+    /// A write from a caller that does not hold the node's lease; `holder` does.
     #[error("{self:?}")]
-    BoundElsewhere { gateway: NodeId },
+    Leased { holder: LeaseHolder },
 
     #[error("{self:?}")]
     Unavailable,

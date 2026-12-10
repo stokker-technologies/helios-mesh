@@ -26,7 +26,7 @@ use helios_mesh::testing;
 use helios_mesh_protocol::{
     error::Error as WireError,
     gateway,
-    node::{self, InvocationId, InvocationState, LaneId, NodeDescription, NodeId},
+    node::{self, InvocationId, InvocationState, LaneId, LeaseHolder, LeaseStatus, NodeDescription, NodeId, SessionId},
     wire::Request,
 };
 
@@ -122,10 +122,11 @@ async fn gpio_pulse_admission() {
         ));
     }
     let seen = responder.await.unwrap();
-    // One catalog read, then the three pulses.
-    assert_eq!(seen.len(), 4);
+    // One catalog read, the three pulses, then the release as the handle drops.
+    assert_eq!(seen.len(), 5);
     assert!(seen.iter().all(|request| request.destination == NODE));
-    for (request, expected_ms) in seen[1..].iter().zip([60_000, 1, 1_000]) {
+    assert!(matches!(seen[4].request, Request::Node(node::Request::ReleaseLease(_))));
+    for (request, expected_ms) in seen[1..4].iter().zip([60_000, 1, 1_000]) {
         let pulse = testing::operation_call::<gpio::Pulse>(&request.request, gpio::OPERATIONS).unwrap();
         assert_eq!(pulse.duration_ms, expected_ms);
     }
@@ -209,28 +210,59 @@ async fn mesh_gpio_permissions() {
         ));
     }
     let seen = responder.await.unwrap();
-    // Status, one catalog read and the two GPIO calls that reach the node.
-    assert_eq!(seen.len(), 4);
+    // Status, one catalog read, the two GPIO calls that reach the node, and the release as the handle drops.
+    assert_eq!(seen.len(), 5);
     assert!(seen.iter().all(|request| request.destination == NODE));
 }
 
 #[tokio::test(start_paused = true)]
-async fn bound_elsewhere_identity() {
-    const HOLDER: NodeId = NodeId(273_282);
+async fn leased_identity() {
+    const HOLDER: LeaseHolder = LeaseHolder::Gateway {
+        node: NodeId(273_282),
+        session: SessionId(4),
+    };
     let (connection, device) = testing::connected();
     let responder = testing::respond(device, |request| match request {
         Request::Node(node::Request::Catalog(_)) => testing::catalog(gpio::OPERATIONS),
-        Request::Operation(_) => WireError::BoundElsewhere { gateway: HOLDER }.into(),
+        Request::Operation(_) => WireError::Leased { holder: HOLDER }.into(),
+        Request::Node(node::Request::ReleaseLease(_)) => node::Response::LeaseReleased.into(),
         other => panic!("unexpected request: {other:?}"),
     });
     {
         let node = testing::node(connection, NODE, true);
         assert!(matches!(
             testing::sidecar(node.clone()).set_gpio(AuxGpioId(1), AuxGpioMode::DriveLow).await,
-            Err(Error::BoundElsewhere { gateway: HOLDER })
+            Err(Error::Leased { holder: HOLDER })
         ));
     }
-    responder.await.unwrap();
+    let seen = responder.await.unwrap();
+    // Dropping the last clone of a handle that called an operation releases its lease.
+    assert!(matches!(seen.last().unwrap().request, Request::Node(node::Request::ReleaseLease(_))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn lease_round_trip() {
+    let status = LeaseStatus {
+        holder: Some(LeaseHolder::Usb),
+        duration_ms: 5_000,
+        remaining_ms: 5_000,
+    };
+    let (connection, device) = testing::connected();
+    let responder = testing::respond(device, move |request| match request {
+        Request::Node(node::Request::AcquireLease(_) | node::Request::ReadLease(_)) => node::Response::Lease(status).into(),
+        other => panic!("unexpected request: {other:?}"),
+    });
+    {
+        let node = testing::node(connection, NODE, false);
+        assert_eq!(node.acquire_lease(Some(Duration::from_secs(5))).await.unwrap(), status);
+        assert_eq!(node.lease().await.unwrap(), status);
+        node.release_lease().await.unwrap();
+    }
+    let seen = responder.await.unwrap();
+    // An explicit release leaves nothing for the drop to release.
+    assert_eq!(seen.len(), 3);
+    assert!(matches!(seen[0].request, Request::Node(node::Request::AcquireLease(node::AcquireLease { duration_ms: Some(5_000) }))));
+    assert!(matches!(seen[2].request, Request::Node(node::Request::ReleaseLease(_))));
 }
 
 #[tokio::test(start_paused = true)]
