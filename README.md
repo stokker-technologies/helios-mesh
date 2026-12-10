@@ -11,7 +11,7 @@
 
 [Website](https://github.com/stokker-technologies/helios-mesh) ·
 [Getting Started](#quick-start) ·
-[Tutorials](crates/firmware/helios-mesh-board-feather-rp2040/README.md#authoring-a-node) ·
+[Tutorials](examples/feather/board/README.md#authoring-a-node) ·
 [Examples](#interfaces) ·
 [Documentation](crates/system/helios-mesh/README.md)
 
@@ -73,7 +73,7 @@ work, cancellation, and cleanup; your application uses typed handles.
 
   Declare nodes, their operations, lanes, and attached hardware in Rust, with
   plain traits and no macros. The board validates pin reservations before starting shared buses.
-  See the [firmware guide](crates/firmware/helios-mesh-board-feather-rp2040/README.md#authoring-a-node)
+  See the [firmware guide](examples/feather/board/README.md#authoring-a-node)
   for a complete Sidecar implementation.
 
 ## Interfaces
@@ -99,7 +99,7 @@ The CLI waits for the pulse to finish, then releases the node's lease, which
 would cancel work still running; a host that loses its connection instead
 leaves the pulse running. GPIO 1 is D11 on
 the built-in Sidecar image; check the
-[hardware and GPIO limits](crates/firmware/helios-mesh-board-feather-rp2040/README.md#hardware-and-gpio-safety)
+[hardware and GPIO limits](examples/feather/board/README.md#hardware-and-gpio-safety)
 before connecting a load.
 
 ### Python
@@ -151,7 +151,7 @@ The [Rotator sweep](crates/system/helios-mesh-python/examples/rotator_sweep.py)
 configures and homes both axes, then runs opposed relative moves. The
 [motor tuning example](crates/system/helios-mesh-python/examples/motor_tuning.py)
 explores motion settings. Both control physical hardware; read the
-[motor setup](crates/firmware/helios-mesh-board-feather-rp2040/README.md#motor-setup)
+[motor setup](examples/feather/board/README.md#motor-setup)
 before running them.
 
 ### Rust
@@ -214,7 +214,7 @@ mise run dev:cli -- flash target/package/dev/linux-x86_64/rust/firmware/helios-m
 
 Flash one physical board at a time. An already-running, compatible node can
 be selected with `--device <id>` to restart into its bootloader and flash.
-Read the [flashing guide](crates/firmware/helios-mesh-board-feather-rp2040/README.md#firmware-packages-and-flashing)
+Read the [flashing guide](examples/feather/board/README.md#firmware-packages-and-flashing)
 before updating boards across a protocol change.
 
 ## Quick Start
@@ -255,7 +255,7 @@ for examples and Linux serial permissions.
 
 For a blank board, follow [Firmware](#firmware). Hardware must match the image's
 declared attachments, and RFM95 radios need suitable antennas before power-up.
-The [board guide](crates/firmware/helios-mesh-board-feather-rp2040/README.md)
+The [board guide](examples/feather/board/README.md)
 owns wiring and electrical precautions.
 
 For contributor setup, task outputs, and validation, see [CONTRIBUTING.md](CONTRIBUTING.md).

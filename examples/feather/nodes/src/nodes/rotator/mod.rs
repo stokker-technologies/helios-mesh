@@ -33,8 +33,8 @@ use embassy_time::{Duration, Instant, with_timeout};
 use helios_mesh::BootReport;
 
 // Local Imports
-use helios_mesh::motor;
 use helios_mesh::{Context, Diagnostics, InvocationId, JournalEvent, Lane, LaneId, LaneSet, Metadata, Node, RequestError as Error, motion};
+use helios_mesh_drivers::motor;
 
 /* === Constants === */
 

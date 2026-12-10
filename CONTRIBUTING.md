@@ -85,7 +85,7 @@ Run targeted tasks locally; hosted CI and Nightly provide full validation on Lin
 Compile and test tasks may run concurrently; the workstation's global configuration owns any compiler cache, and each checkout retains its own `target/`. No workstation build lock is held.
 
 - [Host Contracts](crates/system/helios-mesh/README.md) — discovery, typed Rust/Python APIs, transport, and operation ownership.
-- [Board And Firmware Guide](crates/firmware/helios-mesh-board-feather-rp2040/README.md) — wiring, safety, node authoring, and field diagnostics.
+- [Board And Firmware Guide](examples/feather/board/README.md) — wiring, safety, node authoring, and field diagnostics.
 - [Python Examples](crates/system/helios-mesh-python/examples/) — Rotator sweep and tuning workflows.
 - [Public Rust Facade](crates/system/helios-mesh/src/lib.rs) — the host and firmware API exports.
 - [Wire Contract](crates/common/helios-mesh-protocol/src/lib.rs) — the shared versioned protocol.

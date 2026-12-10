@@ -23,7 +23,8 @@ mod operations;
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
 
 // Local Imports
-use helios_mesh::{AuxGpioId, AuxiliaryPin, Board, Lane, LaneId, LaneSet, Metadata, Node, RequestError, gpio};
+use helios_mesh::{AuxGpioId, Lane, LaneId, LaneSet, Metadata, Node, RequestError, gpio};
+use helios_mesh_board_feather_rp2040::{AuxiliaryPin, Board};
 
 /* === Constants === */
 

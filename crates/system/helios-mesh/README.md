@@ -17,11 +17,14 @@ use the default features.
 | --- | --- |
 | `helios-mesh-protocol` | Shared wire types, the operation and event contract, request and response catalogs |
 | `helios_mesh` | Public types, USB discovery, typed handles, firmware authoring exports |
-| `helios-mesh-core` | Shared dispatcher, invocations and lanes, storage, mesh, diagnostics, UI projection |
-| `helios-mesh-board-feather-rp2040` | Validated wiring and exclusive board resource grants |
-| `helios-mesh-drivers` | Peripheral drivers and motor timing residents |
-| `helios-mesh-nodes` | Node definitions, operation handlers, lanes, hardware declarations, firmware entry points |
-| `helios-mesh-cli`, `helios-mesh-python` | Thin adapters over `helios_mesh` |
+| `helios-mesh-core` | Node runtime: invocations and lanes, leases, storage, link manager, diagnostics, UI projection, `Firmware` entry |
+| `helios-mesh-build` | Build-script helper that links RP2040 firmware binaries |
+| `helios-mesh-cli`, `helios-mesh-python` | Thin adapters over `helios_mesh`; the CLI also builds and flashes firmware |
+
+Boards, peripherals, drivers, and nodes belong to the consumer. The in-repo
+consumer is [`examples/feather`](../../../examples/feather/README.md): the
+Feather RP2040 RFM95 board, its wings and drivers, and the gateway, rotator,
+and sidecar nodes. It uses only the library crates above.
 
 ## Identity, Nodes, And Operations
 
@@ -60,8 +63,8 @@ The Rust catalog locations are:
 | Runtime requests and responses | `helios-mesh-protocol/src/wire/mod.rs` | `node.rs`, `gateway.rs` |
 | Operation and event contract | `helios-mesh-protocol/src/contract.rs` | `wire/motion/mod.rs`, `wire/gpio.rs` |
 | Runtime operation identifiers | `helios-mesh-protocol/src/wire/operation.rs` | One table row per runtime operation |
-| Node operation handlers | `helios-mesh-nodes/src/nodes/<node>/operations/mod.rs` | One file per operation |
-| FeatherWings | `helios-mesh-board-feather-rp2040/src/wings/mod.rs` | Wing-specific wiring files |
+| Node operation handlers | `examples/feather/nodes/src/nodes/<node>/operations/mod.rs` | One file per operation |
+| FeatherWings | `examples/feather/board/src/wings/mod.rs` | Wing-specific wiring files |
 
 ### Operations And Invocations
 

@@ -334,10 +334,10 @@ invocation record. Firmware authors depend on `helios_mesh` with
 The Sidecar holds one lock per GPIO and declares one lane per GPIO:
 
 ```rust
---8<-- "crates/firmware/helios-mesh-nodes/src/nodes/sidecar/mod.rs"
+--8<-- "examples/feather/nodes/src/nodes/sidecar/mod.rs"
 ```
 
-Its composition root, `crates/firmware/helios-mesh-nodes/src/bin/sidecar.rs`, declares OLED
+Its composition root, `examples/feather/nodes/src/bin/sidecar.rs`, declares OLED
 wiring and two auxiliary pins, validates that plan, starts the board, initializes
 Sidecar with the pins the board granted, and starts the shared runtime residents.
 A pin the board did not grant stays `None`, and calls on it answer
@@ -379,7 +379,7 @@ time, in priority order and then arrival order.
 One file per operation lives in the node's `operations/` module:
 
 ```rust
---8<-- "crates/firmware/helios-mesh-nodes/src/nodes/sidecar/operations/pulse.rs"
+--8<-- "examples/feather/nodes/src/nodes/sidecar/operations/pulse.rs"
 ```
 
 `lanes(&request)` runs at admission and names the lanes the call holds;
@@ -449,7 +449,7 @@ See [Request Pipeline](#request-pipeline) for ordering.
    that differ from the defaults (`USB`, `MESH`, `WRITE`, `PRIORITY`,
    `TIMEOUT`). Its key and fingerprint derive at compile time.
 2. Add the node implementation, its `operations/` module with one
-   `Handle<O>` file per operation, under `helios-mesh-nodes/src/nodes/`. Set
+   `Handle<O>` file per operation, under `examples/feather/nodes/src/nodes/`. Set
    `METADATA` to a new dotted identifier, list its operations in `Operations`,
    and declare its `LANES`. Hold its hardware as normal Rust fields behind
    locks.
@@ -529,7 +529,7 @@ command from the holder renews it, and it expires after 60 s of silence by
 default. Expiry is frozen while any invocation runs. USB takes the lease from a
 gateway, never the reverse; a rebooted gateway reclaims its own lease on its
 next write; any other write answers `Leased { holder }`. See the host
-[lease contract](../../system/helios-mesh/README.md#leases) for the operations.
+[lease contract](../../../crates/system/helios-mesh/README.md#leases) for the operations.
 
 A lease is the node's activation, as in Harmos. `Node::initialize(holder)` runs
 when a caller takes the lease, before its first write runs; an error refuses
@@ -645,7 +645,7 @@ Rotator places both stepper timing residents and the MotorWing bus resident on
 core 1. A stepper computes deadlines and issues driver commands; the wing resident
 can combine pending I2C writes while preserving each axis's step accounting.
 Core 0 remains responsible for transport and invocation orchestration. Core affinity is
-explicit in `crates/firmware/helios-mesh-nodes/src/bin/rotator.rs`.
+explicit in `examples/feather/nodes/src/bin/rotator.rs`.
 
 A call waiting for a timer or driver completion yields to Embassy. Blocking work
 still blocks its executor and must be kept out of operation handlers. Interrupt

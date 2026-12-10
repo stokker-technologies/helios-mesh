@@ -25,20 +25,13 @@ host = [
   "dep:tracing",
 ]
 testing = ["host"]
-firmware = [
-  "dep:helios-mesh-core",
-  "dep:helios-mesh-drivers",
-  "dep:helios-mesh-board-feather-rp2040",
-  "dep:embassy-executor",
-  "dep:static_cell",
-]
+firmware = ["dep:helios-mesh-core"]
 
 # === Dependencies === #
 
 [dependencies]
 # Local
 helios-mesh-core = { workspace = true, optional = true }
-helios-mesh-drivers = { workspace = true, optional = true }
 helios-mesh-protocol = { workspace = true }
 
 # Git
@@ -118,7 +111,6 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(target_arch = "arm")'.dependencies]
 # Local
-helios-mesh-board-feather-rp2040 = { workspace = true, optional = true }
 
 # Git
 
@@ -137,10 +129,8 @@ helios-mesh-board-feather-rp2040 = { workspace = true, optional = true }
 # Parsing
 
 # Concurrency
-static_cell = { workspace = true, optional = true }
 
 # Async
-embassy-executor = { workspace = true, optional = true }
 
 # Networking
 

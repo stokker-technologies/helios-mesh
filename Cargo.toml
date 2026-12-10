@@ -9,9 +9,9 @@ members = [
   "crates/system/helios-mesh-cli",
   "crates/system/helios-mesh-python",
   "crates/firmware/helios-mesh-core",
-  "crates/firmware/helios-mesh-drivers",
-  "crates/firmware/helios-mesh-board-feather-rp2040",
-  "crates/firmware/helios-mesh-nodes",
+  "examples/feather/board",
+  "examples/feather/drivers",
+  "examples/feather/nodes",
 ]
 default-members = [
   "crates/common/helios-mesh-protocol",
@@ -21,7 +21,7 @@ default-members = [
   "crates/system/helios-mesh-cli",
   "crates/system/helios-mesh-python",
   "crates/firmware/helios-mesh-core",
-  "crates/firmware/helios-mesh-drivers",
+  "examples/feather/drivers",
 ]
 
 # === Workspace Package === #
@@ -38,9 +38,9 @@ repository = "https://github.com/stokker-technologies/helios-mesh"
 # Local
 helios-mesh = { path = "crates/system/helios-mesh", default-features = false, version = "0.1.0" }
 helios-mesh-build = { path = "crates/system/helios-mesh-build", version = "0.1.0" }
-helios-mesh-board-feather-rp2040 = { path = "crates/firmware/helios-mesh-board-feather-rp2040", version = "0.1.0" }
+helios-mesh-board-feather-rp2040 = { path = "examples/feather/board", version = "0.1.0" }
 helios-mesh-core = { path = "crates/firmware/helios-mesh-core", version = "0.1.0" }
-helios-mesh-drivers = { path = "crates/firmware/helios-mesh-drivers", version = "0.1.0" }
+helios-mesh-drivers = { path = "examples/feather/drivers", version = "0.1.0" }
 helios-mesh-protocol = { path = "crates/common/helios-mesh-protocol", version = "0.1.0" }
 
 # Git
