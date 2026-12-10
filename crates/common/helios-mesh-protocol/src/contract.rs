@@ -26,7 +26,7 @@
 /* === Imports === */
 
 // Standard Library Imports
-use core::fmt;
+use core::{fmt, time::Duration};
 
 // Third Party Imports
 use postcard_schema::{
@@ -36,7 +36,7 @@ use postcard_schema::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 
 // Local Imports
-use crate::{error::Error, node::MAX_CHANNELS};
+use crate::error::Error;
 
 /* === Constants === */
 
@@ -112,8 +112,8 @@ pub struct OperationDefinition {
     /// Lower numbers are more important; `0` is reserved for the runtime.
     pub priority: u8,
 
-    /// The most invocations one call starts, so a gateway reserves tracking capacity before forwarding it.
-    pub invocations: u8,
+    /// The runtime cancels an invocation of this operation that runs longer.
+    pub timeout: Option<Duration>,
 }
 
 /// One event as a node emits it: its metadata, key and fingerprint.
@@ -138,8 +138,12 @@ pub struct Fingerprint(pub u32);
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct Admission {
     pub priority: u8,
+}
 
-    pub invocations: u8,
+/// A serial lane a node declares: invocations holding it run one at a time, while different lanes run in parallel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Lane {
+    pub metadata: Metadata,
 }
 
 /// One catalog entry: an operation or event as a node reports it.
@@ -226,11 +230,12 @@ pub trait Operation: 'static {
     /// Whether it changes node state.
     const WRITE: bool = false;
 
-    /// Lower numbers are more important; gateways schedule below [`URGENT_PRIORITY`] ahead of other traffic.
+    /// Lower numbers are more important; it orders gateway forwarding and lane admission, and gateways schedule
+    /// below [`URGENT_PRIORITY`] ahead of other traffic.
     const PRIORITY: u8 = DEFAULT_PRIORITY;
 
-    /// The most invocations one call starts; such an operation responds with `Accepted`.
-    const INVOCATIONS: u8 = 0;
+    /// The runtime cancels an invocation that runs longer, then runs its cleanup.
+    const TIMEOUT: Option<Duration> = None;
 
     /// Derived from the items above; a malformed declaration fails the build wherever this is evaluated.
     const DEFINITION: OperationDefinition = OperationDefinition::of::<Self>();
@@ -286,9 +291,18 @@ impl OperationDefinition {
         );
         assert!(O::USB || O::MESH, "an operation is callable over USB, the mesh, or both");
         assert!(O::PRIORITY > 0, "priority 0 is reserved for the runtime");
-        assert!(O::INVOCATIONS as usize <= MAX_CHANNELS, "an operation starts at most one invocation per channel");
+        let timeout = match O::TIMEOUT {
+            Some(timeout) => {
+                assert!(timeout.as_millis() > 0 && timeout.as_millis() <= u32::MAX as u128, "a timeout is 1 ms to 49 days");
+                #[expect(clippy::cast_possible_truncation, reason = "asserted to fit just above")]
+                let millis = timeout.as_millis() as u32;
+                millis
+            }
+            None => 0,
+        };
         let mut hash = hash_str(FNV_OFFSET, identifier);
-        hash = fnv(hash, &[O::USB as u8, O::MESH as u8, O::WRITE as u8, O::PRIORITY, O::INVOCATIONS]);
+        hash = fnv(hash, &[O::USB as u8, O::MESH as u8, O::WRITE as u8, O::PRIORITY]);
+        hash = fnv(hash, &timeout.to_le_bytes());
         hash = hash_type(hash, <O::Request as Schema>::SCHEMA);
         hash = hash_type(hash, <O::Response as Schema>::SCHEMA);
         Self {
@@ -299,16 +313,13 @@ impl OperationDefinition {
             mesh: O::MESH,
             write: O::WRITE,
             priority: O::PRIORITY,
-            invocations: O::INVOCATIONS,
+            timeout: O::TIMEOUT,
         }
     }
 
     #[must_use]
     pub const fn admission(&self) -> Admission {
-        Admission {
-            priority: self.priority,
-            invocations: self.invocations,
-        }
+        Admission { priority: self.priority }
     }
 
     #[must_use]
@@ -367,18 +378,26 @@ impl Admission {
     pub const fn is_urgent(self) -> bool {
         self.priority < URGENT_PRIORITY
     }
-
-    #[must_use]
-    pub const fn invocations(self) -> usize {
-        self.invocations as usize
-    }
 }
 
 impl Default for Admission {
     fn default() -> Self {
+        Self { priority: DEFAULT_PRIORITY }
+    }
+}
+
+impl Lane {
+    #[must_use]
+    pub const fn new(identifier: &'static str, label: &'static str) -> Self {
         Self {
-            priority: DEFAULT_PRIORITY,
-            invocations: 0,
+            metadata: Metadata::new(identifier, label),
+        }
+    }
+
+    #[must_use]
+    pub const fn description(self, description: &'static str) -> Self {
+        Self {
+            metadata: self.metadata.description(description),
         }
     }
 }
@@ -719,14 +738,14 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use crate::{motion, node::Accepted};
+    use crate::motion;
 
     struct Probe;
 
     impl Operation for Probe {
         type Request = u8;
 
-        type Response = Accepted;
+        type Response = ();
 
         const METADATA: Metadata = Metadata::new("acme.probe.run", "Run probe");
 
@@ -734,7 +753,7 @@ mod tests {
 
         const PRIORITY: u8 = 16;
 
-        const INVOCATIONS: u8 = 1;
+        const TIMEOUT: Option<Duration> = Some(Duration::from_secs(2));
     }
 
     #[test]
@@ -762,7 +781,8 @@ mod tests {
     fn definitions_carry_rules() {
         let definition = Probe::DEFINITION;
         assert_eq!(definition.key, Key::of("acme.probe.run"));
-        assert_eq!(definition.admission(), Admission { priority: 16, invocations: 1 });
+        assert_eq!(definition.admission(), Admission { priority: 16 });
+        assert_eq!(definition.timeout, Some(Duration::from_secs(2)));
         assert!(definition.admission().is_urgent() && definition.write && definition.usb && definition.mesh);
         assert!(!motion::MoveTo::DEFINITION.admission().is_urgent());
         assert!(motion::Stop::DEFINITION.admission().is_urgent());
@@ -802,15 +822,12 @@ mod tests {
 
     #[test]
     fn calls_carry_check() {
-        let call = OperationCall::new::<motion::Stop>(0x53, &motion::Stop { channel: crate::node::ChannelId(2) }).unwrap();
+        let call = OperationCall::new::<motion::Stop>(0x53, &motion::Stop { lane: crate::node::LaneId(2) }).unwrap();
         assert_eq!(call.operation, 0x53);
         assert_eq!(call.check, motion::Stop::DEFINITION.fingerprint.check());
         assert!(call.admission.is_urgent());
         assert_eq!(call.payload.as_slice(), [2]);
-        assert_eq!(
-            OperationCall::new::<motion::Stop>(0x3F, &motion::Stop { channel: crate::node::ChannelId(2) }),
-            Err(Error::UnknownOperation)
-        );
+        assert_eq!(OperationCall::new::<motion::Stop>(0x3F, &motion::Stop { lane: crate::node::LaneId(2) }), Err(Error::UnknownOperation));
         assert_eq!(decode_payload::<motion::Stop>(&[2, 0]), Err(Error::InvalidInput));
     }
 }

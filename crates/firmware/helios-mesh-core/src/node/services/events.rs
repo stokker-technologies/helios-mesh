@@ -103,7 +103,7 @@ impl<const N: usize> Default for Events<N> {
 #[cfg(test)]
 mod tests {
     use helios_mesh_protocol::{
-        node::{ChannelId, InvocationId, InvocationState},
+        node::{InvocationId, InvocationState},
         wire::InvocationEvent,
     };
 
@@ -116,7 +116,6 @@ mod tests {
     fn payload(invocation: u32) -> EventPayload {
         EventPayload::Invocation(InvocationEvent {
             invocation: InvocationId(invocation),
-            channel: ChannelId(1),
             state: InvocationState::Stopped,
         })
     }
@@ -179,7 +178,6 @@ mod tests {
                 PEER,
                 EventPayload::Invocation(InvocationEvent {
                     invocation: InvocationId(3),
-                    channel: ChannelId(1),
                     state: InvocationState::Failed,
                 }),
             )

@@ -7,7 +7,7 @@
  * ***
  */
 
-// `helios.motion.set_home`: homes one configured channel.
+// `helios.motion.set_home`: homes one configured axis, holding its lane until the motor reports it homed.
 
 /* === Modules === */
 
@@ -16,13 +16,13 @@
 /* === Imports === */
 
 // Standard Library Imports
-use core::future::{Future, ready};
 
 // Third Party Imports
+use embassy_time::Duration;
 
 // Local Imports
-use super::super::{Rotator, jobs::Home};
-use helios_mesh::{Accepted, Context, Handle, RequestError as Error, motion};
+use super::super::Rotator;
+use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 
@@ -39,19 +39,22 @@ use helios_mesh::{Accepted, Context, Handle, RequestError as Error, motion};
 /* === Implementations === */
 
 impl Handle<motion::SetHome> for Rotator {
-    fn call(&mut self, _cx: &mut Context<'_, Self>, request: motion::SetHome) -> impl Future<Output = Result<Accepted, Error>> {
-        ready(self.home(request.channel))
+    fn lanes(&self, request: &motion::SetHome) -> Result<LaneSet, Error> {
+        self.lane(request.lane)
     }
-}
 
-impl Rotator {
-    fn home(&self, channel: helios_mesh::ChannelId) -> Result<Accepted, Error> {
-        let index = self.index(channel)?;
-        if self.channel(index).try_resources()?.configuration.is_none() {
-            return Err(Error::Conflict);
+    async fn call(&self, cx: &Context<'_, Self>, request: motion::SetHome) -> Result<(), Error> {
+        let mut axis = self.axis(request.lane)?.lock().await;
+        if axis.faulted {
+            return Err(Error::Unavailable);
         }
-        let invocation = self.channel(index).submit(Home { active: false })?;
-        Ok(Accepted::one(channel, invocation.id()))
+        axis.configuration.ok_or(Error::Conflict)?;
+        let invocation = cx.invocation();
+        axis.run(cx.diagnostics(), invocation, Duration::from_secs(30), |motor| motor.try_set_home(invocation).map_err(|_| ())).await
+    }
+
+    async fn cleanup(&self, cx: &Context<'_, Self>) -> Result<(), Error> {
+        self.cleanup_axes(cx).await
     }
 }
 

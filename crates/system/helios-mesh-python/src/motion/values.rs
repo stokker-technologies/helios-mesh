@@ -21,7 +21,7 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use crate::node::PyChannelId;
+use crate::node::PyLaneId;
 use helios_mesh::motion::{Delta, Description, Kind, Target, Timing};
 
 /* === Constants === */
@@ -208,8 +208,8 @@ impl PyDelta {
 #[pymethods]
 impl PyDescription {
     #[getter]
-    const fn channel(&self) -> PyChannelId {
-        PyChannelId::wrap(self.inner.channel)
+    const fn lane(&self) -> PyLaneId {
+        PyLaneId::wrap(self.inner.lane)
     }
 
     #[getter]

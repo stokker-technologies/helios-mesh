@@ -92,7 +92,7 @@ async fn main(spawner: Spawner) {
     };
     let display = defmt::unwrap!(composition::Display::bring_up(&mut board, &mut boot).await);
     let boot = boot.seal();
-    let sidecar = Sidecar::initialize(&mut board, spawner);
+    let sidecar = Sidecar::initialize(&mut board);
     let (node, handle) = NODE.init(node::Runtime::compose(board.identity, board.flash, board.platform, boot, sidecar)).split();
 
     info!("sidecar ready id={}", node_id.0);

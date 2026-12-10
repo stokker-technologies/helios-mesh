@@ -28,7 +28,7 @@ pub(crate) use enums::{
     PyAuxGpioAccess, PyAuxGpioError, PyAuxGpioMode, PyBootloader, PyInvocationState, PySatelliteName, PySatelliteState,
 };
 pub(crate) use handles::{PyInvocation, PyNodeHandle};
-pub(crate) use identity::{PyAuxGpioId, PyChannelId, PyInvocationId, PyNodeId};
+pub(crate) use identity::{PyAuxGpioId, PyInvocationId, PyLaneId, PyNodeId};
 pub(crate) use journal::{PyJournalEntry, PyJournalEvent, PyJournalPage};
 pub(crate) use selection::PyDeviceSelector;
 pub(crate) use status::{PyInvocationSnapshot, PyNodeStatus, PySatelliteReport};
@@ -42,14 +42,14 @@ use pyo3::prelude::*;
 
 // Local Imports
 use crate::{ClassAdder, add_class};
-use helios_mesh::node::{AUX_GPIO_COUNT, JOURNAL_PAGE_SIZE, MAX_CHANNELS, MAX_SATELLITES};
+use helios_mesh::node::{AUX_GPIO_COUNT, JOURNAL_PAGE_SIZE, MAX_LANES, MAX_SATELLITES};
 
 /* === Constants === */
 
 const CLASSES: &[ClassAdder] = &[
     add_class::<PyDeviceSelector>,
     add_class::<PyNodeId>,
-    add_class::<PyChannelId>,
+    add_class::<PyLaneId>,
     add_class::<PyInvocationId>,
     add_class::<PyAuxGpioAccess>,
     add_class::<PyAuxGpioError>,
@@ -96,7 +96,7 @@ pub(crate) fn node(module: &Bound<'_, PyModule>) -> PyResult<()> {
     }
     module.add("AUX_GPIO_COUNT", AUX_GPIO_COUNT)?;
     module.add("JOURNAL_PAGE_SIZE", JOURNAL_PAGE_SIZE)?;
-    module.add("MAX_CHANNELS", MAX_CHANNELS)?;
+    module.add("MAX_LANES", MAX_LANES)?;
     module.add("MAX_SATELLITES", MAX_SATELLITES)
 }
 

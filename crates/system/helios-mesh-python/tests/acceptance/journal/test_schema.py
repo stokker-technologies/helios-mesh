@@ -65,7 +65,7 @@ def test_i2c_baud_neighbor() -> None:
     assert event.spklen == 11
     assert event.peer is None
     assert event.request_id is None
-    assert event.channel is None
+    assert event.lane is None
     assert event.invocation is None
     assert event.requested is None
     assert event.actual is None

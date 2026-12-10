@@ -246,7 +246,12 @@ mod tests {
         let response = ResponseEnvelope {
             version: PROTOCOL_VERSION,
             request_id: request.request_id,
-            response: Response::operation(&crate::node::Accepted::one(crate::node::ChannelId(2), crate::node::InvocationId(1))),
+            response: crate::node::InvocationSnapshot::active(
+                crate::node::InvocationId(1),
+                0x41,
+                crate::node::LaneSet::one(crate::node::LaneId(2)),
+            )
+            .into(),
         };
         let length = encode_response(&response, &mut buffer).unwrap().len();
         let decoded = decode_response(&mut buffer[..length]).unwrap();

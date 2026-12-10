@@ -7,7 +7,7 @@
  * ***
  */
 
-// `helios.motion.move_to`: turns one channel to an absolute heading.
+// `helios.motion.move_to`: turns one axis to an absolute heading, holding its lane until the motor settles.
 
 /* === Modules === */
 
@@ -16,14 +16,12 @@
 /* === Imports === */
 
 // Standard Library Imports
-use core::future::{Future, ready};
 
 // Third Party Imports
-use embassy_time::{Duration, Instant};
 
 // Local Imports
 use super::super::{Requested, Rotator};
-use helios_mesh::{Accepted, Context, Handle, RequestError as Error, motion};
+use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 
@@ -40,17 +38,19 @@ use helios_mesh::{Accepted, Context, Handle, RequestError as Error, motion};
 /* === Implementations === */
 
 impl Handle<motion::MoveTo> for Rotator {
-    fn call(&mut self, cx: &mut Context<'_, Self>, request: motion::MoveTo) -> impl Future<Output = Result<Accepted, Error>> {
+    fn lanes(&self, request: &motion::MoveTo) -> Result<LaneSet, Error> {
+        self.lane(request.lane)
+    }
+
+    async fn call(&self, cx: &Context<'_, Self>, request: motion::MoveTo) -> Result<(), Error> {
         let motion::Target::Rotational { microdegrees } = request.target else {
-            return ready(Err(Error::Unsupported));
+            return Err(Error::Unsupported);
         };
-        ready(self.submit_turn(
-            cx,
-            request.channel,
-            Requested::Absolute(microdegrees),
-            request.settings,
-            Instant::now() + Duration::from_millis(20),
-        ))
+        self.turn(cx, request.lane, Requested::Absolute(microdegrees), request.settings).await
+    }
+
+    async fn cleanup(&self, cx: &Context<'_, Self>) -> Result<(), Error> {
+        self.cleanup_axes(cx).await
     }
 }
 

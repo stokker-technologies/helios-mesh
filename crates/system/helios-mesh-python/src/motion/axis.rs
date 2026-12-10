@@ -22,8 +22,8 @@ use pyo3::prelude::*;
 
 // Local Imports
 use super::PyDescription;
-use crate::node::PyChannelId;
 use crate::node::PyInvocation;
+use crate::node::PyLaneId;
 use crate::runtime::awaitable;
 
 /* === Constants === */
@@ -55,8 +55,8 @@ impl PyAxis {
 #[pymethods]
 impl PyAxis {
     #[getter]
-    fn id(&self) -> PyChannelId {
-        PyChannelId::wrap(self.inner.id())
+    fn id(&self) -> PyLaneId {
+        PyLaneId::wrap(self.inner.id())
     }
 
     #[getter]
@@ -111,7 +111,7 @@ impl PyAxis {
     }
 
     fn __repr__(&self) -> String {
-        format!("Axis(id=ChannelId({}))", self.inner.id().0)
+        format!("Axis(id=LaneId({}))", self.inner.id().0)
     }
 }
 

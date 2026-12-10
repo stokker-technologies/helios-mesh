@@ -22,14 +22,13 @@ from helios_mesh.motion import Target, Timing
 __all__ = [
     "AUX_GPIO_COUNT",
     "JOURNAL_PAGE_SIZE",
-    "MAX_CHANNELS",
+    "MAX_LANES",
     "MAX_SATELLITES",
     "AuxGpioAccess",
     "AuxGpioError",
     "AuxGpioId",
     "AuxGpioMode",
     "Bootloader",
-    "ChannelId",
     "DeviceSelector",
     "FirmwareVersion",
     "Invocation",
@@ -40,6 +39,7 @@ __all__ = [
     "JournalEvent",
     "JournalPage",
     "JournalSummary",
+    "LaneId",
     "NodeDescription",
     "NodeDiagnostics",
     "NodeHandle",
@@ -58,7 +58,7 @@ AUX_GPIO_COUNT: int
 
 JOURNAL_PAGE_SIZE: int
 
-MAX_CHANNELS: int
+MAX_LANES: int
 
 MAX_SATELLITES: int
 
@@ -79,8 +79,8 @@ class NodeId:
     def __hash__(self) -> int: ...
 
 @final
-class ChannelId:
-    def __new__(cls, value: int) -> ChannelId: ...
+class LaneId:
+    def __new__(cls, value: int) -> LaneId: ...
     @property
     def value(self) -> int: ...
     def __int__(self) -> int: ...
@@ -257,7 +257,11 @@ class InvocationSnapshot:
     @property
     def id(self) -> InvocationId: ...
     @property
-    def channel(self) -> ChannelId: ...
+    def operation(self) -> int: ...
+    @property
+    def lanes(self) -> list[LaneId]: ...
+    @property
+    def response(self) -> bytes | None: ...
     @property
     def state(self) -> InvocationState: ...
     def __repr__(self) -> str: ...
@@ -307,7 +311,7 @@ class JournalEvent:
     @property
     def request_id(self) -> int | None: ...
     @property
-    def channel(self) -> ChannelId | None: ...
+    def lane(self) -> LaneId | None: ...
     @property
     def invocation(self) -> InvocationId | None: ...
     @property

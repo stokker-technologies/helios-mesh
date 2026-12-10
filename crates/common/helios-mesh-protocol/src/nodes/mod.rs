@@ -29,7 +29,7 @@ pub const MAX_NODE_IDENTIFIER: usize = 24;
 /// The gateway binary: a USB coordinator that forwards operations to mesh nodes.
 pub const GATEWAY: &str = "helios.gateway";
 
-/// The rotator binary: two rotational channels served by the `helios.motion` operations.
+/// The rotator binary: two rotational axes, one lane each, served by the `helios.motion` operations.
 pub const ROTATOR: &str = "helios.rotator";
 
 /// The sidecar binary: the `helios.gpio` operations only.

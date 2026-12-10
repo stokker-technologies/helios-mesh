@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 // Local Imports
 use crate::{
     contract::{self, Metadata, Operation, OperationDefinition},
-    node::{Accepted, ChannelId, InvocationId, MAX_CHANNELS},
+    node::{InvocationId, LaneId, MAX_LANES},
 };
 
 /* === Constants === */
@@ -55,7 +55,7 @@ pub struct Settings {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Description {
-    pub channel: ChannelId,
+    pub lane: LaneId,
 
     pub kind: Kind,
 
@@ -66,12 +66,12 @@ pub struct Description {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Configuration {
-    pub steppers: heapless::Vec<StepperConfiguration, MAX_CHANNELS>,
+    pub steppers: heapless::Vec<StepperConfiguration, MAX_LANES>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MoveTo {
-    pub channel: ChannelId,
+    pub lane: LaneId,
 
     pub target: Target,
 
@@ -80,7 +80,7 @@ pub struct MoveTo {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MoveRelative {
-    pub channel: ChannelId,
+    pub lane: LaneId,
 
     pub delta: Delta,
 
@@ -89,17 +89,17 @@ pub struct MoveRelative {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct MoveTogether {
-    pub moves: heapless::Vec<MoveTo, MAX_CHANNELS>,
+    pub moves: heapless::Vec<MoveTo, MAX_LANES>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Stop {
-    pub channel: ChannelId,
+    pub lane: LaneId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct SetHome {
-    pub channel: ChannelId,
+    pub lane: LaneId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -164,13 +164,13 @@ pub enum Response {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Event {
-    Homed { channel: ChannelId, invocation: InvocationId },
+    Homed { lane: LaneId, invocation: InvocationId },
 
-    PositionReached { channel: ChannelId, invocation: InvocationId, requested: Target, actual: Target, timing: Timing },
+    PositionReached { lane: LaneId, invocation: InvocationId, requested: Target, actual: Target, timing: Timing },
 
-    Stopped { channel: ChannelId, invocation: InvocationId },
+    Stopped { lane: LaneId, invocation: InvocationId },
 
-    Failed { channel: ChannelId, invocation: InvocationId },
+    Failed { lane: LaneId, invocation: InvocationId },
 }
 
 /* === Traits === */
@@ -180,65 +180,54 @@ pub enum Event {
 impl Operation for MoveTo {
     type Request = Self;
 
-    type Response = Accepted;
+    type Response = ();
 
-    const METADATA: Metadata = Metadata::new("helios.motion.move_to", "Move to").description("Moves one channel to an absolute target.");
+    const METADATA: Metadata = Metadata::new("helios.motion.move_to", "Move to").description("Moves one lane to an absolute target.");
 
     const WRITE: bool = true;
-
-    const INVOCATIONS: u8 = 1;
 }
 
 impl Operation for MoveRelative {
     type Request = Self;
 
-    type Response = Accepted;
+    type Response = ();
 
-    const METADATA: Metadata = Metadata::new("helios.motion.move_relative", "Move relative").description("Moves one channel by a delta.");
+    const METADATA: Metadata = Metadata::new("helios.motion.move_relative", "Move relative").description("Moves one lane by a delta.");
 
     const WRITE: bool = true;
-
-    const INVOCATIONS: u8 = 1;
 }
 
 impl Operation for MoveTogether {
     type Request = Self;
 
-    type Response = Accepted;
+    type Response = ();
 
     const METADATA: Metadata =
-        Metadata::new("helios.motion.move_together", "Move together").description("Starts absolute moves on several channels at once.");
+        Metadata::new("helios.motion.move_together", "Move together").description("Starts absolute moves on several lanes at once.");
 
     const WRITE: bool = true;
-
-    #[expect(clippy::cast_possible_truncation, reason = "MAX_CHANNELS is a small constant")]
-    const INVOCATIONS: u8 = MAX_CHANNELS as u8;
 }
 
 impl Operation for Stop {
     type Request = Self;
 
-    type Response = Accepted;
+    type Response = ();
 
-    const METADATA: Metadata = Metadata::new("helios.motion.stop", "Stop").description("Cancels a channel's motion and stops it.");
+    const METADATA: Metadata = Metadata::new("helios.motion.stop", "Stop").description("Cancels a lane's motion and stops it.");
 
     const WRITE: bool = true;
 
     const PRIORITY: u8 = STOP_PRIORITY;
-
-    const INVOCATIONS: u8 = 1;
 }
 
 impl Operation for SetHome {
     type Request = Self;
 
-    type Response = Accepted;
+    type Response = ();
 
-    const METADATA: Metadata = Metadata::new("helios.motion.set_home", "Set home").description("Homes a channel at its current position.");
+    const METADATA: Metadata = Metadata::new("helios.motion.set_home", "Set home").description("Homes a lane at its current position.");
 
     const WRITE: bool = true;
-
-    const INVOCATIONS: u8 = 1;
 }
 
 impl Operation for Configure {
@@ -246,13 +235,13 @@ impl Operation for Configure {
 
     type Response = Response;
 
-    const METADATA: Metadata = Metadata::new("helios.motion.configure", "Configure").description("Configures every stepper channel.");
+    const METADATA: Metadata = Metadata::new("helios.motion.configure", "Configure").description("Configures every stepper lane.");
 
     const WRITE: bool = true;
 }
 
 impl contract::Event for Event {
-    const METADATA: Metadata = Metadata::new("helios.motion.event", "Motion event").description("A channel's motion settled.");
+    const METADATA: Metadata = Metadata::new("helios.motion.event", "Motion event").description("A lane's motion settled.");
 }
 
 impl Settings {

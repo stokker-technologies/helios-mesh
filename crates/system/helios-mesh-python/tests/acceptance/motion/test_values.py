@@ -126,8 +126,8 @@ def test_composes_bounded_steppers() -> None:
     assert len(configuration.steppers) == 2
     assert configuration.steppers[0].limits.speed == 60
     assert configuration.steppers[1].mechanics.microsteps.count == 8
-    with pytest.raises(ValueError, match="at most four"):
-        _ = Configuration([stepper] * 5)
+    with pytest.raises(ValueError, match="at most one stepper definition per lane"):
+        _ = Configuration([stepper] * 9)
 
 
 # === Private Functions === #

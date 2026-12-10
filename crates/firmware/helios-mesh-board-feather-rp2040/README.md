@@ -102,12 +102,13 @@ unchanged, including a high-impedance request to a reserved pin.
 
 #### Firmware-Timed Pulses
 
-`SidecarNode::pulse_gpio` queues a job on the selected pin's independent worker.
-The job reads the pin allocation: with `Pull::Up` it drives low, awaits its
-local timer, then cleanup releases to high impedance with a pulled-up high
-idle. With `Pull::None` or `Pull::Down`, it drives high then cleanup drives low. Admission
+`SidecarNode::pulse_gpio` runs `helios.gpio.pulse` on the selected pin's lane.
+The pulse reads the pin allocation: with `Pull::Up` it drives low, awaits its
+local timer, then releases to high impedance with a pulled-up high idle. With
+`Pull::None` or `Pull::Down`, it drives high then low. A cancelled pulse's
+cleanup returns the pin to the same idle level. Admission
 returns an invocation handle; `completed()` waits through cleanup. Closing the
-host or losing radio communication does not cancel the job.
+host or losing radio communication does not cancel the pulse.
 
 ```rust
 use helios_mesh::{AuxGpioId, ConnectedNode, DeviceSelector, GatewayNode, NodeId};
@@ -160,14 +161,14 @@ and reported firmware version remain `0.1.0` during development.
 
 The tested Rotator stack uses Adafruit Motor FeatherWing product 2927 at I2C
 address `0x60` with Adafruit product 324 motors: 12 V, 350 mA, 200-step NEMA-17.
-Connect motor power to the FeatherWing motor-power terminal. Each channel holds
+Connect motor power to the FeatherWing motor-power terminal. Each axis holds
 its microstep mode, absolute speed and acceleration limits, movement and hold
 duty, and electrical direction for the current boot. The host pushes these
 definitions after connection. Individual invocations may request lower speed
 or acceleration without changing the active limits.
 
 Position is an open-loop estimate. Without encoders or limit switches, physical
-position at boot is unknown; home every channel after every restart before
+position at boot is unknown; home every axis after every restart before
 commanding movement. The Python sweep and tuning examples operate real motors.
 
 ## Identity, Indicators, And Radio
@@ -258,9 +259,7 @@ composition return their owning crate's root error.
 
 `helios_mesh_core::Error<E>` retains a flash device's concrete error without allocation;
 `E` must implement `Debug` and be `'static` when wrapped at that boundary.
-`JobOutcome` keeps primary and cleanup outcomes separately. Its `into_result()`
-retains both failures in `Error::Job`, and reports a cleanup-only failure as
-`Error::Cleanup`; wire invocation snapshots keep their existing state rules.
+Invocation snapshots keep a call's error and its cleanup error separately.
 
 Published HAL and radio errors that expose only `Debug` remain typed terminal
 causes. Radio failures retain the original `lora_phy::RadioError` rather than
@@ -271,52 +270,16 @@ requiring `std`. The Python adapter translates host errors into its existing
 Native firmware tests use `defmt`'s byte-capture test runtime through development
 dependencies. RP2040 images use `defmt-rtt` through the normal firmware graph.
 
-A node implements `helios_mesh::Node`. Its operation handlers submit ordinary job structs to
-independent channels. The shared runtime owns the protocol entry points, transport
-rules, replay protection, and diagnostics. Firmware authors depend on `helios_mesh`
-with `default-features = false` and `features = ["firmware"]`.
+A node implements `helios_mesh::Node`, and serves each operation `O` it lists
+by implementing `helios_mesh::Handle<O>`. There are no macros, statics, or
+worker tasks to write: the shared runtime owns the protocol entry points,
+transport rules, replay protection, diagnostics, the worker pool, and every
+invocation record. Firmware authors depend on `helios_mesh` with
+`default-features = false` and `features = ["firmware"]`.
 
 ### Sidecar
 
-The Sidecar declares one channel per GPIO:
-
-```rust
-#[helios_mesh::node]
-pub struct Sidecar {
-    channel_1: Channel<Jobs, AuxiliaryPin>,
-    channel_2: Channel<Jobs, AuxiliaryPin>,
-}
-```
-
-`Channel<Jobs, Resources>` owns a bounded queue and its resource value. The job
-catalog's associated resource type must match the channel's resource type; Rust
-rejects a mismatch. Channels execute independently, with sequential jobs within
-each channel. `#[helios_mesh::node]` on the struct generates permanent storage, worker tasks,
-startup, and a `__helios_mesh_channels()` enumeration that `Node::channels()` returns.
-This attribute goes when lanes replace channels. There are no authored statics, worker IDs, handles, or
-runners for this wiring.
-
-The generated constructor starts each worker once:
-
-```rust
-let sidecar = Sidecar::start(
-    spawner,
-    board.take_auxiliary(AuxGpioId(1)).ok(),
-    board.take_auxiliary(AuxGpioId(2)).ok(),
-);
-```
-
-Each argument accepts the resource itself or `Option<Resource>`. `None` creates
-an unavailable channel for diagnostic/degraded operation: submission and direct
-access return `Unavailable`. No pin token exists unless the board granted it.
-Channel IDs follow field declaration order, starting at one; preserve that order
-when retaining the node's external channel numbering. Optional third and fourth
-parameters set queue and history capacities: `Channel<Jobs, Resources, 4, 128>`.
-The macro requires a concrete named struct (or a unit struct for a node without
-channels). Ordinary fields are supported too: their values are passed directly
-to the generated constructor, while channel arguments supply channel resources. One node instance is initialized per firmware boot.
-
-The complete implemented Sidecar is:
+The Sidecar holds one lock per GPIO and declares one lane per GPIO:
 
 ```rust
 --8<-- "crates/firmware/helios-mesh-nodes/src/nodes/sidecar/mod.rs"
@@ -324,12 +287,14 @@ The complete implemented Sidecar is:
 
 Its composition root, `crates/firmware/helios-mesh-nodes/src/bin/sidecar.rs`, declares OLED
 wiring and two auxiliary pins, validates that plan, starts the board, initializes
-Sidecar, and starts the shared runtime residents.
+Sidecar with the pins the board granted, and starts the shared runtime residents.
+A pin the board did not grant stays `None`, and calls on it answer
+`Unavailable`. One node instance is initialized per firmware boot.
 
-### Node Identity And Channel Management
+### Node Identity And Lanes
 
-Each implementation declares its metadata, the operations it serves, and the
-events it emits:
+Each implementation declares its metadata, the operations it serves, the
+events it emits, and its lanes:
 
 ```rust
 impl helios_mesh::Node for Rotator {
@@ -338,6 +303,7 @@ impl helios_mesh::Node for Rotator {
     type Events = ();
 
     const METADATA: helios_mesh::Metadata = helios_mesh::Metadata::new(helios_mesh::kinds::ROTATOR, "Rotator");
+    const LANES: &'static [helios_mesh::Lane] = &[Lane::new("helios.rotator.axis_1", "Axis 1"), Lane::new("helios.rotator.axis_2", "Axis 2")];
 }
 ```
 
@@ -345,233 +311,82 @@ impl helios_mesh::Node for Rotator {
 build and implies no API. `Operations` lists the operations the node serves:
 the tuple's order assigns their identifiers from `0x40`, and `node.catalog`
 reports them. `Node::CATALOG` is derived at compile time, so a malformed
-identifier or a duplicated operation fails the build. The runtime owns the
-instance's distinct `NodeId`; two Sidecars share an identifier but have
-different device identities. Handlers read their device ID through
-`Context::node_id()`. There is no separate `Profile` or duplicated status-row
-schema. Live status rows are supplied through `Node::status()`.
+identifier, a duplicated operation, or more than `MAX_LANES` lanes fails the
+build. The runtime owns the instance's distinct `NodeId`; two Sidecars share
+an identifier but have different device identities. Handlers read their
+device ID through `Context::node_id()`. Live status rows are supplied through
+`Node::status()`.
 
-`Node::channels()` returns borrowed `helios_mesh::ChannelRef` views in declaration order.
-It neither allocates storage nor starts tasks. A node without channels returns
-an empty iterator. Each view exposes `id()`, the source field `name()`,
-`is_available()`, `is_idle()`, `queued()`, invocation `status()`/`snapshot()`,
-and `cancel()`/`cancel_all()`. The field name is diagnostic metadata, not a
-human-readable catalog label. Queue length excludes active work.
-
-```rust
-use helios_mesh::Node;
-
-for channel in node.channels() {
-    if channel.is_available() {
-        channel.cancel_all();
-    }
-}
-```
-
-Shared invocation lookup and cancellation use this enumeration through the
-default Node methods. Submission remains typed, through the original fields.
-Different channels can accept different job catalogs and custom resource types:
-
-```rust
-#[helios_mesh::node]
-pub struct Instrument {
-    motor: helios_mesh::Channel<MotorJobs, MotorResources>,
-    display: helios_mesh::Channel<DisplayJobs, DisplayResources>,
-}
-```
-
-Submitting a motor job to the display channel fails at compile time. Use smaller
-catalogs when a channel should accept only a subset of jobs; job implementations
-can be reused across catalogs when their resource types match.
-
-### A Node-Owned Job Catalog
-
-Register jobs with one enum entry. The macro declares the snake_case sibling
-module and re-exports its job type; do not repeat those declarations by hand.
-All jobs in one catalog use the same resource type.
-
-The macro also generates `From<JobType>` for the catalog, so handlers submit
-job structs directly:
-
-```rust
-let invocation = self.channel(request.gpio)?
-    .submit(Pulse::new(request.duration_ms)?)?;
-```
-
-The receiving channel determines the catalog. Explicit `Jobs::Pulse(...)` values
-remain accepted; unsupported job types fail to compile. Each payload type may
-appear only once in a catalog so conversion has one unambiguous destination.
-Use distinct wrapper types when two variants represent different meanings.
-
-```rust
---8<-- "crates/firmware/helios-mesh-nodes/src/nodes/sidecar/jobs/mod.rs"
-```
-
-The Pulse constructor validates the duration once, before admission. Its field
-is private, so callers cannot create an invalid pulse. Resource-dependent checks
-still belong in `Job::initialize()`.
-
-The complete pulse workflow stays in one file:
-
-```rust
---8<-- "crates/firmware/helios-mesh-nodes/src/nodes/sidecar/jobs/pulse.rs"
-```
-
-`initialize` validates under the resource lock with immutable access. Rejected
-initialization and cancellation while queued do not run cleanup. Once `run`
-is polled, cleanup runs once after success, failure, cancellation, or deadline expiry,
-still holding the same resource lock. Cleanup receives the original result
-by reference; its error is retained separately and cannot overwrite that result.
-
-The channel's generated worker remains alive for the firmware lifetime. Cancel
-through the returned `JobInvocation` or the host invocation API; never abort the
-resident. `submit` returns immediately or refuses with `Busy`. Default capacity
-is four waiting jobs and 128 history records. Finished records are evictable only
-when no local invocation handle retains them. Retaining every history slot causes
-new admission to return `Busy`; storage never grows dynamically.
-
-### Resources And Direct Access
-
-Resources can be one board token or an ordinary user-authored struct:
-
-```rust
-pub struct AxisResources {
-    motor: MotorChannel,
-    enable: AuxiliaryPin,
-}
-
-#[helios_mesh::node]
-pub struct CustomRotator {
-    channel_1: Channel<AxisJobs, AxisResources>,
-    channel_2: Channel<AxisJobs, AxisResources>,
-}
-```
-
-Each channel retains its whole resource bundle through execution and cleanup.
-A short handler can call `channel.try_resources()?`; that returns `Busy` while a
-job owns the resources. The async mutex is internal, allowing this direct access
-without exposing synchronization generics. Distinct channels have distinct locks.
-
-The built-in Rotator uses a `MotorChannel` resource holding its driver endpoint,
-completion queue, configuration, and position state. Its `Turn`, `Home`, and
-`Stop` jobs await driver completions directly. A cancelled move retains ownership
-until its distinct stop acknowledgment; failed stopping leaves the motor faulted
-until reboot.
-
-### Coordinating Independent Channels
-
-An admitted job returns a `JobInvocation`. Its `id()` is used in wire responses;
-its `finished()` future resolves after execution, cleanup, and resource release.
-Completion uses Embassy waker registration rather than timer polling. A retained
-invocation handle pins its history result until that handle is dropped.
-
-Inside a coordinator job, submit children through the runtime-owned context:
-
-```rust
-use embassy_futures::join::join;
-
-// Inside Job::run, on a coordinator channel with its own resources:
-let first = cx.submit(&channel_1, job_1)?;
-let second = cx.submit(&channel_2, job_2)?;
-
-let (first_outcome, second_outcome) =
-    join(first.finished(), second.finished()).await;
-```
-
-The full workflow remains in one async function. If the second admission fails,
-the parent returns an error and the runtime cancels and drains the first child.
-Parent success, failure, cancellation, and deadline expiry all close the scope:
-cancel every unfinished child, wait for every child's cleanup and resource
-release, then run parent cleanup. Dropping a child handle does not detach it.
-A child's own scoped descendants drain through the same mechanism.
-
-The original parent execution result is preserved. Child execution or cleanup
-failures are reported through the parent's `JobOutcome.cleanup`; scope-requested
-child cancellation is normal. If parent cleanup also fails, its error takes
-precedence. This applies even if a caller inspected a child's failure already,
-so callers must inspect both the execution and cleanup outcome.
-
-`cx.submit()` returns `Conflict` before admission when targeting the parent's
-own channel. It supports different job catalogs and resource types and retains
-at most `helios_mesh::MAX_JOB_CHILDREN` (eight) outstanding children. Finished children
-are reaped before new submissions, so long sequential workflows reuse capacity.
-An exhausted scope returns `Busy` without admitting another child.
-
-Direct `channel.submit(job)` remains independent: parent completion and dropped
-handles do not cancel it. Use that form only when the work should outlive the
-submitting job. Explicit `cancel()` requests cancellation; `finished().await`
-waits through cleanup.
-
-Run coordination on a dedicated channel, outside the request dispatcher.
-Self-channel rejection does not detect cycles through other channels or shared
-resources. Do not hold a resource needed by a child that the parent awaits or
-must drain; this also applies during parent cleanup.
-
-`join` waits for both results; it does not reserve both queues or align physical
-starts. If neither channel may start alone, admission needs a reservation or a
-producer-exclusive preflight before either submission. Exact motor start alignment
-needs a shared start deadline after readiness (or a hardware trigger). The built-in
-Rotator retains its synchronous two-channel preflight and common requested start
-time; that deadline is not a hardware simultaneity guarantee.
-
-### Execution Deadlines
-
-Jobs can declare a per-execution budget:
-
-```rust
-fn timeout(&self) -> Option<helios_mesh::Duration> {
-    Some(helios_mesh::Duration::from_secs(5))
-}
-```
-
-The default is no deadline. The job catalog forwards the concrete job's budget.
-Time queued or waiting for resource access does not consume it. The deadline
-starts with execution and is cooperative: it cannot preempt synchronous code.
-Expiry produces `JobError::Deadline`, drains scoped children, and runs cleanup.
-There are no automatic retries.
-
-Cleanup and child draining are not timed out or cancelled. A stuck cleanup keeps
-the channel busy and the invocation nonterminal; software cannot safely assume
-the physical resource has stopped. The unchanged wire protocol reports deadline
-expiry as `Failed` with `Unavailable`, with cleanup errors separate.
-
-Sidecar's Pulse budget is its validated pulse duration plus one second of
-execution margin. This is a software execution bound, not a hardware pulse-width
-guarantee.
+A lane is a unit of exclusion, such as one motor axis or one pin. `LANES`
+gives each one `Metadata`; `LaneId(n)` is its zero-based index. Calls that
+hold no common lane run in parallel; calls that share a lane run one at a
+time, in priority order and then arrival order.
 
 ### Operation Handlers
 
-A node serves operation `O` by implementing `helios_mesh::Handle<O>`, one file
-per operation in the node's `operations/` module. The handler takes the
-operation's request type and returns its response type; the runtime decodes
-and encodes both:
+One file per operation lives in the node's `operations/` module:
 
 ```rust
-impl Handle<gpio::Configure> for Sidecar {
-    fn call(&mut self, _cx: &mut Context<'_, Self>, request: gpio::Configure) -> impl Future<Output = Result<gpio::Configure, RequestError>> {
-        ready(self.channel(request.gpio).and_then(|channel| channel.try_resources()?.set(request.mode)).map(|()| request))
-    }
-}
+--8<-- "crates/firmware/helios-mesh-nodes/src/nodes/sidecar/operations/pulse.rs"
 ```
 
-Sidecar serves `helios.gpio.configure` and `helios.gpio.pulse`; Rotator serves
-the `helios.motion` operations. Operations that start work, such as
-`helios.motion.move_to` or `helios.gpio.pulse`, declare `INVOCATIONS` and
-return `helios_mesh::Accepted` (the invocations they started).
+`lanes(&request)` runs at admission and names the lanes the call holds;
+validation that needs no hardware belongs there, so a bad request is refused
+before it queues. The default holds no lane. `call` is the work: an ordinary
+async function over `&self` that returns the operation's response, which the
+runtime encodes. It may finish at once, like `helios.gpio.configure`, or run
+for minutes, like a move; either way the call is one invocation. Handlers take
+`&self` because several calls run at once: state they change lives behind the
+node's own locks, such as an `embassy_sync` `Mutex` per lane.
+
+`cleanup` runs once after a call fails, times out, or is cancelled, after its
+future has been dropped, and returns the hardware to a safe state. It does not
+run after success. Its error is reported as the invocation's `cleanup_error`
+and never replaces the call's own result.
+
+`Context` carries the call's `invocation()`, `lanes()`, `origin()`,
+`request_id()`, `node_id()`, and `diagnostics()`, the node's stored `config()`,
+and two lane controls: `cancel(lanes)` cancels the work on those lanes, and
+`idle(lanes).await` waits until they are free. `helios.motion.stop` holds no
+lane, so it never queues behind the move it stops: it cancels the axis's lane,
+waits for that move's cleanup, then stops the motor itself.
+
+`Operation::TIMEOUT` bounds one invocation's run; the default is none. Time
+spent queued does not count. Expiry drops the call, runs cleanup, and fails
+the invocation with `Timeout`. It is cooperative and cannot preempt
+synchronous code. Sidecar's Pulse allows 61 seconds, the longest pulse plus
+one second; this is a software bound, not a hardware pulse-width guarantee.
+
+The runtime runs `WORKERS` (four) calls at once, queues up to `MAX_QUEUED`
+(eight) more, and keeps the last `MAX_RECORDS` (16) invocation records. A full
+queue answers `Busy`; storage never grows.
+
+### Rotator
+
+The Rotator holds each axis (its motor endpoint, completion queue,
+configuration, and position) behind one lock, on its own lane. A move holds its
+axis's lane and lock until the motor reports the move settled. If it is
+cancelled, cleanup sends a stop with a distinct control identity and awaits
+that exact acknowledgment, so a late move completion cannot be mistaken for
+it; a failed stop leaves the axis faulted until reboot.
+`helios.motion.move_together` holds both lanes, validates both moves under
+both locks, and starts both motors at one requested instant as one invocation;
+that shared deadline is not a hardware simultaneity guarantee.
+`helios.motion.configure` holds both lanes and checks both driver mailboxes
+before changing either.
 
 ### Guaranteed Entry Points And Middleware
 
 Describe, status, identify, diagnostics, journal, invocation status,
 cancellation, restart, polling, and the catalog always enter through the
-runtime. Invocation status and cancellation use the default Node methods to
-search `Node::channels()`. Explicit custom hooks can override those defaults.
+runtime, which owns every invocation record.
 Every other operation reaches the node only through its `Operations` tuple; a
 call for an operation the node does not list answers `UnknownOperation`.
 
-Optional `before_request(&mut Request)` and `after_response(&mut Response)`
+Optional `before_request(&self, &mut Request)` and `after_response(&self, &mut Response)`
 methods provide synchronous middleware. Request rewriting runs before origin,
 write-binding, and replay checks, so those gates see the rewritten request.
-Use middleware for bounded inspection or transformation; put long work in jobs.
+Use middleware for bounded inspection or transformation; put long work in operations.
 See [Request Pipeline](#request-pipeline) for ordering.
 
 ### Adding A Node Or Operation In A Fork
@@ -580,12 +395,12 @@ See [Request Pipeline](#request-pipeline) for ordering.
    a `METADATA` with a dotted identifier, `type Request` and `type Response`
    deriving `Serialize`, `Deserialize`, and `Schema`, and any rule constants
    that differ from the defaults (`USB`, `MESH`, `WRITE`, `PRIORITY`,
-   `INVOCATIONS`). Its key and fingerprint derive at compile time.
+   `TIMEOUT`). Its key and fingerprint derive at compile time.
 2. Add the node implementation, its `operations/` module with one
-   `Handle<O>` file per operation, and its private job catalog under
-   `helios-mesh-nodes/src/nodes/`. Set `METADATA` to a new dotted identifier
-   and list its operations in `Operations`. Write its resources as normal Rust
-   types.
+   `Handle<O>` file per operation, under `helios-mesh-nodes/src/nodes/`. Set
+   `METADATA` to a new dotted identifier, list its operations in `Operations`,
+   and declare its `LANES`. Hold its hardware as normal Rust fields behind
+   locks.
 3. Add a composition root that declares the complete hardware assembly and
    takes each resource once. Register the firmware binary and its build artifact.
 4. Hosts need no rebuild to reach the node: it connects as
@@ -595,7 +410,7 @@ See [Request Pipeline](#request-pipeline) for ordering.
    wrapper in `helios_mesh` and Python is optional.
 
 The Rust catalogs contain registrations; behavior lives in added sibling files.
-There are no TOML node, request, response, job, or wing data catalogs.
+There are no TOML node, request, response, or wing data catalogs.
 
 ## Request Pipeline
 
@@ -619,7 +434,7 @@ runner; a node cannot replace the shared dispatcher by serving operations.
 Response middleware also sees rejections. Request middleware is synchronous and
 must remain bounded. It executes on retries before replay lookup, so it must not
 perform physical work or rely on exactly-once execution. Put physical effects in
-operation handlers or jobs. A rewritten read cannot bypass write binding, and a rewritten
+operation handlers. A rewritten read cannot bypass write binding, and a rewritten
 mesh request cannot bypass USB-only restrictions; both are regression-tested.
 
 ### Shared Entry Points
@@ -628,10 +443,8 @@ Describe, status, identify, diagnostics, journal, invocation status, cancellatio
 restart, polling, and the catalog belong to the runtime on every node. Describe
 takes the identifier from `Node::METADATA` and the sealed boot report;
 `node.catalog` reports the node's operations and events, one page at a time. Status includes board GPIO
-allocation separately from current modes. Job lookup and cancellation call the
-node's `invocation_status` and `cancel_invocation` hooks through these shared entry points.
-Their default implementations enumerate `Node::channels()`, independent of each
-channel's concrete job catalog or resources.
+allocation separately from current modes. Invocation status and cancellation
+read the runtime's invocation records, whatever operation started them.
 
 Node operations, GPIO included, are served by the node. The runtime resolves an
 operation call's identifier through `Node::CATALOG`, checks its fingerprint
@@ -664,39 +477,30 @@ physical effects. A pulse retry returns the original invocation ID rather than
 queuing another pulse. A host timeout still means admission is uncertain;
 a new request ID is new work, not a retry of the original admission.
 
-### Jobs And Cancellation
+### Invocations And Cancellation
 
-Operation handlers validate input and call `Channel::submit`. This is immediate bounded
-admission: `Busy` means no work was queued. Submission returns a local `JobInvocation`; handlers return its `id()` in
-`Accepted`. Admission does not mean physical completion. The handler then returns to the dispatcher
-while the worker waits for its resource, validates initialization, runs, and
-cleans up. Invocation history belongs to the channel; no completion-event callback
-or second dispatcher invocation ring is needed.
+Every operation call is admitted as an invocation: the runtime asks the
+handler for its lanes, queues the call or refuses it with `Busy`, and polls it
+once before answering with its snapshot, `Completed` with the response or
+`Active`. Admission does not mean physical completion. Invocation history
+belongs to the runtime; no completion-event callback or per-node storage is
+needed.
 
-Each channel serializes its jobs. Sidecar's two pins and Rotator's
-two motor channels have separate workers. Queued jobs are cancelled without
-initialization or cleanup. Cancelling running work drops its execution future
-and awaits cleanup under the same lock before publishing terminal status.
-The generated resident itself must stay alive for this guarantee. Local
-`finished()` futures wait through cleanup and resource release; dropping them
-never cancels work. Use Embassy `join` from a separate coordinator workflow to
-wait for several channels without blocking request dispatch.
+Calls on a shared lane run one at a time; Sidecar's two pins and Rotator's two
+axes are separate lanes. Queued calls are cancelled without running or
+cleanup. Cancelling running work drops its future, then awaits cleanup before
+publishing terminal status. Settled invocations queue an invocation event to
+the mesh peer that called them.
 
-Invocation snapshots carry `state`, `error`, and `cleanup_error`. Successful work
-remains `Completed` even if cleanup failed; the cleanup failure is separately
-visible. Cancelled work reports `Stopped`. Rejected initialization or failed
-execution reports `Failed`. `Invocation::status` exposes the full snapshot;
-`completed` and `settled` provide the host wait policies.
+Invocation snapshots carry `operation`, `lanes`, `state`, `error`,
+`cleanup_error`, and, once completed, the encoded `response`. Cancelled work
+reports `Stopped`, timed-out or failed work reports `Failed`, and cleanup
+failures are separately visible. `Invocation::status` exposes the full
+snapshot; `completed` and `settled` provide the host wait policies.
 
 The common cancellation request is available as `invocation.cancel()` in Rust
 and Python. Disconnecting the host does not cancel admitted work. Firmware reboot
 loses queues and retained history, which are boot-local.
-
-For motor cancellation, cleanup sends a stop with a distinct control identity
-and awaits that exact acknowledgment. A late move completion cannot unlock the
-resource. Stop failure latches the channel unavailable until reboot. Coordinated
-moves preflight both job queues before admitting either; configuration likewise
-preflights both driver mailboxes while holding both resource locks.
 
 ### Responses And Backpressure
 
@@ -707,16 +511,16 @@ single half-duplex radio owner. Active remote invocation status is fetched from
 the node; only terminal snapshots can be served from the gateway's cache.
 
 Journal records describe observed behavior for diagnosis. They are not a second
-authoring mechanism for advancing jobs. The mesh transport retains its generic
-piggyback/acknowledgment envelope, but current Sidecar and Rotator jobs reconcile
-through invocation status and do not author completion events.
+authoring mechanism for advancing work. Settled invocations reach the mesh
+caller as invocation events over the generic piggyback/acknowledgment
+envelope; hosts also reconcile through invocation status.
 
 ## Runtime Topology
 
 Each firmware binary explicitly composes long-lived Embassy residents. Bounded
-channels connect transport and driver owners. `Channel<Jobs, Resources>` owns each
-independent execution channel. An internal async mutex supports short direct
-resource access as well as complete jobs.
+channels connect transport and driver owners. The node runner joins the
+request loop with a fixed pool of invocation workers in one task; nodes spawn
+nothing.
 
 ### Core 0
 
@@ -726,85 +530,56 @@ resource access as well as complete jobs.
 - One radio owner runs a responder on leaf nodes or the coordinator on Gateway.
   A missing radio leaves USB service available.
 - Display residents run only after their declared wing boots successfully.
-- Sidecar and Rotator each spawn two job workers. Operation handlers enqueue complete workflows;
-  workers own resource locks through execution and cleanup.
+- The runner's four workers run admitted calls; a call holds its lanes, and
+  the node's own locks, through execution and cleanup.
 
 ```mermaid
 flowchart LR
     USB[USB Reader] --> Runtime[Shared Runtime]
     Radio[Radio Resident] <--> Runtime
     Runtime --> Writer[USB Writer]
-    Runtime --> A[Job Queue A]
-    Runtime --> B[Job Queue B]
-    A --> WA[Worker A + Resource A]
-    B --> WB[Worker B + Resource B]
+    Runtime --> Queue[Invocation Queue]
+    Queue --> WA[Worker: call on lane A]
+    Queue --> WB[Worker: call on lane B]
     WA <--> DA[Motor Driver A]
     WB <--> DB[Motor Driver B]
 ```
 
-Sidecar workers directly own board pin tokens. Rotator workers communicate with
-their own motor driver's command and completion queues. There is no completion
-pump translating motor results into node events; the awaiting job continues its
-own workflow.
+Sidecar holds its board pin tokens behind per-pin locks. Rotator calls
+communicate with each axis's motor driver command and completion queues. There
+is no completion pump translating motor results into node events; the awaiting
+call continues its own workflow.
 
 ### Core 1
 
 Rotator places both stepper timing residents and the MotorWing bus resident on
 core 1. A stepper computes deadlines and issues driver commands; the wing resident
-can combine pending I2C writes while preserving each channel's step accounting.
-Core 0 remains responsible for transport and job orchestration. Core affinity is
+can combine pending I2C writes while preserving each axis's step accounting.
+Core 0 remains responsible for transport and invocation orchestration. Core affinity is
 explicit in `crates/firmware/helios-mesh-nodes/src/bin/rotator.rs`.
 
-A job waiting for a timer or driver completion yields to Embassy. Blocking work
-still blocks its executor and must be kept out of operation handlers and workers. Interrupt
-handlers should signal a bounded driver channel or Embassy signal; the job awaits
+A call waiting for a timer or driver completion yields to Embassy. Blocking work
+still blocks its executor and must be kept out of operation handlers. Interrupt
+handlers should signal a bounded driver channel or Embassy signal; the call awaits
 that driver result in its existing flow. This does not require a new node-level
 event catalog.
 
 ### Lifecycle
 
-The node macro generates one worker task per declared `Channel<Jobs, Resources>`.
-It allocates permanent storage and starts the workers through the generated
-`Sidecar::start(spawner, resources...)` constructor (or the equivalent
-constructor on another authored node struct). No runtime task registry,
-separate resource storage struct, or manual handle/runner splitting is required.
+The runtime owns the worker pool and all invocation storage; each worker is a
+state machine the compiler sizes to the largest operation future. Nodes are
+plain values built in the composition root and handed to
+`node::Runtime::compose`. No task registry, spawned worker, or manual
+handle/runner wiring is required.
 
-A worker retains its channel resources for initialization, execution, and cleanup.
-Separate channels own separate resource bundles and can progress independently.
-Invocation completion wakes registered observers after resources have been released.
-Ordinary futures and Embassy `join` express a workflow waiting for multiple channels.
-
-A coordinating workflow must run outside the request dispatcher, and must not
-hold a channel while awaiting another job queued to that same channel. Awaiting
-completion alone does not make physical start times simultaneous. The job and
-driver decide when physical activity starts.
-
-Cancellation goes through an invocation/channel API, never by aborting its worker.
-Dropping an observer future does not cancel the job. Cleanup retains ownership
-until it completes, while independent channels continue running.
+Cancellation goes through the invocation API or `Context::cancel`, never by
+aborting a worker. Dropping an observer future does not cancel the call.
+Cleanup runs to completion before the lanes are released, while independent
+lanes continue running. Awaiting completion alone does not make physical
+start times simultaneous; the call and driver decide when physical activity
+starts.
 
 
-### Channel Enumeration
-
-The Node trait exposes initialized channels through `channels()`. Generated
-enumeration returns borrowed `ChannelRef` views for common management, including
-queue inspection, invocation status, and cancellation. It has no startup side
-effects. Typed channel fields retain job submission and resource access.
-
-The fixed `Node::NODE_TYPE` selects catalog metadata. Device identity remains
-owned by the runtime; it is not another field on every node implementation.
-
-
-### Scoped Coordination And Deadlines
-
-A coordinator job uses `JobContext::submit(&channel, job)` to own child work.
-Its resident drains those children before parent cleanup on every exit path,
-including deadline expiry. Self-channel submission is refused; cross-channel
-dependency cycles remain the author's responsibility. Direct channel submission
-remains independent of the parent.
-
-Execution deadlines exclude queue waits and cleanup. The resident is never
-aborted: deadline and cancellation both enter the same orderly teardown path.
 
 ## Field Debugging
 
@@ -937,7 +712,7 @@ colliding on every sweep for a boot's lifetime.
 ### Soak Discipline
 
 A 10-minute hardware soak (`rotator_sweep.py --angle 10 --dwell 0.2`,
-continuously reversing both channels) is the mandatory validation for any
+continuously reversing both axes) is the mandatory validation for any
 change touching mesh or coordinator behavior before it lands. Code review
 and unit tests catch a real class of defects; they have not caught every
 mesh timing defect this project has hit on real hardware, including the

@@ -29,14 +29,13 @@
 # ***
 from helios_mesh._native import AUX_GPIO_COUNT as AUX_GPIO_COUNT
 from helios_mesh._native import JOURNAL_PAGE_SIZE as JOURNAL_PAGE_SIZE
-from helios_mesh._native import MAX_CHANNELS as MAX_CHANNELS
+from helios_mesh._native import MAX_LANES as MAX_LANES
 from helios_mesh._native import MAX_SATELLITES as MAX_SATELLITES
 from helios_mesh._native import AuxGpioAccess as AuxGpioAccess
 from helios_mesh._native import AuxGpioError as AuxGpioError
 from helios_mesh._native import AuxGpioId as AuxGpioId
 from helios_mesh._native import AuxGpioMode as AuxGpioMode
 from helios_mesh._native import Bootloader as Bootloader
-from helios_mesh._native import ChannelId as ChannelId
 from helios_mesh._native import DeviceSelector as DeviceSelector
 from helios_mesh._native import FirmwareVersion as FirmwareVersion
 from helios_mesh._native import Invocation as Invocation
@@ -47,6 +46,7 @@ from helios_mesh._native import JournalEntry as JournalEntry
 from helios_mesh._native import JournalEvent as JournalEvent
 from helios_mesh._native import JournalPage as JournalPage
 from helios_mesh._native import JournalSummary as JournalSummary
+from helios_mesh._native import LaneId as LaneId
 from helios_mesh._native import NodeDescription as NodeDescription
 from helios_mesh._native import NodeDiagnostics as NodeDiagnostics
 from helios_mesh._native import NodeHandle as NodeHandle
@@ -65,14 +65,13 @@ from helios_mesh._native import SatelliteState as SatelliteState
 __all__ = [
     "AUX_GPIO_COUNT",
     "JOURNAL_PAGE_SIZE",
-    "MAX_CHANNELS",
+    "MAX_LANES",
     "MAX_SATELLITES",
     "AuxGpioAccess",
     "AuxGpioError",
     "AuxGpioId",
     "AuxGpioMode",
     "Bootloader",
-    "ChannelId",
     "DeviceSelector",
     "FirmwareVersion",
     "Invocation",
@@ -83,6 +82,7 @@ __all__ = [
     "JournalEvent",
     "JournalPage",
     "JournalSummary",
+    "LaneId",
     "NodeDescription",
     "NodeDiagnostics",
     "NodeHandle",

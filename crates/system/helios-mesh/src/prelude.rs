@@ -14,14 +14,14 @@
 /* === Re-Exports === */
 
 pub use crate::{
-    Accepted, AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode, Bootloader, CancelInvocation, ChannelId, ConfigureMotion, Describe,
-    Error, Event, Fingerprint, FirmwareVersion, Identify, InvocationId, InvocationRef, InvocationSnapshot, InvocationState,
-    InvocationStatus, JournalEntry, JournalEvent, JournalPage, JournalSummary, Key, Limits, Mechanics, Metadata, Microsteps,
-    MotionConfiguration, MotionDelta, MotionDescription, MotionKind, MotionResponse, MotionSettings, MotionTarget, MotionTiming,
-    MoveRelative, MoveTo, MoveTogether, NodeDescription, NodeDiagnostics, NodeId, NodeIdentifier, NodeInfo, NodeLabel, NodeResponse,
-    NodeStatus, NodeSummary, Operation, OperationDefinition, Poll, Power, ReadDiagnostics, ReadJournal, Request, RequestDiagnostics,
-    RequestError, RequestId, Response, Restart, Result, SatelliteName, SatelliteReport, SatelliteState, SessionId, SetHome, Status,
-    StepperConfiguration, Stop, gpio, jobs, kinds, node,
+    AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode, Bootloader, CancelInvocation, ConfigureMotion, Describe, Error, Event,
+    Fingerprint, FirmwareVersion, Identify, InvocationId, InvocationSnapshot, InvocationState, InvocationStatus, JournalEntry,
+    JournalEvent, JournalPage, JournalSummary, Key, Lane, LaneId, LaneSet, Limits, Mechanics, Metadata, Microsteps, MotionConfiguration,
+    MotionDelta, MotionDescription, MotionKind, MotionResponse, MotionSettings, MotionTarget, MotionTiming, MoveRelative, MoveTo,
+    MoveTogether, NodeDescription, NodeDiagnostics, NodeId, NodeIdentifier, NodeInfo, NodeLabel, NodeResponse, NodeStatus, NodeSummary,
+    Operation, OperationDefinition, Poll, Power, ReadDiagnostics, ReadJournal, Request, RequestDiagnostics, RequestError, RequestId,
+    Response, Restart, Result, SatelliteName, SatelliteReport, SatelliteState, SessionId, SetHome, Status, StepperConfiguration, Stop,
+    gpio, kinds,
 };
 
 #[cfg(feature = "host")]
@@ -32,9 +32,8 @@ pub use crate::{
 
 #[cfg(feature = "firmware")]
 pub use crate::{
-    BootReport, Channel, ChannelRef, Context, Diagnostics, Duration, Handle, Job, JobContext, JobError, JobInvocation, JobOutcome,
-    JobStatus, MotorCompletions, MotorConfig, MotorHandle, MotorMove, MotorOutcome, Node, Operations, Origin, ResourceGuard, StatusRow,
-    StatusRows, StatusValue, motor, nearest_heading_target,
+    BootReport, Context, Diagnostics, Handle, MotorCompletions, MotorConfig, MotorHandle, MotorMove, MotorOutcome, Node, Operations,
+    Origin, StatusRow, StatusRows, StatusValue, motor, nearest_heading_target,
 };
 
 #[cfg(all(feature = "firmware", target_arch = "arm"))]
@@ -89,6 +88,6 @@ mod tests {
     #[test]
     fn firmware_identity() {
         let _: Option<MotorHandle> = None::<crate::MotorHandle>;
-        let _: Option<JobStatus> = None::<crate::JobStatus>;
+        let _: Option<LaneSet> = None::<crate::LaneSet>;
     }
 }

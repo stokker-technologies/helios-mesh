@@ -152,8 +152,8 @@ async fn start_motor_probe(node: &NodeHandle, degrees: f64) -> Result<Option<Mot
 }
 
 async fn prepare_motor(node: &NodeHandle, degrees: f64) -> Result<MotorProbe> {
-    let channels = helios_mesh::RotatorNode::from_handle(node.clone()).await?.channels().await?;
-    let first = channels.first().ok_or(helios_mesh::Error::NotFound)?.channel;
+    let lanes = helios_mesh::RotatorNode::from_handle(node.clone()).await?.lanes().await?;
+    let first = lanes.first().ok_or(helios_mesh::Error::NotFound)?.lane;
     let axes = helios_mesh::RotatorNode::from_handle(node.clone()).await?.axes(Some(&[first])).await?;
     axes.axes()[0].zero().await?;
     let invocation = axes.axes()[0].start_turn(degrees, None, None).await?;

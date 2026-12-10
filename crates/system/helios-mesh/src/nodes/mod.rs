@@ -21,7 +21,7 @@
 
 // Local Imports
 use crate::{AxesGuard, DeviceSelector, Error, GatewayNode, NodeHandle, Result, kinds};
-use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode, ChannelId, NodeId, NodeInfo};
+use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode, LaneId, NodeId, NodeInfo};
 
 /* === Constants === */
 
@@ -140,8 +140,8 @@ impl RotatorNode {
     pub async fn configure(&self, steppers: &[crate::StepperConfig]) -> Result<()> {
         self.inner.configure(steppers).await
     }
-    pub async fn channels(&self) -> Result<Vec<crate::motion::Description>> {
-        NodeHandle::channels().await
+    pub async fn lanes(&self) -> Result<Vec<crate::motion::Description>> {
+        NodeHandle::lanes().await
     }
 
     pub async fn from_handle(node: NodeHandle) -> Result<Self> {
@@ -167,8 +167,8 @@ impl RotatorNode {
         &self.inner
     }
 
-    pub async fn axes(&self, channels: Option<&[ChannelId]>) -> Result<AxesGuard> {
-        self.inner.axes(channels).await
+    pub async fn axes(&self, lanes: Option<&[LaneId]>) -> Result<AxesGuard> {
+        self.inner.axes(lanes).await
     }
 }
 

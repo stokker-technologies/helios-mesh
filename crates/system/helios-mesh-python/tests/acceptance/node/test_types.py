@@ -34,9 +34,9 @@ from helios_mesh.node import (
     AuxGpioId,
     AuxGpioMode,
     Bootloader,
-    ChannelId,
     InvocationId,
     InvocationState,
+    LaneId,
     NodeDescription,
     NodeId,
     SatelliteName,
@@ -59,7 +59,7 @@ from helios_mesh.node import (
 
 def test_identity_value_protocols() -> None:
     node = NodeId(566114)
-    channel = ChannelId(1)
+    lane = LaneId(1)
     invocation = InvocationId(7)
 
     assert node.is_device()
@@ -67,13 +67,14 @@ def test_identity_value_protocols() -> None:
     assert str(node) == "566114"
     assert node == NodeId(566114)
     assert hash(node) == hash(NodeId(566114))
-    assert int(channel) == 1
+    assert int(lane) == 1
     assert invocation.value == 7
 
 
-def test_channel_ids_based() -> None:
-    with pytest.raises(ValueError, match="one-based"):
-        _ = ChannelId(0)
+def test_lane_ids_bounded() -> None:
+    assert LaneId(0).value == 0
+    with pytest.raises(ValueError, match="zero-based"):
+        _ = LaneId(8)
 
 
 def test_aux_gpio_bounded() -> None:

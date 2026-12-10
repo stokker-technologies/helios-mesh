@@ -7,7 +7,7 @@
  * ***
  */
 
-// `helios.motion.stop`: cancels a channel's queued work and stops its motor.
+// `helios.motion.stop`: cancels the work on one axis's lane, then stops its motor; laneless so it never waits behind a move.
 
 /* === Modules === */
 
@@ -16,13 +16,13 @@
 /* === Imports === */
 
 // Standard Library Imports
-use core::future::{Future, ready};
 
 // Third Party Imports
+use embassy_time::Duration;
 
 // Local Imports
-use super::super::{Rotator, jobs::Stop};
-use helios_mesh::{Accepted, Context, Handle, RequestError as Error, motion};
+use super::super::Rotator;
+use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 
@@ -39,17 +39,22 @@ use helios_mesh::{Accepted, Context, Handle, RequestError as Error, motion};
 /* === Implementations === */
 
 impl Handle<motion::Stop> for Rotator {
-    fn call(&mut self, _cx: &mut Context<'_, Self>, request: motion::Stop) -> impl Future<Output = Result<Accepted, Error>> {
-        ready(self.stop(request.channel))
+    fn lanes(&self, request: &motion::Stop) -> Result<LaneSet, Error> {
+        // Validated like a lane, but held by nothing: a stop runs beside the move it stops.
+        self.lane(request.lane).map(|_| LaneSet::EMPTY)
     }
-}
 
-impl Rotator {
-    fn stop(&self, channel: helios_mesh::ChannelId) -> Result<Accepted, Error> {
-        let index = self.index(channel)?;
-        self.channel(index).cancel_all();
-        let invocation = self.channel(index).submit(Stop { active: false })?;
-        Ok(Accepted::one(channel, invocation.id()))
+    async fn call(&self, cx: &Context<'_, Self>, request: motion::Stop) -> Result<(), Error> {
+        let lanes = self.lane(request.lane)?;
+        cx.cancel(lanes);
+        cx.idle(lanes).await;
+        let mut axis = self.axis(request.lane)?.lock().await;
+        let invocation = cx.invocation();
+        axis.run(cx.diagnostics(), invocation, Duration::from_secs(30), |motor| motor.try_stop(invocation).map_err(|_| ())).await
+    }
+
+    async fn cleanup(&self, cx: &Context<'_, Self>) -> Result<(), Error> {
+        self.cleanup_axes(cx).await
     }
 }
 

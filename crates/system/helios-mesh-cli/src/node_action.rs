@@ -24,7 +24,7 @@ use std::fmt::Write;
 use crate::error::Result;
 use helios_mesh::{
     NodeHandle,
-    node::{AuxGpioId, AuxGpioMode, Bootloader, ChannelId, NodeInfo, SatelliteName, SatelliteReport, SatelliteState},
+    node::{AuxGpioId, AuxGpioMode, Bootloader, LaneId, NodeInfo, SatelliteName, SatelliteReport, SatelliteState},
 };
 
 /* === Constants === */
@@ -114,11 +114,11 @@ pub(crate) async fn restart(node: &NodeHandle, bootloader: Option<Bootloader>) -
     Ok(())
 }
 
-pub(crate) async fn move_to(node: &NodeHandle, channel: u8, degrees: f64, relative: bool) -> Result<()> {
-    let guard = helios_mesh::RotatorNode::from_handle(node.clone()).await?.axes(Some(&[ChannelId(channel)])).await?;
+pub(crate) async fn move_to(node: &NodeHandle, lane: u8, degrees: f64, relative: bool) -> Result<()> {
+    let guard = helios_mesh::RotatorNode::from_handle(node.clone()).await?.axes(Some(&[LaneId(lane)])).await?;
     let axis = &guard.axes()[0];
     let snapshot = if relative { axis.turn(degrees, None, None).await } else { axis.move_to(degrees, None, None).await }?;
-    println!("node={:06} channel={} invocation={} state={:?}", node.id().0, channel, snapshot.id.0, snapshot.state);
+    println!("node={:06} lane={} invocation={} state={:?}", node.id().0, lane, snapshot.id.0, snapshot.state);
     Ok(())
 }
 

@@ -7,7 +7,7 @@
  * ***
  */
 
-// `status`: read current node and channel state.
+// `status`: read current node and lane state.
 
 /* === Modules === */
 

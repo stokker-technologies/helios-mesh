@@ -39,7 +39,6 @@ firmware = [
 # Local
 helios-mesh-core = { workspace = true, optional = true }
 helios-mesh-drivers = { workspace = true, optional = true }
-helios-mesh-macros = { workspace = true }
 helios-mesh-protocol = { workspace = true }
 
 # Git

@@ -21,11 +21,12 @@ use core::future::Future;
 // Third Party Imports
 
 // Local Imports
-use super::{ctx::Ctx, storage::Document};
+use super::{context::Context, storage::Document};
 use crate::ui::RoundTripStats;
 use helios_mesh_protocol::{
-    contract::{Catalog, Events, Metadata, Operation, OperationDefinition, decode_payload},
+    contract::{Catalog, Events, Lane, Metadata, Operation, OperationDefinition, Payload, decode_payload, encode_payload},
     error::Error,
+    node::{LaneSet, MAX_LANES},
     nodes, wire,
 };
 
@@ -66,7 +67,10 @@ pub enum StatusValue {
 
 /* === Traits === */
 
-/// A node: its metadata, the operations it serves and the events it emits.
+/// A node: its metadata, lanes, the operations it serves and the events it emits.
+///
+/// The runtime holds the node for the life of the firmware and calls every handler through `&self`, because
+/// invocations on different lanes run at once; state a handler changes lives behind a lock, usually one per lane.
 ///
 /// ```ignore
 /// impl Node for Lamp {
@@ -75,10 +79,15 @@ pub enum StatusValue {
 ///     type Events = ();
 ///
 ///     const METADATA: Metadata = Metadata::new("acme.lamp", "Lamp");
+///     const LANES: &'static [Lane] = &[Lane::new("acme.lamp.led", "LED")];
 /// }
 ///
 /// impl Handle<Blink> for Lamp {
-///     async fn call(&mut self, cx: &mut Context<'_, Self>, request: BlinkRequest) -> Result<(), RequestError> { .. }
+///     fn lanes(&self, _request: &BlinkRequest) -> Result<LaneSet, RequestError> {
+///         Ok(LaneSet::one(LaneId(0)))
+///     }
+///
+///     async fn call(&self, cx: &Context<'_, Self>, request: BlinkRequest) -> Result<(), RequestError> { .. }
 /// }
 /// ```
 pub trait Node: Sized + 'static {
@@ -94,9 +103,13 @@ pub trait Node: Sized + 'static {
     /// The node's dotted identifier, such as `acme.greenhouse`, with its label, description and tags.
     const METADATA: Metadata;
 
+    /// The node's serial lanes; [`LaneId`](helios_mesh_protocol::node::LaneId) `n` names entry `n`.
+    const LANES: &'static [Lane] = &[];
+
     /// Derived from the items above; a malformed node fails the build wherever the runtime evaluates it.
     const CATALOG: Catalog = {
         assert!(nodes::is_node_identifier(Self::METADATA.identifier), "a node identifier is a dotted lowercase label of at most 24 bytes");
+        assert!(Self::LANES.len() <= MAX_LANES, "a node declares at most MAX_LANES lanes");
         let catalog = Catalog {
             operations: <Self::Operations as Operations<Self>>::DEFINITIONS,
             events: <Self::Events as Events>::DEFINITIONS,
@@ -105,42 +118,59 @@ pub trait Node: Sized + 'static {
         catalog
     };
 
-    fn channels(&self) -> impl Iterator<Item = crate::jobs::ChannelRef<'_>> {
-        core::iter::empty()
-    }
-
-    fn before_request(&mut self, _request: &mut wire::Request) -> Result<(), Error> {
+    fn before_request(&self, _request: &mut wire::Request) -> Result<(), Error> {
         Ok(())
     }
 
-    fn after_response(&mut self, _response: &mut wire::Response) {}
+    fn after_response(&self, _response: &mut wire::Response) {}
 
-    fn cancel_invocation(&mut self, id: helios_mesh_protocol::node::InvocationId) -> Result<(), Error> {
-        self.channels().find(|channel| channel.status(id).is_some()).ok_or(Error::NotFound)?.cancel(id)
-    }
+    fn restore(&self, _config: &Self::Config) {}
 
-    fn invocation_status(&self, id: helios_mesh_protocol::node::InvocationId) -> Option<helios_mesh_protocol::node::InvocationSnapshot> {
-        self.channels().find_map(|channel| channel.snapshot(id))
-    }
-
-    fn restore(&mut self, _config: &Self::Config) {}
-
-    fn tick(&mut self, _cx: &mut Ctx<'_, Self>) {}
+    fn tick(&self) {}
 
     fn status(&self, _out: &mut StatusRows) {}
 }
 
 /// How a node serves operation `O`.
+///
+/// Every call is one invocation, and the [`Handle::call`] future is its work. The runtime polls it once when the
+/// call arrives: a call that completes then answers with its response, any other answers with its running
+/// invocation. Invocations holding a common lane run one at a time, in priority order.
 pub trait Handle<O: Operation>: Node {
-    fn call(&mut self, cx: &mut Ctx<'_, Self>, request: O::Request) -> impl Future<Output = Result<O::Response, Error>>;
+    /// The lanes a call holds while it runs; the default holds none.
+    ///
+    /// # Errors
+    ///
+    /// Refuses the call before it starts, for example for a lane the node does not have.
+    fn lanes(&self, _request: &O::Request) -> Result<LaneSet, Error> {
+        Ok(LaneSet::EMPTY)
+    }
+
+    fn call(&self, cx: &Context<'_, Self>, request: O::Request) -> impl Future<Output = Result<O::Response, Error>>;
+
+    /// Runs after a call that failed, timed out or was cancelled, once its future is dropped, to return the
+    /// hardware it drove to a safe state.
+    fn cleanup(&self, _cx: &Context<'_, Self>) -> impl Future<Output = Result<(), Error>> {
+        core::future::ready(Ok(()))
+    }
 }
 
 /// A tuple of operations a node serves, in identifier order: `(A, B, ..)`.
 pub trait Operations<N: Node> {
     const DEFINITIONS: &'static [OperationDefinition];
 
-    /// Decodes the body for operation `index` and calls the node's handler.
-    fn dispatch(node: &mut N, cx: &mut Ctx<'_, N>, index: u8, payload: &[u8]) -> impl Future<Output = wire::Response>;
+    /// Decodes the body for operation `index` and asks the node which lanes the call holds.
+    ///
+    /// # Errors
+    ///
+    /// An undecodable body, an unknown operation, or the node's refusal.
+    fn lanes(node: &N, index: u8, payload: &[u8]) -> Result<LaneSet, Error>;
+
+    /// Decodes the body for operation `index`, runs the node's handler and encodes its response.
+    fn run(node: &N, cx: &Context<'_, N>, index: u8, payload: &[u8]) -> impl Future<Output = Result<Payload, Error>>;
+
+    /// Runs the cleanup of operation `index`.
+    fn cleanup(node: &N, cx: &Context<'_, N>, index: u8) -> impl Future<Output = Result<(), Error>>;
 }
 
 /* === Implementations === */
@@ -164,8 +194,16 @@ impl StatusRows {
 impl<N: Node> Operations<N> for () {
     const DEFINITIONS: &'static [OperationDefinition] = &[];
 
-    fn dispatch(_node: &mut N, _cx: &mut Ctx<'_, N>, _index: u8, _payload: &[u8]) -> impl Future<Output = wire::Response> {
-        core::future::ready(Error::UnknownOperation.into())
+    fn lanes(_node: &N, _index: u8, _payload: &[u8]) -> Result<LaneSet, Error> {
+        Err(Error::UnknownOperation)
+    }
+
+    fn run(_node: &N, _cx: &Context<'_, N>, _index: u8, _payload: &[u8]) -> impl Future<Output = Result<Payload, Error>> {
+        core::future::ready(Err(Error::UnknownOperation))
+    }
+
+    fn cleanup(_node: &N, _cx: &Context<'_, N>, _index: u8) -> impl Future<Output = Result<(), Error>> {
+        core::future::ready(Ok(()))
     }
 }
 
@@ -174,16 +212,40 @@ macro_rules! operations {
         impl<N: Node $(+ Handle<$operation>)+, $($operation: Operation),+> Operations<N> for ($($operation,)+) {
             const DEFINITIONS: &'static [OperationDefinition] = &[$($operation::DEFINITION),+];
 
-            async fn dispatch(node: &mut N, cx: &mut Ctx<'_, N>, index: u8, payload: &[u8]) -> wire::Response {
+            fn lanes(node: &N, index: u8, payload: &[u8]) -> Result<LaneSet, Error> {
                 let mut remaining = index;
                 $(
                     if remaining == 0 {
-                        return call::<N, $operation>(node, cx, payload).await;
+                        return lanes::<N, $operation>(node, payload);
                     }
                     remaining -= 1;
                 )+
                 let _ = remaining;
-                Error::UnknownOperation.into()
+                Err(Error::UnknownOperation)
+            }
+
+            async fn run(node: &N, cx: &Context<'_, N>, index: u8, payload: &[u8]) -> Result<Payload, Error> {
+                let mut remaining = index;
+                $(
+                    if remaining == 0 {
+                        return run::<N, $operation>(node, cx, payload).await;
+                    }
+                    remaining -= 1;
+                )+
+                let _ = remaining;
+                Err(Error::UnknownOperation)
+            }
+
+            async fn cleanup(node: &N, cx: &Context<'_, N>, index: u8) -> Result<(), Error> {
+                let mut remaining = index;
+                $(
+                    if remaining == 0 {
+                        return <N as Handle<$operation>>::cleanup(node, cx).await;
+                    }
+                    remaining -= 1;
+                )+
+                let _ = remaining;
+                Ok(())
             }
         }
     };
@@ -210,14 +272,18 @@ operations!(A, B, C, D, E, F, G, H, I, J, K, L, M, O, P, Q);
 
 /* === Private Functions === */
 
-async fn call<N: Handle<O>, O: Operation>(node: &mut N, cx: &mut Ctx<'_, N>, payload: &[u8]) -> wire::Response {
-    match decode_payload::<O::Request>(payload) {
-        Ok(request) => match node.call(cx, request).await {
-            Ok(response) => wire::Response::operation(&response),
-            Err(error) => error.into(),
-        },
-        Err(error) => error.into(),
+fn lanes<N: Handle<O>, O: Operation>(node: &N, payload: &[u8]) -> Result<LaneSet, Error> {
+    let lanes = node.lanes(&decode_payload::<O::Request>(payload)?)?;
+    if lanes.0 & !LaneSet::all(N::LANES.len()).0 != 0 {
+        return Err(Error::NotFound);
     }
+    Ok(lanes)
+}
+
+async fn run<N: Handle<O>, O: Operation>(node: &N, cx: &Context<'_, N>, payload: &[u8]) -> Result<Payload, Error> {
+    let request = decode_payload::<O::Request>(payload)?;
+    let response = node.call(cx, request).await?;
+    encode_payload(&response)
 }
 
 /* === Tests === */

@@ -7,7 +7,7 @@
  * ***
  */
 
-// `helios.gpio.configure`: sets an owned auxiliary GPIO's mode.
+// `helios.gpio.configure`: sets a pin's mode once its lane is free.
 
 /* === Modules === */
 
@@ -16,13 +16,12 @@
 /* === Imports === */
 
 // Standard Library Imports
-use core::future::{Future, ready};
 
 // Third Party Imports
 
 // Local Imports
 use super::super::Sidecar;
-use helios_mesh::{Context, Handle, RequestError, gpio};
+use helios_mesh::{Context, Handle, LaneSet, RequestError, gpio};
 
 /* === Constants === */
 
@@ -39,10 +38,14 @@ use helios_mesh::{Context, Handle, RequestError, gpio};
 /* === Implementations === */
 
 impl Handle<gpio::Configure> for Sidecar {
-    fn call(
-        &mut self, _cx: &mut Context<'_, Self>, request: gpio::Configure,
-    ) -> impl Future<Output = Result<gpio::Configure, RequestError>> {
-        ready(self.channel(request.gpio).and_then(|channel| channel.try_resources()?.set(request.mode)).map(|()| request))
+    fn lanes(&self, request: &gpio::Configure) -> Result<LaneSet, RequestError> {
+        Self::lane(request.gpio)
+    }
+
+    async fn call(&self, _cx: &Context<'_, Self>, request: gpio::Configure) -> Result<gpio::Configure, RequestError> {
+        let mut pin = self.pin(request.gpio)?.lock().await;
+        pin.as_mut().ok_or(RequestError::Unavailable)?.set(request.mode)?;
+        Ok(request)
     }
 }
 

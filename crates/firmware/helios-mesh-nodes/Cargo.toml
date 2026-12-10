@@ -64,6 +64,8 @@ heapless = { workspace = true }
 # Concurrency
 
 # Async
+embassy-futures = { workspace = true }
+embassy-sync = { workspace = true }
 embassy-time = { workspace = true }
 
 # Networking
@@ -80,6 +82,7 @@ embassy-time = { workspace = true }
 
 [dev-dependencies]
 # Local
+helios-mesh-core = { workspace = true, features = ["std"] }
 
 # Git
 
@@ -101,7 +104,6 @@ embassy-time = { workspace = true }
 critical-section = { workspace = true, features = ["std"] }
 
 # Async
-embassy-futures = { workspace = true }
 embassy-time = { workspace = true, features = ["generic-queue-8", "mock-driver"] }
 
 # Networking

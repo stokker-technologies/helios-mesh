@@ -21,9 +21,7 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use super::{
-    PyAuxGpioAccess, PyAuxGpioMode, PyChannelId, PyInvocationId, PyInvocationState, PyNodeInfo, PySatelliteName, PySatelliteState,
-};
+use super::{PyAuxGpioAccess, PyAuxGpioMode, PyInvocationId, PyInvocationState, PyLaneId, PyNodeInfo, PySatelliteName, PySatelliteState};
 use helios_mesh::node::{InvocationSnapshot, NodeStatus, SatelliteReport};
 
 /* === Constants === */
@@ -128,9 +126,22 @@ impl PyInvocationSnapshot {
         PyInvocationId::wrap(self.inner.id)
     }
 
+    /// The catalog index of the operation this invocation runs.
     #[getter]
-    const fn channel(&self) -> PyChannelId {
-        PyChannelId::wrap(self.inner.channel)
+    const fn operation(&self) -> u8 {
+        self.inner.operation
+    }
+
+    /// The lanes the invocation holds while it runs.
+    #[getter]
+    fn lanes(&self) -> Vec<PyLaneId> {
+        self.inner.lanes.iter().map(PyLaneId::wrap).collect()
+    }
+
+    /// The encoded response, once the invocation has completed.
+    #[getter]
+    fn response(&self) -> Option<std::borrow::Cow<'_, [u8]>> {
+        self.inner.response.as_ref().map(|payload| std::borrow::Cow::Borrowed(&payload[..]))
     }
 
     #[getter]
@@ -140,8 +151,8 @@ impl PyInvocationSnapshot {
 
     fn __repr__(&self) -> String {
         format!(
-            "InvocationSnapshot(id=InvocationId({}), channel=ChannelId({}), state={:?})",
-            self.inner.id.0, self.inner.channel.0, self.inner.state
+            "InvocationSnapshot(id=InvocationId({}), operation={}, state={:?})",
+            self.inner.id.0, self.inner.operation, self.inner.state
         )
     }
 }

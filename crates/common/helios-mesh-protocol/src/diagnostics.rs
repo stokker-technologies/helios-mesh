@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 // Local Imports
 use crate::{
     motion::{Target, Timing},
-    node::{ChannelId, EventId, InvocationId, NodeId, RequestId},
+    node::{EventId, InvocationId, LaneId, NodeId, RequestId},
     satellite::{SatelliteName, SatelliteState},
 };
 
@@ -91,7 +91,7 @@ pub enum JournalEvent {
     MotionAccepted {
         peer: NodeId,
         request_id: RequestId,
-        channel: ChannelId,
+        lane: LaneId,
         invocation: InvocationId,
         target: Target,
     },
@@ -155,13 +155,13 @@ pub enum JournalEvent {
     },
 
     MotionStopped {
-        channel: ChannelId,
+        lane: LaneId,
         invocation: InvocationId,
         interrupted: Option<InvocationId>,
     },
 
     MotionCompleted {
-        channel: ChannelId,
+        lane: LaneId,
         invocation: InvocationId,
         requested: Target,
         actual: Target,
@@ -254,11 +254,9 @@ impl JournalEvent {
     }
 
     #[must_use]
-    pub const fn channel(&self) -> Option<ChannelId> {
+    pub const fn lane(&self) -> Option<LaneId> {
         match self {
-            Self::MotionAccepted { channel, .. } | Self::MotionStopped { channel, .. } | Self::MotionCompleted { channel, .. } => {
-                Some(*channel)
-            }
+            Self::MotionAccepted { lane, .. } | Self::MotionStopped { lane, .. } | Self::MotionCompleted { lane, .. } => Some(*lane),
             _ => None,
         }
     }
@@ -295,19 +293,19 @@ mod tests {
         assert_eq!(event.name(), "helios_mesh.request.retried");
         assert_eq!(event.peer(), Some(NodeId(42)));
         assert_eq!(event.request_id(), Some(RequestId(9)));
-        assert_eq!(event.channel(), None);
+        assert_eq!(event.lane(), None);
         assert_eq!(event.invocation(), None);
         assert!(event.involves(NodeId(42)));
 
         let event = JournalEvent::MotionStopped {
-            channel: ChannelId(2),
+            lane: LaneId(2),
             invocation: InvocationId(7),
             interrupted: None,
         };
         assert_eq!(event.name(), "helios_mesh.motion.stopped");
         assert_eq!(event.peer(), None);
         assert_eq!(event.request_id(), None);
-        assert_eq!(event.channel(), Some(ChannelId(2)));
+        assert_eq!(event.lane(), Some(LaneId(2)));
         assert_eq!(event.invocation(), Some(InvocationId(7)));
 
         let event = JournalEvent::SatelliteState {
@@ -326,7 +324,7 @@ mod tests {
         assert_eq!(event.name(), "helios_mesh.i2c.baud-applied");
         assert_eq!(event.peer(), None);
         assert_eq!(event.request_id(), None);
-        assert_eq!(event.channel(), None);
+        assert_eq!(event.lane(), None);
         assert_eq!(event.invocation(), None);
         assert!(!event.involves(NodeId(42)));
     }

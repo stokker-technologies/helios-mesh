@@ -154,11 +154,17 @@ impl Leaf {
             .into(),
             Request::Operation(call) if call.operation == GPIO_CONFIGURE => {
                 self.writes += 1;
-                Response::operation(&decode_payload::<gpio::Configure>(&call.payload).unwrap())
+                node::InvocationSnapshot::completed(
+                    node::InvocationId(1),
+                    GPIO_CONFIGURE,
+                    &decode_payload::<gpio::Configure>(&call.payload).unwrap(),
+                )
+                .unwrap()
+                .into()
             }
             // An Operation Only This Leaf Serves: The Gateway Has Never Heard Of It.
             Request::Operation(call) if call.operation == RELAY_TOGGLE => {
-                Response::operation(&node::Accepted::one(node::ChannelId(3), node::InvocationId(42)))
+                Response::from(node::InvocationSnapshot::active(node::InvocationId(42), RELAY_TOGGLE, node::LaneSet::one(node::LaneId(3))))
             }
             _ => Error::Unsupported.into(),
         }
@@ -246,7 +252,7 @@ fn relay_toggle() -> Request {
     Request::Operation(OperationCall {
         operation: RELAY_TOGGLE,
         check: 0x5A,
-        admission: Admission { priority: 128, invocations: 1 },
+        admission: Admission { priority: 128 },
         payload: heapless::Vec::from_slice(&[1, 2, 3]).unwrap(),
     })
 }
@@ -563,7 +569,10 @@ fn gateway_forwards_node_operations() {
             Timer::after(Duration::from_millis(660)).await;
             // The gateway serves no such operation, yet forwards it byte for byte and tracks what it started.
             let response = usb(handle, 7, NodeId(100_001), relay_toggle()).await;
-            assert_eq!(response, Response::operation(&node::Accepted::one(node::ChannelId(3), node::InvocationId(42))));
+            assert_eq!(
+                response,
+                Response::from(node::InvocationSnapshot::active(node::InvocationId(42), RELAY_TOGGLE, node::LaneSet::one(node::LaneId(3))))
+            );
             assert!(observed.borrow().sent.iter().any(|(_, packet)| matches!(
                 &packet.message,
                 Message::Request { request, .. } if *request == relay_toggle()

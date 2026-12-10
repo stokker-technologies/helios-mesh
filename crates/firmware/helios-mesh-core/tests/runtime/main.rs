@@ -7,9 +7,12 @@
  * ***
  */
 
-// Node-Owned Job Workflows
+// Exercise Firmware Boot And The Mesh In Process.
 
 /* === Modules === */
+
+mod boot;
+mod mesh;
 
 /* === Re-Exports === */
 
@@ -30,15 +33,6 @@
 /* === Structs === */
 
 /* === Enums === */
-
-#[helios_mesh::jobs]
-pub enum Jobs {
-    Turn(Turn),
-
-    Home(Home),
-
-    Stop(Stop),
-}
 
 /* === Traits === */
 

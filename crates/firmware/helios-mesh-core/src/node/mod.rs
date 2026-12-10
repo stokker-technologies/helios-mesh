@@ -11,15 +11,19 @@
 
 /* === Modules === */
 
-pub mod ctx;
+mod context;
 pub mod definition;
+pub mod invocations;
 pub mod services;
 pub mod storage;
+#[cfg(feature = "std")]
+pub mod testing;
 
 /* === Re-Exports === */
 
-pub use ctx::{ConfigCtx, Ctx, InvalidDocument, Origin};
+pub use context::{Context, InvalidDocument, Origin};
 pub use definition::{Handle, MAX_STATUS_ROWS, Node, Operations, StatusRow, StatusRows, StatusValue};
+pub use invocations::{MAX_QUEUED, MAX_RECORDS, WORKERS};
 
 /* === Imports === */
 
@@ -27,7 +31,10 @@ pub use definition::{Handle, MAX_STATUS_ROWS, Node, Operations, StatusRow, Statu
 use core::marker::PhantomData;
 
 // Third Party Imports
-use embassy_futures::select::{Either, select};
+use embassy_futures::{
+    join::{join, join_array},
+    select::{Either3, select3},
+};
 use embassy_sync::{
     blocking_mutex::raw::CriticalSectionRawMutex,
     channel::{Channel, TrySendError},
@@ -37,7 +44,8 @@ use embedded_storage::nor_flash::NorFlash;
 
 // Local Imports
 use self::{
-    ctx::ConfigSlot,
+    context::ConfigCell,
+    invocations::{Call, First, Invocations},
     services::{
         Services,
         binding::Binding,
@@ -56,6 +64,7 @@ use crate::{
     ui::{self, LocalPage, NearbyPage, RequestActivity, RoundTripStats, Snapshot},
 };
 use helios_mesh_protocol::{
+    contract::OperationCall,
     diagnostics::JournalEvent,
     error::Error,
     node::{self as wire_node, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary, RequestId, SessionId},
@@ -65,6 +74,7 @@ use helios_mesh_protocol::{
         self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope, gateway,
         operation::{OperationRequest, OperationSet},
     },
+    wire::{EventPayload, InvocationEvent},
 };
 
 /* === Constants === */
@@ -142,15 +152,14 @@ pub(crate) struct Shared<R: Node> {
     mesh_replies: Channel<CriticalSectionRawMutex, MeshReply, 1>,
     diagnostics: Diagnostics,
     ui: ui::Channel,
+    config: ConfigCell<R::Config>,
 }
 
-struct Inner<R: Node, F, P> {
-    role: R,
+struct Inner<F, P> {
     storage: Storage<F>,
     platform: P,
     services: Services,
     replay: ReplayCache<REPLAY_CAPACITY>,
-    config: ConfigSlot<R::Config>,
     coordinator: Option<coordinator::Handle>,
     forwards: Forwards,
     activity: Option<RequestActivity>,
@@ -160,7 +169,9 @@ struct Inner<R: Node, F, P> {
 
 pub struct Runtime<R: Node, F: NorFlash, P: Platform> {
     shared: Shared<R>,
-    inner: Inner<R, F, P>,
+    role: R,
+    invocations: Invocations,
+    inner: Inner<F, P>,
 }
 
 pub struct RuntimeHandle<R: Node + 'static> {
@@ -174,7 +185,9 @@ where
     P: Platform + 'static,
 {
     shared: &'static Shared<R>,
-    inner: &'static mut Inner<R, F, P>,
+    role: &'static R,
+    invocations: &'static Invocations,
+    inner: &'static mut Inner<F, P>,
 }
 
 /* === Enums === */
@@ -217,7 +230,7 @@ impl Forwards {
 }
 
 impl<R: Node> Shared<R> {
-    fn new(identity: Identity, boot: BootReport) -> Self {
+    fn new(identity: Identity, boot: BootReport, config: Option<R::Config>) -> Self {
         let diagnostics = Diagnostics::new();
         for report in boot.satellites() {
             diagnostics.record(JournalEvent::SatelliteState { name: report.name, state: report.state });
@@ -231,6 +244,7 @@ impl<R: Node> Shared<R> {
             mesh_replies: Channel::new(),
             diagnostics,
             ui: ui::Channel::new(),
+            config: ConfigCell::new(config),
         }
     }
 }
@@ -242,21 +256,24 @@ where
     P: Platform,
 {
     #[must_use]
-    pub fn compose(identity: Identity, flash: F, platform: P, boot: BootReport, mut role: R) -> Self {
+    pub fn compose(identity: Identity, flash: F, platform: P, boot: BootReport, role: R) -> Self {
         let mut storage = Storage::new(flash);
-        let mut config = ConfigSlot { current: None, pending: None };
-        match storage.configuration().load::<R::Config>() {
+        let config = match storage.configuration().load::<R::Config>() {
             Ok(Some(document)) => {
                 role.restore(&document);
-                config.current = Some(document);
+                Some(document)
             }
-            Ok(None) => {}
-            Err(_) => defmt::warn!("configuration load failed"),
-        }
+            Ok(None) => None,
+            Err(_) => {
+                defmt::warn!("configuration load failed");
+                None
+            }
+        };
         Self {
-            shared: Shared::new(identity, boot),
+            shared: Shared::new(identity, boot, config),
+            role,
+            invocations: Invocations::new(),
             inner: Inner {
-                role,
                 storage,
                 platform,
                 services: Services {
@@ -264,7 +281,6 @@ where
                     peers: Peers::new(),
                 },
                 replay: ReplayCache::new(),
-                config,
                 coordinator: None,
                 forwards: Forwards::new(),
                 activity: None,
@@ -282,8 +298,10 @@ where
 
     pub fn split(&'static mut self) -> (Runner<R, F, P>, RuntimeHandle<R>) {
         let shared: &'static Shared<R> = &self.shared;
-        let inner: &'static mut Inner<R, F, P> = &mut self.inner;
-        (Runner { shared, inner }, RuntimeHandle { shared })
+        let role: &'static R = &self.role;
+        let invocations: &'static Invocations = &self.invocations;
+        let inner: &'static mut Inner<F, P> = &mut self.inner;
+        (Runner { shared, role, invocations, inner }, RuntimeHandle { shared })
     }
 }
 
@@ -354,29 +372,39 @@ where
     F: NorFlash + 'static,
     P: Platform + 'static,
 {
-    pub async fn run(mut self) -> ! {
+    /// Serves requests and runs the node's invocations; the runtime task's whole life.
+    pub async fn run(self) -> ! {
+        let (role, shared, invocations) = (self.role, self.shared, self.invocations);
+        let workers: [_; invocations::WORKERS] = core::array::from_fn(|worker| {
+            invocations::work(role, shared.identity.node, &shared.diagnostics, &shared.config, invocations, worker)
+        });
+        join(self.serve(), join_array(workers)).await.0
+    }
+
+    async fn serve(mut self) -> ! {
         let mut ticker = Ticker::every(TICK);
         self.publish_ui();
         loop {
-            match select(self.shared.inputs.receive(), ticker.next()).await {
-                Either::First(Input::Request(submission)) => {
+            match select3(self.shared.inputs.receive(), ticker.next(), self.invocations.changed()).await {
+                Either3::First(Input::Request(submission)) => {
                     self.handle_submission(submission).await;
                 }
-                Either::First(Input::Rejected { origin, request_id, error }) => {
+                Either3::First(Input::Rejected { origin, request_id, error }) => {
                     self.shared.diagnostics.request_received();
                     self.finish_request(origin, request_id, error.into(), false).await;
                 }
-                Either::First(Input::Remote(envelope)) => self.complete_remote(envelope),
-                Either::First(Input::Nearby(record)) => {
+                Either3::First(Input::Remote(envelope)) => self.complete_remote(envelope),
+                Either3::First(Input::Nearby(record)) => {
                     self.inner.platform.led().communicating();
                     self.inner.services.peers.update(record);
                     self.publish_ui();
                 }
-                Either::First(Input::RoundTrip(stats)) => {
+                Either3::First(Input::RoundTrip(stats)) => {
                     self.inner.round_trip = Some(stats);
                     self.publish_ui();
                 }
-                Either::Second(()) => self.handle_tick(),
+                Either3::Second(()) => self.handle_tick(),
+                Either3::Third(()) => self.report_settled(),
             }
         }
     }
@@ -397,7 +425,7 @@ where
             self.finish_request(origin, request_id, Error::UnsupportedVersion.into(), false).await;
             return;
         }
-        if let Err(error) = self.inner.role.before_request(&mut submission.request) {
+        if let Err(error) = self.role.before_request(&mut submission.request) {
             self.finish_request(origin, request_id, error.into(), false).await;
             return;
         }
@@ -514,36 +542,72 @@ where
 
         let request_id = submission.request_id;
         let replayable = replay_key.map(|_| submission.request.clone());
-        let response = self.execute(submission, admitted.operation, now_ms).await;
+        let response = self.execute(submission, admitted.operation).await;
         if let (Some((peer, session)), Some(request)) = (replay_key, replayable) {
             self.inner.replay.insert(peer, session, request_id, request, response.clone());
         }
         Some(response)
     }
 
-    async fn execute(&mut self, submission: Submission, operation: Option<u8>, now_ms: u64) -> Response {
+    async fn execute(&mut self, submission: Submission, operation: Option<u8>) -> Response {
         match (submission.request, operation) {
             (wire::Request::Operation(call), Some(index)) => {
-                let inner = &mut *self.inner;
-                let mut cx = Ctx {
-                    node: self.shared.identity.node,
-                    origin: Some(submission.origin),
-                    request_id: Some(submission.request_id),
-                    now_ms,
-                    config: &mut inner.config,
-                    diagnostics: &self.shared.diagnostics,
-                    role: PhantomData,
-                };
-                let mut response = <R::Operations as Operations<R>>::dispatch(&mut inner.role, &mut cx, index, &call.payload).await;
+                let response = self.start_invocation(index, call, submission.origin, submission.request_id).await;
                 // A staged config store completes before the response is sent.
-                if !self.persist_staged_config() {
-                    response = Error::Unavailable.into();
-                }
-                response
+                if self.persist_staged_config() { response } else { Error::Unavailable.into() }
             }
             (wire::Request::Node(request), None) => self.answer_node(request),
             _ => Error::UnknownOperation.into(),
         }
+    }
+
+    /// Admits an operation call as an invocation: its reply carries the response when the handler finished on its
+    /// first poll, and the running invocation otherwise.
+    async fn start_invocation(&mut self, index: u8, call: OperationCall, origin: Origin, request_id: RequestId) -> Response {
+        let lanes = match <R::Operations as Operations<R>>::lanes(self.role, index, &call.payload) {
+            Ok(lanes) => lanes,
+            Err(error) => return error.into(),
+        };
+        let definition = &R::CATALOG.operations[usize::from(index)];
+        let admitted = self.invocations.admit(Call {
+            index,
+            operation: call.operation,
+            lanes,
+            priority: definition.priority,
+            timeout: definition.timeout.map(|timeout| Duration::from_millis(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX))),
+            origin: Some(origin),
+            request_id: Some(request_id),
+            payload: call.payload,
+        });
+        let (id, worker) = match admitted {
+            Ok(admitted) => admitted,
+            Err(error) => return error.into(),
+        };
+        if let Some(worker) = worker
+            && let First::Failed(error) = self.invocations.first(worker).await
+        {
+            return error.into();
+        }
+        self.invocations.status(id).map_or_else(|| Error::Unavailable.into(), Response::from)
+    }
+
+    /// Reports settled invocations: each mesh caller gets an invocation event through its event queue.
+    fn report_settled(&mut self) {
+        while let Some(settled) = self.invocations.next_settled() {
+            if let Some(Origin::Lora { peer, broadcast: false, .. }) = settled.origin {
+                let event = EventPayload::Invocation(InvocationEvent {
+                    invocation: settled.invocation,
+                    state: settled.state,
+                });
+                if self.inner.services.events.queue(peer, event).is_none() {
+                    defmt::warn!("invocation event dropped");
+                }
+            }
+        }
+        if !self.persist_staged_config() {
+            defmt::warn!("configuration store failed");
+        }
+        self.publish_ui();
     }
 
     fn answer_node(&mut self, request: wire_node::Request) -> Response {
@@ -576,18 +640,13 @@ where
             }
             // Cleanup Can Outlast A Radio Reply, So This Answers With The State Cancellation Left; A Still Active
             // Invocation Reports Its Terminal State Through Its Event And `node.invocation_status`.
-            wire_node::Request::CancelInvocation(request) => match self.inner.role.cancel_invocation(request.invocation) {
-                Ok(()) => self
-                    .inner
-                    .role
-                    .invocation_status(request.invocation)
-                    .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::InvocationCancelled(snapshot).into()),
+            wire_node::Request::CancelInvocation(request) => match self.invocations.cancel(request.invocation) {
+                Ok(snapshot) => wire_node::Response::InvocationCancelled(snapshot).into(),
                 Err(error) => error.into(),
             },
             wire_node::Request::InvocationStatus(request) => self
-                .inner
-                .role
-                .invocation_status(request.invocation)
+                .invocations
+                .status(request.invocation)
                 .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::InvocationStatus(snapshot).into()),
             wire_node::Request::Restart(request) => {
                 self.inner.platform.restart(request.bootloader);
@@ -598,7 +657,7 @@ where
     }
 
     async fn finish_request(&mut self, origin: Origin, request_id: RequestId, mut response: Response, attach_event: bool) {
-        self.inner.role.after_response(&mut response);
+        self.role.after_response(&mut response);
         let succeeded = response.is_success();
         self.shared.diagnostics.request_completed(succeeded);
         if let Some(activity) = &mut self.inner.activity {
@@ -662,19 +721,7 @@ where
 
     fn handle_tick(&mut self) {
         let now_ms = Instant::now().as_millis();
-        {
-            let inner = &mut *self.inner;
-            let mut cx = Ctx {
-                node: self.shared.identity.node,
-                origin: None,
-                request_id: None,
-                now_ms,
-                config: &mut inner.config,
-                diagnostics: &self.shared.diagnostics,
-                role: PhantomData,
-            };
-            inner.role.tick(&mut cx);
-        }
+        self.role.tick();
         if !self.persist_staged_config() {
             defmt::warn!("configuration store failed");
         }
@@ -685,11 +732,10 @@ where
     }
 
     fn persist_staged_config(&mut self) -> bool {
-        let inner = &mut *self.inner;
-        let Some(document) = inner.config.pending.take() else {
+        let Some(document) = self.shared.config.take_pending() else {
             return true;
         };
-        inner.storage.configuration().store(document).is_ok()
+        self.inner.storage.configuration().store(document).is_ok()
     }
 
     fn publish_ui(&mut self) {
@@ -702,7 +748,7 @@ where
             rows.push("RTT Last / Mean", StatusValue::RoundTrip(stats));
         }
         rows.push("Nearby Devices", StatusValue::Count(u32::try_from(nearby_count).unwrap_or(u32::MAX)));
-        inner.role.status(&mut rows);
+        self.role.status(&mut rows);
         local.rows = rows;
 
         let mut snapshot = Snapshot::new(local);
@@ -802,9 +848,24 @@ mod tests {
     };
     extern crate std;
 
-    use helios_mesh_protocol::node::{Accepted, AuxGpioId, AuxGpioMode, ChannelId, EventId, InvocationId};
+    use core::cell::Cell;
+
+    use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode, EventId, InvocationState, LaneId};
 
     use super::*;
+
+    /// Drives `future` with the runtime's workers alongside, as `Runner::run` does.
+    async fn with_workers<R: Node, T>(
+        role: &'static R, shared: &'static Shared<R>, invocations: &'static Invocations, future: impl core::future::Future<Output = T>,
+    ) -> T {
+        let workers: [_; invocations::WORKERS] = core::array::from_fn(|worker| {
+            invocations::work(role, shared.identity.node, &shared.diagnostics, &shared.config, invocations, worker)
+        });
+        match embassy_futures::select::select(future, join_array(workers)).await {
+            embassy_futures::select::Either::First(output) => output,
+            embassy_futures::select::Either::Second(never) => match never[0] {},
+        }
+    }
 
     const NODE: NodeId = NodeId(566_114);
     const GATEWAY: NodeId = NodeId(273_282);
@@ -882,9 +943,7 @@ mod tests {
     }
 
     impl<O: Operation> Handle<O> for MotionRole {
-        fn call(
-            &mut self, _cx: &mut Ctx<'_, Self>, _request: O::Request,
-        ) -> impl core::future::Future<Output = Result<O::Response, Error>> {
+        fn call(&self, _cx: &Context<'_, Self>, _request: O::Request) -> impl core::future::Future<Output = Result<O::Response, Error>> {
             core::future::ready(Err(Error::Unsupported))
         }
     }
@@ -912,7 +971,7 @@ mod tests {
 
     #[test]
     fn operations_resolve_through_catalog() {
-        let stop = motion_request::<motion::Stop>(&motion::Stop { channel: ChannelId(1) });
+        let stop = motion_request::<motion::Stop>(&motion::Stop { lane: LaneId(1) });
         let admitted = resolve::<MotionRole>(&stop).unwrap();
         assert!(admitted.write && admitted.mesh && admitted.usb);
         assert_eq!(admitted.operation, Some(3));
@@ -1097,7 +1156,7 @@ mod tests {
     }
 
     struct ReplayNode {
-        writes: usize,
+        writes: Cell<usize>,
         refusal: Option<wire_node::AuxGpioError>,
     }
 
@@ -1115,24 +1174,28 @@ mod tests {
 
     impl Handle<gpio::Configure> for ReplayNode {
         fn call(
-            &mut self, _cx: &mut Ctx<'_, Self>, request: gpio::Configure,
+            &self, _cx: &Context<'_, Self>, request: gpio::Configure,
         ) -> impl core::future::Future<Output = Result<gpio::Configure, Error>> {
             core::future::ready(self.refuse().map(|()| request))
         }
     }
 
     impl Handle<gpio::Pulse> for ReplayNode {
-        fn call(&mut self, _cx: &mut Ctx<'_, Self>, _request: gpio::Pulse) -> impl core::future::Future<Output = Result<Accepted, Error>> {
-            core::future::ready(self.refuse().map(|()| Accepted::one(ChannelId(1), InvocationId(1))))
+        fn call(&self, _cx: &Context<'_, Self>, _request: gpio::Pulse) -> impl core::future::Future<Output = Result<(), Error>> {
+            core::future::ready(self.refuse())
         }
     }
 
     impl ReplayNode {
-        fn refuse(&mut self) -> Result<(), Error> {
+        fn new(refusal: Option<wire_node::AuxGpioError>) -> Self {
+            Self { writes: Cell::new(0), refusal }
+        }
+
+        fn refuse(&self) -> Result<(), Error> {
             if let Some(reason) = self.refusal {
                 return Err(Error::AuxGpio { gpio: AuxGpioId(1), reason });
             }
-            self.writes += 1;
+            self.writes.set(self.writes.get() + 1);
             Ok(())
         }
     }
@@ -1178,13 +1241,15 @@ mod tests {
             WedgeFlash,
             ReplayPlatform,
             BootReport::default(),
-            ReplayNode {
-                writes: 0,
-                refusal: Some(wire_node::AuxGpioError::Reserved),
-            },
+            ReplayNode::new(Some(wire_node::AuxGpioError::Reserved)),
         )));
         let (mut runner, _handle) = node.split();
-        let response = poll_bounded(runner.admit_test(lora_gpio_write(GATEWAY, SessionId(1), RequestId(1)), 0), 10_000).unwrap();
+        let parts = (runner.role, runner.shared, runner.invocations);
+        let response = poll_bounded(
+            with_workers(parts.0, parts.1, parts.2, runner.admit_test(lora_gpio_write(GATEWAY, SessionId(1), RequestId(1)), 0)),
+            10_000,
+        )
+        .unwrap();
         assert_eq!(
             response,
             Some(
@@ -1195,7 +1260,9 @@ mod tests {
                 .into()
             )
         );
-        assert_eq!(runner.inner.role.writes, 0);
+        assert_eq!(runner.role.writes.get(), 0);
+        // The refused call settled as a failed invocation, and its gateway learns so through an event.
+        assert_eq!(runner.invocations.status(helios_mesh_protocol::node::InvocationId(1)).unwrap().state, InvocationState::Failed);
     }
 
     #[test]
@@ -1204,25 +1271,39 @@ mod tests {
         const REQUEST: RequestId = RequestId(41);
         let identity = Identity { node: NODE, session: SessionId(1) };
         let node: &'static mut Runtime<ReplayNode, WedgeFlash, ReplayPlatform> = std::boxed::Box::leak(std::boxed::Box::new(
-            Runtime::compose(identity, WedgeFlash, ReplayPlatform, BootReport::default(), ReplayNode { writes: 0, refusal: None }),
+            Runtime::compose(identity, WedgeFlash, ReplayPlatform, BootReport::default(), ReplayNode::new(None)),
         ));
         let (mut runner, _handle) = node.split();
+        let parts = (runner.role, runner.shared, runner.invocations);
 
-        let first = poll_bounded(runner.admit_test(lora_gpio_write(GATEWAY, SessionId(1), REQUEST), 0), STEPS)
-            .expect("the first write should complete");
+        let first = poll_bounded(
+            with_workers(parts.0, parts.1, parts.2, runner.admit_test(lora_gpio_write(GATEWAY, SessionId(1), REQUEST), 0)),
+            STEPS,
+        )
+        .expect("the first write should complete");
         assert!(first.is_some());
-        assert_eq!(runner.inner.role.writes, 1);
+        assert_eq!(runner.role.writes.get(), 1);
 
         let replayed = poll_bounded(
-            runner.admit_test(lora_gpio_write(GATEWAY, SessionId(1), REQUEST), services::binding::BINDING_TIMEOUT_MS - 1),
+            with_workers(
+                parts.0,
+                parts.1,
+                parts.2,
+                runner.admit_test(lora_gpio_write(GATEWAY, SessionId(1), REQUEST), services::binding::BINDING_TIMEOUT_MS - 1),
+            ),
             STEPS,
         )
         .expect("the replay should complete");
         assert_eq!(replayed, first, "the cached response must be replayed");
-        assert_eq!(runner.inner.role.writes, 1, "replay must not repeat the platform mutation");
+        assert_eq!(runner.role.writes.get(), 1, "replay must not repeat the platform mutation");
 
         let rejected = poll_bounded(
-            runner.admit_test(lora_gpio_write(OTHER_GATEWAY, SessionId(8), RequestId(42)), services::binding::BINDING_TIMEOUT_MS),
+            with_workers(
+                parts.0,
+                parts.1,
+                parts.2,
+                runner.admit_test(lora_gpio_write(OTHER_GATEWAY, SessionId(8), RequestId(42)), services::binding::BINDING_TIMEOUT_MS),
+            ),
             STEPS,
         )
         .expect("the competing write should complete");
@@ -1231,7 +1312,7 @@ mod tests {
             Some(Error::BoundElsewhere { gateway: GATEWAY }.into()),
             "the replay refreshed the holder before returning its cached response"
         );
-        assert_eq!(runner.inner.role.writes, 1);
+        assert_eq!(runner.role.writes.get(), 1);
     }
 
     #[test]
@@ -1240,25 +1321,39 @@ mod tests {
         const REQUEST: RequestId = RequestId(41);
         let identity = Identity { node: NODE, session: SessionId(1) };
         let node: &'static mut Runtime<ReplayNode, WedgeFlash, ReplayPlatform> = std::boxed::Box::leak(std::boxed::Box::new(
-            Runtime::compose(identity, WedgeFlash, ReplayPlatform, BootReport::default(), ReplayNode { writes: 0, refusal: None }),
+            Runtime::compose(identity, WedgeFlash, ReplayPlatform, BootReport::default(), ReplayNode::new(None)),
         ));
         let (mut runner, _handle) = node.split();
+        let parts = (runner.role, runner.shared, runner.invocations);
 
-        let first = poll_bounded(runner.admit_test(lora_gpio_pulse(GATEWAY, SessionId(1), REQUEST), 0), STEPS)
-            .expect("the first write should complete");
+        let first = poll_bounded(
+            with_workers(parts.0, parts.1, parts.2, runner.admit_test(lora_gpio_pulse(GATEWAY, SessionId(1), REQUEST), 0)),
+            STEPS,
+        )
+        .expect("the first write should complete");
         assert!(first.is_some());
-        assert_eq!(runner.inner.role.writes, 1);
+        assert_eq!(runner.role.writes.get(), 1);
 
         let replayed = poll_bounded(
-            runner.admit_test(lora_gpio_pulse(GATEWAY, SessionId(1), REQUEST), services::binding::BINDING_TIMEOUT_MS - 1),
+            with_workers(
+                parts.0,
+                parts.1,
+                parts.2,
+                runner.admit_test(lora_gpio_pulse(GATEWAY, SessionId(1), REQUEST), services::binding::BINDING_TIMEOUT_MS - 1),
+            ),
             STEPS,
         )
         .expect("the replay should complete");
         assert_eq!(replayed, first, "the cached response must be replayed");
-        assert_eq!(runner.inner.role.writes, 1, "replay must not repeat the platform mutation");
+        assert_eq!(runner.role.writes.get(), 1, "replay must not repeat the platform mutation");
 
         let rejected = poll_bounded(
-            runner.admit_test(lora_gpio_pulse(OTHER_GATEWAY, SessionId(8), RequestId(42)), services::binding::BINDING_TIMEOUT_MS),
+            with_workers(
+                parts.0,
+                parts.1,
+                parts.2,
+                runner.admit_test(lora_gpio_pulse(OTHER_GATEWAY, SessionId(8), RequestId(42)), services::binding::BINDING_TIMEOUT_MS),
+            ),
             STEPS,
         )
         .expect("the competing write should complete");
@@ -1267,7 +1362,7 @@ mod tests {
             Some(Error::BoundElsewhere { gateway: GATEWAY }.into()),
             "the replay refreshed the holder before returning its cached response"
         );
-        assert_eq!(runner.inner.role.writes, 1);
+        assert_eq!(runner.role.writes.get(), 1);
     }
 
     fn usb_poll(request_id: u32) -> Submission {
@@ -1340,9 +1435,9 @@ mod tests {
         assert_eq!(retained[RESPONSE_CAPACITY - 1], RequestId(overflow_id), "the newest completion must still land");
     }
     struct MiddlewareNode {
-        writes: usize,
-        responses: usize,
-        gateway_request: bool,
+        writes: Cell<usize>,
+        responses: Cell<usize>,
+        gateway_request: Cell<bool>,
     }
 
     impl Node for MiddlewareNode {
@@ -1354,23 +1449,24 @@ mod tests {
 
         const METADATA: Metadata = WedgeRole::METADATA;
 
-        fn before_request(&mut self, request: &mut wire::Request) -> Result<(), Error> {
+        fn before_request(&self, request: &mut wire::Request) -> Result<(), Error> {
             if matches!(request, wire::Request::Node(wire_node::Request::Poll(_))) {
-                *request = if self.gateway_request { helios_mesh_protocol::gateway::Nodes { after: None }.into() } else { gpio_write() };
+                *request =
+                    if self.gateway_request.get() { helios_mesh_protocol::gateway::Nodes { after: None }.into() } else { gpio_write() };
             }
             Ok(())
         }
 
-        fn after_response(&mut self, _response: &mut Response) {
-            self.responses += 1;
+        fn after_response(&self, _response: &mut Response) {
+            self.responses.set(self.responses.get() + 1);
         }
     }
 
     impl Handle<gpio::Configure> for MiddlewareNode {
         fn call(
-            &mut self, _cx: &mut Ctx<'_, Self>, request: gpio::Configure,
+            &self, _cx: &Context<'_, Self>, request: gpio::Configure,
         ) -> impl core::future::Future<Output = Result<gpio::Configure, Error>> {
-            self.writes += 1;
+            self.writes.set(self.writes.get() + 1);
             core::future::ready(Ok(request))
         }
     }
@@ -1383,15 +1479,17 @@ mod tests {
             ReplayPlatform,
             BootReport::default(),
             MiddlewareNode {
-                writes: 0,
-                responses: 0,
-                gateway_request: false,
+                writes: Cell::new(0),
+                responses: Cell::new(0),
+                gateway_request: Cell::new(false),
             },
         )));
         let (mut runner, _handle) = node.split();
-        assert!(poll_bounded(runner.handle_submission(lora_gpio_write(GATEWAY, SessionId(1), RequestId(1))), 10_000).is_some());
+        let parts = (runner.role, runner.shared, runner.invocations);
+        let write = runner.handle_submission(lora_gpio_write(GATEWAY, SessionId(1), RequestId(1)));
+        assert!(poll_bounded(with_workers(parts.0, parts.1, parts.2, write), 10_000).is_some());
         runner.shared.mesh_replies.try_receive().unwrap();
-        assert_eq!(runner.inner.role.writes, 1);
+        assert_eq!(runner.role.writes.get(), 1);
 
         let read = Submission {
             request: wire_node::Poll.into(),
@@ -1399,16 +1497,16 @@ mod tests {
         };
         assert!(poll_bounded(runner.handle_submission(read), 10_000).is_some());
         assert_eq!(runner.shared.mesh_replies.try_receive().unwrap().response, Error::BoundElsewhere { gateway: GATEWAY }.into());
-        assert_eq!(runner.inner.role.writes, 1);
+        assert_eq!(runner.role.writes.get(), 1);
 
-        runner.inner.role.gateway_request = true;
+        runner.role.gateway_request.set(true);
         let read = Submission {
             request: wire_node::Poll.into(),
             ..lora_gpio_write(GATEWAY, SessionId(1), RequestId(3))
         };
         assert!(poll_bounded(runner.handle_submission(read), 10_000).is_some());
         assert_eq!(runner.shared.mesh_replies.try_receive().unwrap().response, Error::Unauthorized.into());
-        assert_eq!(runner.inner.role.writes, 1);
-        assert_eq!(runner.inner.role.responses, 3);
+        assert_eq!(runner.role.writes.get(), 1);
+        assert_eq!(runner.role.responses.get(), 3);
     }
 }

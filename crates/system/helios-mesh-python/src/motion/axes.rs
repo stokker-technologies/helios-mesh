@@ -61,18 +61,12 @@ impl PyAxesGuard {
 
     fn turn_together<'py>(&self, py: Python<'py>, degrees: Vec<f64>) -> PyResult<Bound<'py, PyAny>> {
         let guard = self.inner.clone();
-        awaitable(py, async move {
-            let snapshots = guard.turn_together(&degrees).await?;
-            Ok(snapshots.into_iter().map(crate::node::PyInvocationSnapshot::wrap).collect::<Vec<_>>())
-        })
+        awaitable(py, async move { guard.turn_together(&degrees).await.map(crate::node::PyInvocationSnapshot::wrap) })
     }
 
     fn start_turn_together<'py>(&self, py: Python<'py>, degrees: Vec<f64>) -> PyResult<Bound<'py, PyAny>> {
         let guard = self.inner.clone();
-        awaitable(py, async move {
-            let invocations = guard.start_turn_together(&degrees).await?;
-            Ok(invocations.into_iter().map(PyInvocation::wrap).collect::<Vec<_>>())
-        })
+        awaitable(py, async move { guard.start_turn_together(&degrees).await.map(PyInvocation::wrap) })
     }
 
     fn __aenter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {

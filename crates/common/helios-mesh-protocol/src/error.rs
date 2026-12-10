@@ -73,6 +73,10 @@ pub enum Error {
     #[error("{self:?}")]
     UnknownOperation,
 
+    /// The invocation ran past its operation's timeout and was cancelled.
+    #[error("{self:?}")]
+    Timeout,
+
     // A Code From Newer Firmware.
     #[error("{self:?}")]
     Unknown { code: u8 },

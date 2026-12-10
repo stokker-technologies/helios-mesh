@@ -32,7 +32,8 @@ use crate::{
 
 /* === Constants === */
 
-pub const MAX_CHANNELS: usize = 4;
+/// The most lanes one node declares; a [`LaneSet`] holds one bit per lane.
+pub const MAX_LANES: usize = 8;
 pub const MAX_NODE_LABEL: usize = 24;
 pub const AUX_GPIO_COUNT: usize = 4;
 const AUX_GPIO_MAX_ID: u8 = 4;
@@ -71,7 +72,7 @@ pub struct SessionId(pub u16);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, Schema)]
 #[repr(transparent)]
-pub struct ChannelId(pub u8);
+pub struct LaneId(pub u8);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, Schema)]
 #[repr(transparent)]
@@ -125,19 +126,10 @@ pub struct NodeDescription {
     pub operations: super::operation::OperationSet,
 }
 
-/// One invocation an operation started, named with the channel it runs on.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, Schema)]
-pub struct InvocationRef {
-    pub channel: ChannelId,
-
-    pub invocation: InvocationId,
-}
-
-/// The invocations an operation started; gateways track them for operations whose admission names invocations.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Accepted {
-    pub invocations: heapless::Vec<InvocationRef, MAX_CHANNELS>,
-}
+/// The lanes an invocation holds, as a bit set over lane identifiers.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize, Schema)]
+#[repr(transparent)]
+pub struct LaneSet(pub u8);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NodeStatus {
@@ -148,17 +140,24 @@ pub struct NodeStatus {
     pub auxiliary_gpio_access: [AuxGpioAccess; AUX_GPIO_COUNT],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// One invocation as the node runtime tracks it; an operation call answers with its first snapshot.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct InvocationSnapshot {
     pub id: InvocationId,
 
-    pub channel: ChannelId,
+    /// The node operation's identifier (`0x40` onward).
+    pub operation: u8,
+
+    pub lanes: LaneSet,
 
     pub state: InvocationState,
 
     pub error: Option<crate::error::Error>,
 
     pub cleanup_error: Option<crate::error::Error>,
+
+    /// The operation's encoded response, present once the invocation completed.
+    pub response: Option<crate::contract::Payload>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -315,21 +314,85 @@ impl NodeInfo {
     }
 }
 
-impl Accepted {
+impl LaneSet {
+    pub const EMPTY: Self = Self(0);
+
     #[must_use]
-    pub fn one(channel: ChannelId, invocation: InvocationId) -> Self {
-        let mut invocations = heapless::Vec::new();
-        let _ = invocations.push(InvocationRef { channel, invocation });
-        Self { invocations }
+    pub const fn one(lane: LaneId) -> Self {
+        assert!((lane.0 as usize) < MAX_LANES, "lane identifiers are below MAX_LANES");
+        Self(1 << lane.0)
     }
 
-    /// The single invocation a one-channel operation started.
     #[must_use]
-    pub fn invocation(&self) -> Option<InvocationId> {
-        match self.invocations.as_slice() {
-            [single] => Some(single.invocation),
-            _ => None,
+    pub const fn all(count: usize) -> Self {
+        assert!(count <= MAX_LANES, "a node declares at most MAX_LANES lanes");
+        #[expect(clippy::cast_possible_truncation, reason = "count is at most MAX_LANES, so the mask fits a byte")]
+        let mask = ((1_u16 << count) - 1) as u8;
+        Self(mask)
+    }
+
+    #[must_use]
+    pub const fn with(self, lane: LaneId) -> Self {
+        Self(self.0 | Self::one(lane).0)
+    }
+
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[must_use]
+    pub const fn contains(self, lane: LaneId) -> bool {
+        (lane.0 as usize) < MAX_LANES && self.0 & (1 << lane.0) != 0
+    }
+
+    #[must_use]
+    pub const fn intersects(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = LaneId> {
+        (0..u8::try_from(MAX_LANES).unwrap_or(u8::MAX)).map(LaneId).filter(move |lane| self.contains(*lane))
+    }
+}
+
+impl InvocationSnapshot {
+    /// A running or queued invocation.
+    #[must_use]
+    pub const fn active(id: InvocationId, operation: u8, lanes: LaneSet) -> Self {
+        Self {
+            id,
+            operation,
+            lanes,
+            state: InvocationState::Active,
+            error: None,
+            cleanup_error: None,
+            response: None,
         }
+    }
+
+    /// A completed invocation of a call that held no lanes.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::error::Error::Unavailable`] when the response does not fit one payload.
+    pub fn completed<T: Serialize + ?Sized>(id: InvocationId, operation: u8, response: &T) -> Result<Self, crate::error::Error> {
+        Ok(Self {
+            state: InvocationState::Completed,
+            response: Some(crate::contract::encode_payload(response)?),
+            ..Self::active(id, operation, LaneSet::EMPTY)
+        })
+    }
+
+    /// Whether the invocation reached a terminal state.
+    #[must_use]
+    pub const fn is_settled(&self) -> bool {
+        !matches!(self.state, InvocationState::Active)
     }
 }
 
