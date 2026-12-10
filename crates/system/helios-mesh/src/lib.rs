@@ -98,7 +98,7 @@ pub use helios_mesh_protocol::node::{
 pub use helios_mesh_protocol::node::{InvocationId, InvocationSnapshot, InvocationState, LaneId, LaneSet};
 
 #[cfg(feature = "firmware")]
-pub use helios_mesh_core::{boot::BootReport, diagnostics::Diagnostics, peripheral};
+pub use helios_mesh_core::{boot::BootReport, diagnostics::Diagnostics, firmware::Firmware, link, peripheral};
 
 #[cfg(feature = "firmware")]
 pub use helios_mesh_drivers::motor::{

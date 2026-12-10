@@ -36,6 +36,7 @@ use embassy_time::{Duration, Instant, MockDriver, Timer};
 // Local Imports
 use helios_mesh_core::{
     boot::BootReport,
+    firmware::Firmware,
     identity::Identity,
     link::{
         LinkManager,
@@ -287,13 +288,12 @@ async fn usb(host: &Host, id: u32, destination: NodeId, request: Request) -> Res
 /// A gateway: the runtime, and a routing link manager over a USB pipe and the simulated radio.
 fn gateway(link: SimulatedLink) -> (impl Future<Output = ()>, Host) {
     let runtime = Runtime::compose(Identity { node: GATEWAY, session: SESSION }, NoStorage, Board, BootReport::default(), Gateway);
-    let (node, handle) = Box::leak(Box::new(runtime)).split();
     let (host, reader, writer) = usb::pipe();
-    let links = Box::leak(Box::new(LinkManager::new(UsbLink::new(reader, writer), Some(link)).routing(Box::leak(Box::new(Routes::new())))));
+    let links = LinkManager::new(UsbLink::new(reader, writer), Some(link)).routing(Box::leak(Box::new(Routes::new())));
+    let firmware = Firmware::new(Box::leak(Box::new(runtime)), Box::leak(Box::new(links)));
     (
         async move {
-            join(node.run(), links.run(handle)).await;
-            unreachable!()
+            firmware.run().await;
         },
         host,
     )

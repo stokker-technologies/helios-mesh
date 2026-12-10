@@ -31,6 +31,7 @@ use static_cell::StaticCell;
 use helios_mesh_board_feather_rp2040::{self as board, peripherals};
 use helios_mesh_core::{
     boot::Boot,
+    firmware::Firmware,
     link::{LinkManager, usb::UsbLink},
     node::{self, Node as _},
     peripheral::{self, Optional},
@@ -98,29 +99,18 @@ async fn main(spawner: Spawner) {
     let boot = boot.seal();
     defmt::assert!(boot.declares::<Peripherals>());
     let sidecar = Sidecar::initialize(&mut board);
-    let (node, handle) = NODE
-        .init(node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, sidecar))
-        .split();
+    let runtime =
+        NODE.init(node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, sidecar));
 
     info!("sidecar ready id={}", node_id.0);
 
     let (usb_reader, usb_writer) = board.usb;
-    spawner.spawn(defmt::unwrap!(links_task(LINKS.init(LinkManager::new(UsbLink::new(usb_reader, usb_writer), radio)), handle)));
+    let firmware = Firmware::new(runtime, LINKS.init(LinkManager::new(UsbLink::new(usb_reader, usb_writer), radio)));
+    let handle = firmware.handle();
     if let (Some(display), Some(snapshots)) = (display, handle.ui()) {
         display.spawn(spawner, snapshots);
     }
-    spawner.spawn(defmt::unwrap!(node_task(node)));
-    core::future::pending::<()>().await;
-}
-
-#[embassy_executor::task]
-async fn node_task(node: node::Runner<Sidecar, board::Storage, board::Platform>) -> ! {
-    node.run().await
-}
-
-#[embassy_executor::task]
-async fn links_task(links: &'static mut Links, node: node::RuntimeHandle<Sidecar>) -> ! {
-    links.run(node).await
+    firmware.run().await
 }
 
 /* === Tests === */

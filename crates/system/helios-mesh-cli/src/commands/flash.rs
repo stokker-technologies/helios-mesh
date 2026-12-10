@@ -54,7 +54,8 @@ const HEARTBEAT_TICKS: u32 = 10;
 
 #[derive(Debug, ClapArgs)]
 pub(crate) struct Args {
-    uf2: PathBuf,
+    /// A UF2 file, or the name of a node binary built by `helios-mesh build`.
+    image: String,
 }
 
 /* === Enums === */
@@ -94,10 +95,8 @@ pub(crate) async fn run(target: &Target, args: Args) -> Result<()> {
     if target.addresses_remote() {
         return Err(Error::Flash("flash writes over USB; --node is not supported".into()));
     }
-    if !args.uf2.is_file() {
-        return Err(Error::Flash(format!("UF2 image {} not found", args.uf2.display())));
-    }
-    if target.selects_attached_device() { trigger_and_flash(target, &args.uf2).await } else { flash_via_volume(&args.uf2) }
+    let image = super::build::resolve_image(&args.image)?;
+    if target.selects_attached_device() { trigger_and_flash(target, &image).await } else { flash_via_volume(&image) }
 }
 
 /* === Private Functions === */

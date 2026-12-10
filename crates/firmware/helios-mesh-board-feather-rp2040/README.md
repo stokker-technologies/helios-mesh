@@ -264,6 +264,13 @@ role's UF2 to the mounted `RPI-RP2` volume, or run:
 mise run dev:cli -- flash target/package/firmware/helios-mesh-node-sidecar.uf2
 ```
 
+`helios-mesh build` builds a firmware package's node binaries itself: it
+cross-compiles each binary for `thumbv6m-none-eabi` in release and writes
+`target/helios/<binary>.uf2`. `helios-mesh flash <binary>` then takes the
+binary's name in place of a path, for example
+`mise run dev:cli -- build -p helios-mesh-nodes -F firmware` followed by
+`mise run dev:cli -- flash helios-mesh-node-sidecar`.
+
 The CLI refuses to copy unless exactly one BOOTSEL volume is mounted.
 `mise run dev:cli -- --device <id> flash <image.uf2>` combines the selected
 node's bootloader entry, volume wait, copy, and post-flash status check. It
@@ -447,7 +454,11 @@ See [Request Pipeline](#request-pipeline) for ordering.
    and declare its `LANES`. Hold its hardware as normal Rust fields behind
    locks.
 3. Add a composition root that declares the complete hardware assembly and
-   takes each resource once. Register the firmware binary and its build artifact.
+   takes each resource once, composes the runtime and the link manager into
+   statics, and ends in `Firmware::new(runtime, links).run().await`. Register
+   the firmware binary and its build artifact. The package's `build.rs` calls
+   `helios_mesh_build::configure()`, which writes the RP2040 `memory.x` and
+   links the binaries with `cortex-m-rt` and `defmt`.
 4. Hosts need no rebuild to reach the node: it connects as
    `ConnectedNode::Generic`, and `NodeHandle::call` (Rust) or
    `operation` with a registered descriptor (Rust, Python) drives its
@@ -582,9 +593,9 @@ envelope; hosts also reconcile through invocation status.
 ## Runtime Topology
 
 Each firmware binary explicitly composes long-lived Embassy residents. Bounded
-channels connect transport and driver owners. The node runner joins the
-request loop with a fixed pool of invocation workers in one task; nodes spawn
-nothing.
+channels connect link and driver owners. `Firmware::run` runs the node runner
+and the link manager together in the binary's main task; the runner joins the
+request loop with a fixed pool of invocation workers. Nodes spawn nothing.
 
 ### Core 0
 
