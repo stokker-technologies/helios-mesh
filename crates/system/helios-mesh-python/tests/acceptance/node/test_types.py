@@ -30,7 +30,7 @@ import pytest
 
 # Local Imports
 from helios_mesh.node import (
-    MAX_SATELLITES,
+    MAX_PERIPHERALS,
     AuxGpioId,
     AuxGpioMode,
     Bootloader,
@@ -39,9 +39,9 @@ from helios_mesh.node import (
     LaneId,
     NodeDescription,
     NodeId,
-    SatelliteName,
-    SatelliteReport,
-    SatelliteState,
+    PeripheralReport,
+    PeripheralState,
+    PeripheralStatus,
 )
 
 # Type Checking Imports
@@ -92,19 +92,18 @@ def test_enum_values_names() -> None:
     assert AuxGpioMode.DRIVE_LOW == AuxGpioMode.DRIVE_LOW
     assert AuxGpioMode.DRIVE_LOW != AuxGpioMode.DRIVE_HIGH
     assert Bootloader.USB.name == "usb"
-    assert SatelliteName.RADIO.name == "radio"
-    assert str(SatelliteName.DISPLAY_TFT) == "display_tft"
-    assert SatelliteName.DISPLAY_OLED != SatelliteName.MOTOR_WING
-    assert SatelliteState.READY.name == "ready"
-    assert SatelliteState.ABSENT != SatelliteState.FAULTED
+    assert PeripheralState.READY.name == "ready"
+    assert str(PeripheralState.FAULTED) == "faulted"
+    assert PeripheralState.ABSENT != PeripheralState.FAULTED
 
 
-def test_satellite_surface_bounded() -> None:
-    assert MAX_SATELLITES == 8
-    assert SatelliteReport.__module__ == "helios_mesh.node"
-    # Satellites are boot-static (sealed once, never revised) so they ride
-    # NodeDescription, not the per-request dynamic NodeStatus.
-    assert hasattr(NodeDescription, "satellites")
+def test_peripheral_surface_bounded() -> None:
+    assert MAX_PERIPHERALS == 8
+    assert PeripheralReport.__module__ == "helios_mesh.node"
+    assert PeripheralStatus.__module__ == "helios_mesh.node"
+    # Peripherals are boot-static (sealed once, never revised) so their states
+    # ride NodeDescription; names come from node.peripherals().
+    assert hasattr(NodeDescription, "peripherals")
 
 
 def test_invocation_states_lifecycle() -> None:

@@ -82,7 +82,7 @@ impl PyJournalEvent {
             | JournalEvent::MeshResponseSent { peer, .. }
             | JournalEvent::MeshTransmit { peer, .. } => Some(PyNodeId::wrap(peer)),
             JournalEvent::NodeEvicted { node } | JournalEvent::InvocationCacheSaturated { node, .. } => Some(PyNodeId::wrap(node)),
-            JournalEvent::SatelliteState { .. }
+            JournalEvent::PeripheralState { .. }
             | JournalEvent::MotionStopped { .. }
             | JournalEvent::MotionCompleted { .. }
             | JournalEvent::I2cBaudApplied { .. } => None,
@@ -101,7 +101,7 @@ impl PyJournalEvent {
             | JournalEvent::MeshTransmit { request_id, .. } => Some(request_id.0),
             JournalEvent::EventQueued { .. }
             | JournalEvent::NodeEvicted { .. }
-            | JournalEvent::SatelliteState { .. }
+            | JournalEvent::PeripheralState { .. }
             | JournalEvent::InvocationCacheSaturated { .. }
             | JournalEvent::MotionStopped { .. }
             | JournalEvent::MotionCompleted { .. }

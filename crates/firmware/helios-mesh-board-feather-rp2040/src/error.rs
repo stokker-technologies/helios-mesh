@@ -7,7 +7,7 @@
  * ***
  */
 
-// Preserve Board Setup And Satellite Failures
+// Preserve Board Setup And Peripheral Failures
 
 /* === Modules === */
 
@@ -40,11 +40,11 @@ pub enum Error {
     Hardware(#[from] HardwareError),
 
     #[cfg(all(target_arch = "arm", target_os = "none"))]
-    #[error("radio satellite failed: {0}")]
+    #[error("radio failed: {0}")]
     Radio(#[from] crate::board::RadioUnavailable),
 
     #[cfg(target_arch = "arm")]
-    #[error("motor satellite failed: {0}")]
+    #[error("motor wing failed: {0}")]
     Motor(#[from] crate::wings::MotorUnavailable),
 }
 

@@ -7,7 +7,7 @@
  * ***
  */
 
-// One-shot boot-time satellite bring-up and its sealed public report.
+// One-shot boot-time peripheral initialization and its sealed report.
 
 /* === Modules === */
 
@@ -16,13 +16,13 @@
 /* === Imports === */
 
 // Standard Library Imports
-use core::future::Future;
 
 // Third Party Imports
 use defmt::Format;
 
 // Local Imports
-use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteName, SatelliteReport, SatelliteState};
+use crate::peripheral::{Declared, Peripheral, Peripherals};
+use helios_mesh_protocol::peripheral::{MAX_PERIPHERALS, PeripheralReport, PeripheralState, PeripheralStatus, peripheral_identifier};
 
 /* === Constants === */
 
@@ -32,80 +32,93 @@ use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteName, SatelliteRe
 
 /* === Structs === */
 
+/// Initializes a node's peripherals in boot order, recording each outcome.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Boot {
-    reports: heapless::Vec<SatelliteReport, MAX_SATELLITES>,
+    entries: heapless::Vec<Entry, MAX_PERIPHERALS>,
 }
 
+/// Every peripheral's outcome, sealed once boot finishes.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BootReport {
-    reports: heapless::Vec<SatelliteReport, MAX_SATELLITES>,
+    entries: heapless::Vec<Entry, MAX_PERIPHERALS>,
+}
+
+/// One peripheral's identifier and outcome.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Entry {
+    pub identifier: &'static str,
+
+    pub status: PeripheralStatus,
 }
 
 /* === Enums === */
 
+/// How a peripheral's initialization went.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Outcome<T, F = ()> {
     Ready(T),
-
     Absent,
-
     Faulted(F),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CatalogError {
-    #[error("satellite {0:?} is registered twice")]
-    Duplicate(SatelliteName),
+    #[error("peripheral {0} is initialized twice")]
+    Duplicate(&'static str),
 
-    #[error("the satellite catalog is full")]
+    #[error("the peripheral catalog is full")]
     Full,
 }
 
 /* === Traits === */
-
-pub trait Satellite: Sized {
-    const NAME: SatelliteName;
-
-    type Ready;
-
-    type Fault: Format;
-
-    fn bring_up(self) -> impl Future<Output = Outcome<Self::Ready, Self::Fault>>;
-}
 
 /* === Implementations === */
 
 impl Boot {
     #[must_use]
     pub const fn new() -> Self {
-        Self { reports: heapless::Vec::new() }
+        Self { entries: heapless::Vec::new() }
     }
 
-    pub async fn bring_up<S: Satellite>(&mut self, satellite: S) -> crate::Result<Option<S::Ready>> {
-        self.reserve(S::NAME)?;
-        let (state, ready) = match satellite.bring_up().await {
-            Outcome::Ready(ready) => (SatelliteState::Ready, Some(ready)),
-            Outcome::Absent => (SatelliteState::Absent, None),
+    /// Initializes one declared peripheral from the resources the board handed out, or records it absent when the
+    /// board had none for it.
+    ///
+    /// # Errors
+    ///
+    /// The peripheral was already initialized, or the catalog is full.
+    pub async fn initialize<D: Declared>(
+        &mut self, resources: Option<<D::Peripheral as Peripheral>::Resources>,
+    ) -> crate::Result<Option<<D::Peripheral as Peripheral>::Ready>> {
+        let identifier = <D::Peripheral as Peripheral>::METADATA.identifier;
+        self.reserve(identifier)?;
+        let outcome = match resources {
+            Some(resources) => D::Peripheral::initialize(resources).await,
+            None => Outcome::Absent,
+        };
+        let (state, ready) = match outcome {
+            Outcome::Ready(ready) => (PeripheralState::Ready, Some(ready)),
+            Outcome::Absent => (PeripheralState::Absent, None),
             Outcome::Faulted(fault) => {
-                warn_fault(S::NAME, &fault);
-                (SatelliteState::Faulted, None)
+                warn_fault(identifier, &fault);
+                (PeripheralState::Faulted, None)
             }
         };
-        self.reports.push(SatelliteReport { name: S::NAME, state }).map_err(|_| CatalogError::Full)?;
+        let status = PeripheralStatus { required: D::REQUIRED, state };
+        self.entries.push(Entry { identifier, status }).map_err(|_| CatalogError::Full)?;
         Ok(ready)
     }
 
     #[must_use]
     pub fn seal(self) -> BootReport {
-        BootReport { reports: self.reports }
+        BootReport { entries: self.entries }
     }
 
-    fn reserve(&self, name: SatelliteName) -> Result<(), CatalogError> {
-        if self.reports.iter().any(|report| report.name == name) {
-            return Err(CatalogError::Duplicate(name));
+    fn reserve(&self, identifier: &'static str) -> Result<(), CatalogError> {
+        if self.entries.iter().any(|entry| entry.identifier == identifier) {
+            return Err(CatalogError::Duplicate(identifier));
         }
-        if self.reports.is_full() {
+        if self.entries.is_full() {
             return Err(CatalogError::Full);
         }
         Ok(())
@@ -114,43 +127,64 @@ impl Boot {
 
 impl BootReport {
     #[must_use]
-    pub fn satellites(&self) -> &[SatelliteReport] {
-        &self.reports
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
     }
 
     #[must_use]
-    pub fn state(&self, name: SatelliteName) -> Option<SatelliteState> {
-        self.reports.iter().find(|report| report.name == name).map(|report| report.state)
+    pub fn state(&self, identifier: &str) -> Option<PeripheralState> {
+        self.entries.iter().find(|entry| entry.identifier == identifier).map(|entry| entry.status.state)
     }
 
     #[must_use]
-    pub fn is_ready(&self, name: SatelliteName) -> bool {
-        self.state(name) == Some(SatelliteState::Ready)
+    pub fn is_ready(&self, identifier: &str) -> bool {
+        self.state(identifier) == Some(PeripheralState::Ready)
     }
 
-    pub(crate) fn wire_reports(&self) -> heapless::Vec<SatelliteReport, MAX_SATELLITES> {
-        self.reports.clone()
+    /// Whether peripheral `P` initialized.
+    #[must_use]
+    pub fn is_ready_of<P: Peripheral>(&self) -> bool {
+        self.is_ready(P::METADATA.identifier)
+    }
+
+    /// Whether a required peripheral did not initialize, leaving the node in its fault state.
+    #[must_use]
+    pub fn faulted(&self) -> bool {
+        self.entries.iter().any(|entry| entry.status.faults_node())
+    }
+
+    /// The named report for the peripheral at boot-order `index`.
+    #[must_use]
+    pub fn report(&self, index: u8) -> Option<PeripheralReport> {
+        let entry = self.entries.get(usize::from(index))?;
+        Some(PeripheralReport {
+            index,
+            identifier: peripheral_identifier(entry.identifier).unwrap_or_default(),
+            required: entry.status.required,
+            state: entry.status.state,
+        })
+    }
+
+    /// Whether boot initialized exactly the peripherals `P` declares, in its order and with its requirements, so the
+    /// build-time checks on `P` cover what actually runs.
+    #[must_use]
+    pub fn declares<P: Peripherals>(&self) -> bool {
+        self.entries.len() == P::DECLARATIONS.len()
+            && self.entries.iter().zip(P::DECLARATIONS).all(|(entry, declaration)| {
+                entry.identifier == declaration.metadata.identifier && entry.status.required == declaration.required
+            })
+    }
+
+    pub(crate) fn statuses(&self) -> heapless::Vec<PeripheralStatus, MAX_PERIPHERALS> {
+        self.entries.iter().map(|entry| entry.status).collect()
     }
 }
 
 impl Format for CatalogError {
     fn format(&self, formatter: defmt::Formatter) {
         match self {
-            Self::Duplicate(SatelliteName::Radio) => {
-                defmt::write!(formatter, "duplicate radio satellite");
-            }
-            Self::Duplicate(SatelliteName::DisplayTft) => {
-                defmt::write!(formatter, "duplicate TFT display satellite");
-            }
-            Self::Duplicate(SatelliteName::DisplayOled) => {
-                defmt::write!(formatter, "duplicate OLED display satellite");
-            }
-            Self::Duplicate(SatelliteName::MotorWing) => {
-                defmt::write!(formatter, "duplicate motor wing satellite");
-            }
-            Self::Full => {
-                defmt::write!(formatter, "satellite catalog full");
-            }
+            Self::Duplicate(identifier) => defmt::write!(formatter, "peripheral {=str} initialized twice", identifier),
+            Self::Full => defmt::write!(formatter, "peripheral catalog full"),
         }
     }
 }
@@ -159,19 +193,8 @@ impl Format for CatalogError {
 
 /* === Private Functions === */
 
-fn warn_fault<F: Format>(name: SatelliteName, fault: &F) {
-    match name {
-        SatelliteName::Radio => defmt::warn!("radio satellite bring-up faulted: {}", fault),
-        SatelliteName::DisplayTft => {
-            defmt::warn!("TFT display satellite bring-up faulted: {}", fault);
-        }
-        SatelliteName::DisplayOled => {
-            defmt::warn!("OLED display satellite bring-up faulted: {}", fault);
-        }
-        SatelliteName::MotorWing => {
-            defmt::warn!("motor wing satellite bring-up faulted: {}", fault);
-        }
-    }
+fn warn_fault<F: Format>(identifier: &str, fault: &F) {
+    defmt::warn!("peripheral {=str} faulted: {}", identifier, fault);
 }
 
 /* === Tests === */

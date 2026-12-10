@@ -77,7 +77,7 @@ fn description(coordinator: bool) -> NodeDescription {
         helios_mesh::kinds::node_identifier(if coordinator { helios_mesh::kinds::GATEWAY } else { helios_mesh::kinds::SIDECAR }).unwrap();
     NodeDescription {
         info,
-        satellites: heapless::Vec::new(),
+        peripherals: heapless::Vec::new(),
         operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
     }
 }
@@ -238,6 +238,42 @@ async fn leased_identity() {
     let seen = responder.await.unwrap();
     // Dropping the last clone of a handle that called an operation releases its lease.
     assert!(matches!(seen.last().unwrap().request, Request::Node(node::Request::ReleaseLease(_))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn peripherals_named_in_order() {
+    use helios_mesh::{PeripheralReport, PeripheralState, PeripheralStatus};
+    let statuses = [
+        PeripheralStatus {
+            required: false,
+            state: PeripheralState::Ready,
+        },
+        PeripheralStatus {
+            required: true,
+            state: PeripheralState::Absent,
+        },
+    ];
+    let report = move |index: u8| PeripheralReport {
+        index,
+        identifier: ["adafruit.rfm95", "adafruit.motor_featherwing"][usize::from(index)].try_into().unwrap(),
+        required: statuses[usize::from(index)].required,
+        state: statuses[usize::from(index)].state,
+    };
+    let (connection, device) = testing::connected();
+    let responder = testing::respond(device, move |request| match request {
+        Request::Node(node::Request::Describe(_)) => {
+            let mut description = description(false);
+            description.peripherals = heapless::Vec::from_slice(&statuses).unwrap();
+            node::Response::Description(description).into()
+        }
+        Request::Node(node::Request::ReadPeripheral(read)) => node::Response::Peripheral(report(read.index)).into(),
+        other => panic!("unexpected request: {other:?}"),
+    });
+    {
+        let node = testing::node(connection, NODE, false);
+        assert_eq!(node.peripherals().await.unwrap(), [report(0), report(1)]);
+    }
+    assert_eq!(responder.await.unwrap().len(), 3);
 }
 
 #[tokio::test(start_paused = true)]

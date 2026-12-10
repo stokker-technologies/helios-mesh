@@ -21,10 +21,8 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use super::{
-    PyAuxGpioAccess, PyAuxGpioMode, PyInvocationId, PyInvocationState, PyLaneId, PyNodeId, PyNodeInfo, PySatelliteName, PySatelliteState,
-};
-use helios_mesh::node::{InvocationSnapshot, NodeStatus, SatelliteReport};
+use super::{PyAuxGpioAccess, PyAuxGpioMode, PyInvocationId, PyInvocationState, PyLaneId, PyNodeId, PyNodeInfo, PyPeripheralState};
+use helios_mesh::node::{InvocationSnapshot, NodeStatus, PeripheralReport, PeripheralStatus};
 
 /* === Constants === */
 
@@ -34,10 +32,18 @@ use helios_mesh::node::{InvocationSnapshot, NodeStatus, SatelliteReport};
 
 /* === Structs === */
 
-#[pyclass(name = "SatelliteReport", module = "helios_mesh.node", frozen, skip_from_py_object)]
+/// One declared peripheral's state, as `NodeDescription.peripherals` lists it in boot order.
+#[pyclass(name = "PeripheralStatus", module = "helios_mesh.node", frozen, skip_from_py_object)]
 #[derive(Clone)]
-pub(crate) struct PySatelliteReport {
-    pub(super) inner: SatelliteReport,
+pub(crate) struct PyPeripheralStatus {
+    pub(super) inner: PeripheralStatus,
+}
+
+/// One declared peripheral, named, as `node.peripherals()` returns it.
+#[pyclass(name = "PeripheralReport", module = "helios_mesh.node", frozen, skip_from_py_object)]
+#[derive(Clone)]
+pub(crate) struct PyPeripheralReport {
+    pub(crate) inner: PeripheralReport,
 }
 
 #[pyclass(name = "NodeStatus", module = "helios_mesh.node", frozen, skip_from_py_object)]
@@ -66,15 +72,49 @@ pub(crate) struct PyLeaseStatus {
 /* === Implementations === */
 
 #[pymethods]
-impl PySatelliteReport {
+impl PyPeripheralStatus {
+    /// Whether the node serves its own operations only when this peripheral is ready.
     #[getter]
-    const fn name(&self) -> PySatelliteName {
-        PySatelliteName::wrap(self.inner.name)
+    const fn required(&self) -> bool {
+        self.inner.required
     }
 
     #[getter]
-    const fn state(&self) -> PySatelliteState {
-        PySatelliteState::wrap(self.inner.state)
+    const fn state(&self) -> PyPeripheralState {
+        PyPeripheralState::wrap(self.inner.state)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("{:?}", self.inner)
+    }
+
+    fn __eq__(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
+}
+
+#[pymethods]
+impl PyPeripheralReport {
+    /// Its position in boot order.
+    #[getter]
+    const fn index(&self) -> u8 {
+        self.inner.index
+    }
+
+    /// Its dotted identifier, such as `adafruit.motor_featherwing`.
+    #[getter]
+    fn identifier(&self) -> &str {
+        &self.inner.identifier
+    }
+
+    #[getter]
+    const fn required(&self) -> bool {
+        self.inner.required
+    }
+
+    #[getter]
+    const fn state(&self) -> PyPeripheralState {
+        PyPeripheralState::wrap(self.inner.state)
     }
 
     fn __repr__(&self) -> String {

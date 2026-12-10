@@ -28,11 +28,12 @@ use panic_probe as _;
 use static_cell::StaticCell;
 
 // Local Imports
-use helios_mesh_board_feather_rp2040 as board;
+use helios_mesh_board_feather_rp2040::{self as board, peripherals};
 use helios_mesh_core::{
     boot::Boot,
     mesh,
     node::{self, Node as _},
+    peripheral::{self, Optional},
     transport,
 };
 use helios_mesh_nodes::{composition, nodes::sidecar::Sidecar};
@@ -45,6 +46,8 @@ static NODE: StaticCell<node::Runtime<Sidecar, board::Storage, board::Platform>>
 /* === Macros === */
 
 /* === Type Aliases === */
+
+type Peripherals = (Optional<peripherals::LoraRadio>, Optional<peripherals::OledFeatherWing>);
 
 /* === Structs === */
 
@@ -60,6 +63,7 @@ static NODE: StaticCell<node::Runtime<Sidecar, board::Storage, board::Platform>>
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
+    peripheral::verified::<peripherals::FeatherRp2040Rfm95, Peripherals>();
     let hardware = composition::hardware(board::Wing::Oled(board::wings::Oled::standard()));
     let hardware = if cfg!(feature = "hardware-unknown") {
         hardware
@@ -86,12 +90,11 @@ async fn main(spawner: Spawner) {
     let mut board = board::Board::start(spawner, Sidecar::METADATA.identifier, hardware).await;
     let node_id = board.identity.node;
     let mut boot = Boot::new();
-    let radio = match board.radio.take() {
-        Some(radio) => defmt::unwrap!(boot.bring_up(radio).await),
-        None => None,
-    };
-    let display = defmt::unwrap!(composition::Display::bring_up(&mut board, &mut boot).await);
+    let radio = defmt::unwrap!(boot.initialize::<Optional<peripherals::LoraRadio>>(board.radio.take()).await);
+    let display =
+        defmt::unwrap!(boot.initialize::<Optional<peripherals::OledFeatherWing>>(board.take_oled()).await).map(composition::Display::Oled);
     let boot = boot.seal();
+    defmt::assert!(boot.declares::<Peripherals>());
     let sidecar = Sidecar::initialize(&mut board);
     let (node, handle) = NODE
         .init(node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, sidecar))

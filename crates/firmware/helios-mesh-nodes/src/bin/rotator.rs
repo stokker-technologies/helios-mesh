@@ -28,18 +28,18 @@ use panic_probe as _;
 use static_cell::StaticCell;
 
 // Local Imports
-use helios_mesh_board_feather_rp2040 as board;
+use helios_mesh_board_feather_rp2040::{self as board, peripherals};
 use helios_mesh_core::{
     boot::Boot,
     mesh,
     node::{self, Node as _},
+    peripheral::{self, Optional, Required},
     transport,
 };
 use helios_mesh_drivers::motor::{self, wing::StepperPort};
 use helios_mesh_nodes::{
     composition,
     nodes::rotator::{LANES, Rotator},
-    satellites::MotorWing,
 };
 use helios_mesh_protocol::motion::{Mechanics, Microsteps, Power};
 
@@ -62,6 +62,9 @@ static COMPLETIONS: [motor::Completions; 2] = [motor::Completions::new(), motor:
 
 /* === Type Aliases === */
 
+// Rotator serves its own operations only with the motor wing up.
+type Peripherals = (Optional<peripherals::LoraRadio>, Required<peripherals::MotorFeatherWing>);
+
 /* === Structs === */
 
 /* === Enums === */
@@ -76,21 +79,16 @@ static COMPLETIONS: [motor::Completions; 2] = [motor::Completions::new(), motor:
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
+    peripheral::verified::<peripherals::FeatherRp2040Rfm95, Peripherals>();
     let hardware = composition::hardware(board::Wing::Motor(board::wings::Motor::standard()));
     let hardware = defmt::unwrap!(hardware.validate());
     let mut board = board::Board::start(spawner, Rotator::METADATA.identifier, hardware).await;
     let node_id = board.identity.node;
     let mut boot = Boot::new();
-    let radio = match board.radio.take() {
-        Some(radio) => defmt::unwrap!(boot.bring_up(radio).await),
-        None => None,
-    };
-    let display = defmt::unwrap!(composition::Display::bring_up(&mut board, &mut boot).await);
-    let wing = match board.take_motor() {
-        Some(motor) => defmt::unwrap!(boot.bring_up(MotorWing(motor)).await),
-        None => None,
-    };
+    let radio = defmt::unwrap!(boot.initialize::<Optional<peripherals::LoraRadio>>(board.radio.take()).await);
+    let wing = defmt::unwrap!(boot.initialize::<Required<peripherals::MotorFeatherWing>>(board.take_motor()).await);
     let boot = boot.seal();
+    defmt::assert!(boot.declares::<Peripherals>());
     let motors = [motor::Handle::new(&COMMANDS[0]), motor::Handle::new(&COMMANDS[1])];
     let role = Rotator::initialize(&boot, motors, [&COMPLETIONS[0], &COMPLETIONS[1]]);
     let (node, handle) = NODE
@@ -120,9 +118,6 @@ async fn main(spawner: Spawner) {
     spawner.spawn(defmt::unwrap!(usb_writer_task(usb_writer, handle)));
     if let Some(link) = radio {
         spawner.spawn(defmt::unwrap!(mesh_task(link, handle)));
-    }
-    if let (Some(display), Some(snapshots)) = (display, handle.ui()) {
-        display.spawn(spawner, snapshots);
     }
     spawner.spawn(defmt::unwrap!(node_task(node)));
     core::future::pending::<()>().await;

@@ -21,12 +21,9 @@
 use embassy_executor::Spawner;
 
 // Local Imports
-use crate::{
-    satellites::{DisplayOled, DisplayTft},
-    ui,
-};
+use crate::ui;
 use helios_mesh_board_feather_rp2040 as board;
-use helios_mesh_core::{boot::Boot, ui as core_ui};
+use helios_mesh_core::ui as core_ui;
 use helios_mesh_drivers::display;
 
 /* === Constants === */
@@ -53,16 +50,6 @@ pub enum Display {
 /* === Implementations === */
 
 impl Display {
-    pub async fn bring_up(board: &mut board::Board, boot: &mut Boot) -> crate::Result<Option<Self>> {
-        if let Some(tft) = board.take_tft() {
-            return Ok(boot.bring_up(DisplayTft(tft)).await?.map(Self::Tft));
-        }
-        if let Some(oled) = board.take_oled() {
-            return Ok(boot.bring_up(DisplayOled(oled)).await?.map(Self::Oled));
-        }
-        Ok(None)
-    }
-
     pub fn spawn(self, spawner: Spawner, snapshots: core_ui::Receiver) {
         let Some(pages) = UI.receiver() else {
             return;

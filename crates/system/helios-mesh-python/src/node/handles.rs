@@ -25,7 +25,7 @@ use pyo3::prelude::*;
 // Local Imports
 use super::{
     PyBootloader, PyDeviceSelector, PyInvocationId, PyInvocationSnapshot, PyJournalEntry, PyJournalPage, PyLeaseStatus, PyNodeDescription,
-    PyNodeDiagnostics, PyNodeId, PyNodeStatus,
+    PyNodeDiagnostics, PyNodeId, PyNodeStatus, PyPeripheralReport,
 };
 use crate::runtime::awaitable;
 
@@ -154,6 +154,14 @@ impl PyNodeHandle {
     fn release_lease<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let node = self.inner.clone();
         awaitable(py, async move { node.release_lease().await })
+    }
+
+    /// Every peripheral the node declared, named, in boot order.
+    fn peripherals<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let node = self.inner.clone();
+        awaitable(py, async move {
+            node.peripherals().await.map(|reports| reports.into_iter().map(|inner| PyPeripheralReport { inner }).collect::<Vec<_>>())
+        })
     }
 
     fn lease_status<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {

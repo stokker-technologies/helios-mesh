@@ -133,9 +133,15 @@ call that answers `Active` until it settles, so new operations need no
 Gateway changes.
 
 `node.describe` returns the runtime operations a node serves
-(`NodeDescription::operations`); `node.cancel_invocation` answers with the
+(`NodeDescription::operations`) and the state of each declared peripheral in
+boot order (`NodeDescription::peripherals`: required or optional, and ready,
+absent or faulted); `node.peripheral { index }` names one
+(`PeripheralReport`, with its dotted identifier such as
+`adafruit.motor_featherwing`). While a required peripheral is not ready, the
+node answers its own operations with `Unavailable` and still serves every
+runtime operation. `node.cancel_invocation` answers with the
 invocation's snapshot as cancellation left it: terminal, or still `Active`
-while its cleanup runs, matching Harmos's cancel. Wire version 18 keeps the
+while its cleanup runs, matching Harmos's cancel. Wire version 20 keeps the
 frame header (version, request ID, destination) and these rules:
 
 - A new runtime operation is a new table row with an unused identifier. Older
@@ -278,7 +284,9 @@ In Rust, `NodeHandle::acquire_lease(duration)`, `release_lease()`, and
 the lease, best effort, when its last clone drops; expiry is the guarantee if
 that release never arrives. In Python, `async with node.lease():` holds the
 lease for a block, with `acquire_lease`, `release_lease`, and `lease_status`
-alongside; a refused write raises `LeasedError`. The CLI waits for each command's
+alongside; a refused write raises `LeasedError`.
+`NodeHandle::peripherals()` (Python `await node.peripherals()`) names every
+declared peripheral with its state. The CLI waits for each command's
 work to finish before it exits and releases.
 
 ## Device Selection

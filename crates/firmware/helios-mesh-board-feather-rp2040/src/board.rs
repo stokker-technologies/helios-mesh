@@ -53,7 +53,6 @@ use crate::{
     wings::MotorResources,
 };
 use helios_mesh_core::{
-    boot::{Outcome as BootOutcome, Satellite},
     identity::{self, Identity},
     mesh::link::LoraLink,
 };
@@ -187,7 +186,7 @@ impl Board {
         let program = PioWs2812Program::new(&mut common);
         let pixel = PioWs2812::new(&mut common, sm0, peripherals.DMA_CH0, Irqs, peripherals.PIN_4, &program);
         spawner.spawn(defmt::unwrap!(status_led::run(pixel, led_listener)));
-        spawner.spawn(defmt::unwrap!(restart::run(peripherals.WATCHDOG, &RESTART_REQUESTS)));
+        spawner.spawn(defmt::unwrap!(restart::run(peripherals.WATCHDOG, &RESTART_REQUESTS, hardware)));
         spawner.spawn(defmt::unwrap!(maintenance::disarm_double_reset()));
 
         let driver = Driver::new(peripherals.USB, Irqs);
@@ -247,23 +246,9 @@ impl Board {
 }
 
 impl Radio {
-    async fn link(self) -> crate::Result<RadioLink> {
+    pub(crate) async fn link(self) -> crate::Result<RadioLink> {
         let lora = LoRa::new(self.inner, false, Delay).await.map_err(RadioUnavailable::Driver)?;
         LoraLink::new(lora).map_err(|error| RadioUnavailable::Link(error).into())
-    }
-}
-
-impl Satellite for Radio {
-    const NAME: helios_mesh_protocol::satellite::SatelliteName = helios_mesh_protocol::satellite::SatelliteName::Radio;
-
-    type Ready = RadioLink;
-    type Fault = crate::Error;
-
-    async fn bring_up(self) -> BootOutcome<Self::Ready, Self::Fault> {
-        match self.link().await {
-            Ok(link) => BootOutcome::Ready(link),
-            Err(error) => BootOutcome::Faulted(error),
-        }
     }
 }
 

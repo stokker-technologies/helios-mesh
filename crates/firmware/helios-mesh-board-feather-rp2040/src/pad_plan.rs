@@ -33,6 +33,12 @@ use crate::hardware::{Idle, ValidatedHardware};
 
 /* === Constants === */
 
+/// Every header pad, buses included.
+const HEADER_PINS: [u8; 20] = [0, 1, 2, 3, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 27, 28, 29];
+
+/// The IO bank function that hands a pad to SIO, whose output enable was just cleared.
+const SIO_FUNCTION: u8 = 5;
+
 /* === Macros === */
 
 /* === Type Aliases === */
@@ -132,6 +138,22 @@ impl I2cPads {
 }
 
 /* === Public Functions === */
+
+/// Returns every header pad to its declared safe level before a restart: outputs off, bus functions released, and
+/// each claimed pin's pull applied, so nothing stays driven while the chip resets and boots again.
+pub(crate) fn park(plan: &ValidatedHardware) {
+    for pin in HEADER_PINS {
+        let bit = 1_u32 << pin;
+        rp_pac::SIO.gpio_oe(0).value_clr().write_value(bit);
+        rp_pac::IO_BANK0.gpio(usize::from(pin)).ctrl().modify(|value| value.set_funcsel(SIO_FUNCTION));
+        let idle = plan.idle(pin);
+        rp_pac::PADS_BANK0.gpio(usize::from(pin)).modify(|value| {
+            value.set_ie(true);
+            value.set_pue(idle == Idle::PullUp);
+            value.set_pde(idle == Idle::PullDown);
+        });
+    }
+}
 
 /* === Private Functions === */
 

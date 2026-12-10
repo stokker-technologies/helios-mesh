@@ -191,7 +191,7 @@ pub const fn event_name(event: &JournalEvent) -> &'static str {
         JournalEvent::MeshResponseSent { .. } => "hnm.mesh.response-sent",
         JournalEvent::MeshTransmit { .. } => "hnm.mesh.transmit",
         JournalEvent::NodeEvicted { .. } => "hnm.node.evicted",
-        JournalEvent::SatelliteState { .. } => "hnm.satellite.state",
+        JournalEvent::PeripheralState { .. } => "hnm.peripheral.state",
         JournalEvent::InvocationCacheSaturated { .. } => "hnm.invocation-cache.saturated",
         JournalEvent::MotionStopped { .. } => "hnm.motion.stopped",
         JournalEvent::MotionCompleted { .. } => "hnm.motion.completed",
@@ -214,7 +214,7 @@ pub fn now_us() -> i64 {
 #[cfg(test)]
 mod tests {
     use helios_mesh_protocol::node::RequestId;
-    use helios_mesh_protocol::satellite::{SatelliteName, SatelliteState};
+    use helios_mesh_protocol::peripheral::PeripheralState;
 
     use super::*;
 
@@ -226,11 +226,8 @@ mod tests {
             retry: 1,
         };
         assert_eq!(event_name(&event), "hnm.request.retried");
-        let event = JournalEvent::SatelliteState {
-            name: SatelliteName::MotorWing,
-            state: SatelliteState::Absent,
-        };
-        assert_eq!(event_name(&event), "hnm.satellite.state");
+        let event = JournalEvent::PeripheralState { index: 1, state: PeripheralState::Absent };
+        assert_eq!(event_name(&event), "hnm.peripheral.state");
         let event = JournalEvent::I2cBaudApplied {
             frequency_hz: 400_000,
             hcnt: 126,

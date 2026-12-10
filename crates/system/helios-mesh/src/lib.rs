@@ -98,7 +98,7 @@ pub use helios_mesh_protocol::node::{
 pub use helios_mesh_protocol::node::{InvocationId, InvocationSnapshot, InvocationState, LaneId, LaneSet};
 
 #[cfg(feature = "firmware")]
-pub use helios_mesh_core::{boot::BootReport, diagnostics::Diagnostics};
+pub use helios_mesh_core::{boot::BootReport, diagnostics::Diagnostics, peripheral};
 
 #[cfg(feature = "firmware")]
 pub use helios_mesh_drivers::motor::{
@@ -106,7 +106,6 @@ pub use helios_mesh_drivers::motor::{
     nearest_heading_target,
 };
 pub use helios_mesh_protocol::diagnostics::JournalEvent;
-pub use helios_mesh_protocol::satellite::SatelliteName;
 
 #[cfg(feature = "host")]
 pub use helios_mesh_protocol::call::{Call, CallError};
@@ -130,7 +129,7 @@ pub use helios_mesh_protocol::node::{
     AUX_GPIO_COUNT, CancelInvocation, Describe, Identify, InvocationStatus, MAX_LANES, MAX_NODE_LABEL, NodeLabel, Poll, ReadDiagnostics,
     ReadJournal, RequestId, Restart, SessionId, Status,
 };
-pub use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteReport, SatelliteState};
+pub use helios_mesh_protocol::peripheral::{MAX_PERIPHERALS, PeripheralReport, PeripheralState, PeripheralStatus};
 
 #[cfg(feature = "host")]
 pub use journal::{

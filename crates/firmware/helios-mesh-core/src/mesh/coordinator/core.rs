@@ -682,7 +682,7 @@ mod tests {
     fn description(id: u32) -> NodeDescription {
         NodeDescription {
             info: info(id),
-            satellites: heapless::Vec::new(),
+            peripherals: heapless::Vec::new(),
             operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
         }
     }

@@ -15,6 +15,7 @@
 
 pub mod error;
 pub mod hardware;
+pub mod peripherals;
 pub mod radio;
 pub mod wings;
 

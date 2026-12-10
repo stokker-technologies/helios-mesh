@@ -21,7 +21,7 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use super::{PyNodeId, PySatelliteReport};
+use super::{PyNodeId, PyPeripheralStatus};
 use helios_mesh::node::{FirmwareVersion, NodeDescription, NodeInfo};
 
 /* === Constants === */
@@ -127,9 +127,10 @@ impl PyNodeDescription {
         PyNodeInfo::wrap(self.inner.info.clone())
     }
 
+    /// Every declared peripheral's state in boot order; `node.peripherals()` names them.
     #[getter]
-    fn satellites(&self) -> Vec<PySatelliteReport> {
-        self.inner.satellites.iter().map(|satellite| PySatelliteReport { inner: *satellite }).collect()
+    fn peripherals(&self) -> Vec<PyPeripheralStatus> {
+        self.inner.peripherals.iter().map(|status| PyPeripheralStatus { inner: *status }).collect()
     }
 
     /// The names of the operations this node serves, such as `motion.move_to`.
@@ -139,7 +140,7 @@ impl PyNodeDescription {
     }
 
     fn __repr__(&self) -> String {
-        format!("NodeDescription(id=NodeId({}), satellites={})", self.inner.info.id.0, self.inner.satellites.len())
+        format!("NodeDescription(id=NodeId({}), peripherals={})", self.inner.info.id.0, self.inner.peripherals.len())
     }
 }
 

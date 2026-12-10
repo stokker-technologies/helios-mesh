@@ -24,14 +24,12 @@ mod status;
 
 pub(crate) use description::{PyFirmwareVersion, PyNodeDescription, PyNodeInfo};
 pub(crate) use diagnostics::{PyJournalSummary, PyNodeDiagnostics, PyRequestDiagnostics};
-pub(crate) use enums::{
-    PyAuxGpioAccess, PyAuxGpioError, PyAuxGpioMode, PyBootloader, PyInvocationState, PySatelliteName, PySatelliteState,
-};
+pub(crate) use enums::{PyAuxGpioAccess, PyAuxGpioError, PyAuxGpioMode, PyBootloader, PyInvocationState, PyPeripheralState};
 pub(crate) use handles::{PyInvocation, PyLease, PyNodeHandle};
 pub(crate) use identity::{PyAuxGpioId, PyInvocationId, PyLaneId, PyNodeId};
 pub(crate) use journal::{PyJournalEntry, PyJournalEvent, PyJournalPage};
 pub(crate) use selection::PyDeviceSelector;
-pub(crate) use status::{PyInvocationSnapshot, PyLeaseStatus, PyNodeStatus, PySatelliteReport};
+pub(crate) use status::{PyInvocationSnapshot, PyLeaseStatus, PyNodeStatus, PyPeripheralReport, PyPeripheralStatus};
 
 /* === Imports === */
 
@@ -42,7 +40,7 @@ use pyo3::prelude::*;
 
 // Local Imports
 use crate::{ClassAdder, add_class};
-use helios_mesh::node::{AUX_GPIO_COUNT, JOURNAL_PAGE_SIZE, MAX_LANES, MAX_SATELLITES};
+use helios_mesh::node::{AUX_GPIO_COUNT, JOURNAL_PAGE_SIZE, MAX_LANES, MAX_PERIPHERALS};
 
 /* === Constants === */
 
@@ -57,12 +55,12 @@ const CLASSES: &[ClassAdder] = &[
     add_class::<PyAuxGpioMode>,
     add_class::<PyBootloader>,
     add_class::<PyInvocationState>,
-    add_class::<PySatelliteName>,
-    add_class::<PySatelliteState>,
+    add_class::<PyPeripheralState>,
     add_class::<PyFirmwareVersion>,
     add_class::<PyNodeInfo>,
     add_class::<PyNodeDescription>,
-    add_class::<PySatelliteReport>,
+    add_class::<PyPeripheralStatus>,
+    add_class::<PyPeripheralReport>,
     add_class::<PyNodeStatus>,
     add_class::<PyInvocationSnapshot>,
     add_class::<PyLeaseStatus>,
@@ -99,7 +97,7 @@ pub(crate) fn node(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("AUX_GPIO_COUNT", AUX_GPIO_COUNT)?;
     module.add("JOURNAL_PAGE_SIZE", JOURNAL_PAGE_SIZE)?;
     module.add("MAX_LANES", MAX_LANES)?;
-    module.add("MAX_SATELLITES", MAX_SATELLITES)
+    module.add("MAX_PERIPHERALS", MAX_PERIPHERALS)
 }
 
 /* === Private Functions === */

@@ -30,7 +30,7 @@
 from helios_mesh._native import AUX_GPIO_COUNT as AUX_GPIO_COUNT
 from helios_mesh._native import JOURNAL_PAGE_SIZE as JOURNAL_PAGE_SIZE
 from helios_mesh._native import MAX_LANES as MAX_LANES
-from helios_mesh._native import MAX_SATELLITES as MAX_SATELLITES
+from helios_mesh._native import MAX_PERIPHERALS as MAX_PERIPHERALS
 from helios_mesh._native import AuxGpioAccess as AuxGpioAccess
 from helios_mesh._native import AuxGpioError as AuxGpioError
 from helios_mesh._native import AuxGpioId as AuxGpioId
@@ -55,10 +55,10 @@ from helios_mesh._native import NodeHandle as NodeHandle
 from helios_mesh._native import NodeId as NodeId
 from helios_mesh._native import NodeInfo as NodeInfo
 from helios_mesh._native import NodeStatus as NodeStatus
+from helios_mesh._native import PeripheralReport as PeripheralReport
+from helios_mesh._native import PeripheralState as PeripheralState
+from helios_mesh._native import PeripheralStatus as PeripheralStatus
 from helios_mesh._native import RequestDiagnostics as RequestDiagnostics
-from helios_mesh._native import SatelliteName as SatelliteName
-from helios_mesh._native import SatelliteReport as SatelliteReport
-from helios_mesh._native import SatelliteState as SatelliteState
 
 # Type Checking Imports
 
@@ -68,7 +68,7 @@ __all__ = [
     "AUX_GPIO_COUNT",
     "JOURNAL_PAGE_SIZE",
     "MAX_LANES",
-    "MAX_SATELLITES",
+    "MAX_PERIPHERALS",
     "AuxGpioAccess",
     "AuxGpioError",
     "AuxGpioId",
@@ -93,10 +93,10 @@ __all__ = [
     "NodeId",
     "NodeInfo",
     "NodeStatus",
+    "PeripheralReport",
+    "PeripheralState",
+    "PeripheralStatus",
     "RequestDiagnostics",
-    "SatelliteName",
-    "SatelliteReport",
-    "SatelliteState",
 ]
 
 # === Constants === #
