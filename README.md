@@ -166,7 +166,7 @@ Inside an async application using the `helios-mesh` crate:
 use helios_mesh::prelude::*;
 use std::time::Duration;
 
-let devices = helios_mesh::discover_kind(kinds::SIDECAR).await?;
+let devices = helios_mesh::discover_identifier(kinds::SIDECAR).await?;
 let device = devices.first().ok_or(helios_mesh::Error::DeviceNotFound)?;
 let ConnectedNode::Sidecar(sidecar) = device.connect().await? else {
     unreachable!("discovery rechecks the node kind")

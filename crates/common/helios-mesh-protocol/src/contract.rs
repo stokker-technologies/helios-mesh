@@ -67,7 +67,7 @@ pub const DEFAULT_PRIORITY: u8 = 128;
 /// Gateways schedule operations below this priority ahead of queued interactive traffic.
 pub const URGENT_PRIORITY: u8 = 64;
 
-const FNV_OFFSET: u32 = 0x811C_9DC5;
+pub(crate) const FNV_OFFSET: u32 = 0x811C_9DC5;
 const FNV_PRIME: u32 = 0x0100_0193;
 
 /* === Macros === */
@@ -114,6 +114,12 @@ pub struct OperationDefinition {
 
     /// The runtime cancels an invocation of this operation that runs longer.
     pub timeout: Option<Duration>,
+
+    /// The postcard schema of the request body.
+    pub request: &'static NamedType,
+
+    /// The postcard schema of the response body.
+    pub response: &'static NamedType,
 }
 
 /// One event as a node emits it: its metadata, key and fingerprint.
@@ -124,6 +130,9 @@ pub struct EventDefinition {
     pub key: Key,
 
     pub fingerprint: Fingerprint,
+
+    /// The postcard schema of the event body.
+    pub schema: &'static NamedType,
 }
 
 /// The stable 32-bit key of a dotted identifier.
@@ -131,7 +140,7 @@ pub struct EventDefinition {
 pub struct Key(pub u32);
 
 /// A hash over an operation's or event's identifier, rules and payload schemas.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Fingerprint(pub u32);
 
 /// Gateway scheduling facts for one operation call, copied from its operation definition.
@@ -314,12 +323,24 @@ impl OperationDefinition {
             write: O::WRITE,
             priority: O::PRIORITY,
             timeout: O::TIMEOUT,
+            request: <O::Request as Schema>::SCHEMA,
+            response: <O::Response as Schema>::SCHEMA,
         }
     }
 
     #[must_use]
     pub const fn admission(&self) -> Admission {
         Admission { priority: self.priority }
+    }
+
+    /// The timeout in milliseconds; [`OperationDefinition::of`] bounds it to a `u32`.
+    #[must_use]
+    pub const fn timeout_ms(&self) -> Option<u32> {
+        match self.timeout {
+            #[expect(clippy::cast_possible_truncation, reason = "`of` asserts the timeout fits a u32")]
+            Some(timeout) => Some(timeout.as_millis() as u32),
+            None => None,
+        }
     }
 
     #[must_use]
@@ -344,6 +365,7 @@ impl EventDefinition {
             metadata: E::METADATA,
             key: Key::of(identifier),
             fingerprint: Fingerprint(hash_type(hash_str(FNV_OFFSET, identifier), E::SCHEMA)),
+            schema: E::SCHEMA,
         }
     }
 
@@ -630,7 +652,7 @@ const fn is_segment(segment: &[u8]) -> bool {
     true
 }
 
-const fn fnv(mut hash: u32, bytes: &[u8]) -> u32 {
+pub(crate) const fn fnv(mut hash: u32, bytes: &[u8]) -> u32 {
     let mut index = 0;
     while index < bytes.len() {
         hash ^= bytes[index] as u32;

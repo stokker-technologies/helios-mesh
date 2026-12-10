@@ -13,6 +13,7 @@
 
 mod bench;
 mod describe;
+mod descriptor;
 mod diagnostics;
 mod events;
 mod flash;
@@ -76,6 +77,9 @@ enum Command {
 
     Describe(describe::Args),
 
+    /// Exports the node's descriptor (operations, events, schemas) as JSON.
+    Descriptor(descriptor::Args),
+
     Diagnostics(diagnostics::Args),
 
     Events(events::Args),
@@ -126,6 +130,7 @@ impl Cli {
         match self.command {
             Command::Status(args) => status::run(&node, args).await,
             Command::Describe(args) => describe::run(&node, args).await,
+            Command::Descriptor(args) => descriptor::run(&node, args).await,
             Command::Diagnostics(args) => diagnostics::run(&node, args).await,
             Command::Events(args) => events::run(&node, args).await,
             Command::Record(args) => record::run(&node, args).await,

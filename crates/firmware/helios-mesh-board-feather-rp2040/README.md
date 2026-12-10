@@ -481,7 +481,10 @@ Describe, status, identify, diagnostics, journal, invocation status, cancellatio
 restart, polling, the catalog, and the lease belong to the runtime on every node. Describe
 takes the identifier from `Node::METADATA` and each peripheral's state from the sealed boot report;
 `node.peripheral` names one peripheral;
-`node.catalog` reports the node's operations and events, one page at a time. Status includes board GPIO
+`node.catalog` reports the node's operations and events, one page at a time; and
+`node.descriptor` serves the node's descriptor (`Node::METADATA`, `Node::LANES`, the declared
+peripherals and every operation and event with its schemas) in windows serialized on demand,
+so the node holds no encoded copy. Status includes board GPIO
 allocation separately from current modes. Invocation status and cancellation
 read the runtime's invocation records, whatever operation started them.
 

@@ -227,6 +227,7 @@ operations! {
     Node(node)::AcquireLease = 0x0F, "node.lease.acquire", usb: true, mesh: true, write: true;
     Node(node)::ReleaseLease = 0x10, "node.lease.release", usb: true, mesh: true, write: false;
     Node(node)::ReadPeripheral = 0x11, "node.peripheral", usb: true, mesh: true, write: false;
+    Node(node)::ReadDescriptor = 0x12, "node.descriptor", usb: true, mesh: true, write: false;
     Gateway(gateway)::Nodes = 0x20, "gateway.nodes", usb: true, mesh: false, write: false;
 }
 
@@ -247,6 +248,7 @@ impl Serialize for Response {
             Self::Node(N::Lease(body)) => tagged(serializer, 0x0E, body),
             Self::Node(N::LeaseReleased) => tagged(serializer, 0x10, &()),
             Self::Node(N::Peripheral(body)) => tagged(serializer, 0x11, body),
+            Self::Node(N::Descriptor(body)) => tagged(serializer, 0x12, body),
             Self::Gateway(gateway::Response::Nodes(body)) => tagged(serializer, 0x20, body),
             Self::Operation(payload) => tagged(serializer, RESPONSE_OPERATION, payload),
             Self::Error(error) => tagged(serializer, RESPONSE_ERROR, error),
@@ -270,6 +272,7 @@ tagged_deserialize!(Response, "a response", |id, seq| {
         0x0E => N::Lease(body(&mut seq)?).into(),
         0x10 => N::LeaseReleased.into(),
         0x11 => N::Peripheral(body(&mut seq)?).into(),
+        0x12 => N::Descriptor(body(&mut seq)?).into(),
         0x20 => gateway::Response::Nodes(body(&mut seq)?).into(),
         RESPONSE_OPERATION => Response::Operation(body(&mut seq)?),
         RESPONSE_ERROR => Response::Error(body(&mut seq)?),
@@ -439,6 +442,7 @@ mod tests {
                 (0x0F, "node.lease.acquire"),
                 (0x10, "node.lease.release"),
                 (0x11, "node.peripheral"),
+                (0x12, "node.descriptor"),
                 (0x20, "gateway.nodes"),
             ]
         );

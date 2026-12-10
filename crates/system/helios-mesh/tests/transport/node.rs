@@ -532,10 +532,12 @@ async fn select_probed_opened() {
 /* === Tests === */
 
 #[tokio::test(start_paused = true)]
-async fn json_operation_resolves_catalog() {
+async fn json_operation_reads_descriptor() {
     let (connection, device) = testing::connected();
     let responder = testing::respond(device, |request| match request {
-        Request::Node(node::Request::Catalog(_)) => testing::catalog(helios_mesh_protocol::motion::OPERATIONS),
+        Request::Node(node::Request::ReadDescriptor(read)) => {
+            testing::descriptor("test.json_rotator", helios_mesh_protocol::motion::OPERATIONS, *read)
+        }
         request
             if testing::operation_call::<helios_mesh_protocol::motion::Stop>(request, helios_mesh_protocol::motion::OPERATIONS)
                 == Some(helios_mesh_protocol::motion::Stop { lane: CHANNEL }) =>
@@ -546,16 +548,24 @@ async fn json_operation_resolves_catalog() {
     });
     {
         let node = testing::node(connection, NODE, false);
+        let descriptor = node.descriptor().await.unwrap();
+        assert_eq!(descriptor.identifier, "test.json_rotator");
+        assert_eq!(descriptor.operations.len(), helios_mesh_protocol::motion::OPERATIONS.len());
         let reply = node.operation("helios.motion.stop", &serde_json::json!({ "lane": 1 })).await.unwrap();
         assert_eq!(reply, serde_json::Value::Null);
-        assert!(matches!(node.operation("helios.motion.fly", &serde_json::json!({})).await, Err(Error::UnknownOperation(_))));
+        assert!(matches!(node.operation("helios.motion.fly", &serde_json::json!({})).await, Err(Error::OperationMissing { .. })));
     }
     let seen = responder.await.unwrap();
-    assert_eq!(
-        seen.iter().filter(|envelope| matches!(envelope.request, Request::Node(node::Request::Catalog(_)))).count(),
-        1,
-        "the catalog is cached"
-    );
+    let reads: Vec<_> = seen
+        .iter()
+        .filter_map(|envelope| match envelope.request {
+            Request::Node(node::Request::ReadDescriptor(read)) => Some(read.offset),
+            _ => None,
+        })
+        .collect();
+    // One full read, then a single first-window read that the fingerprint cache answers for the unknown operation.
+    assert!(reads.len() > 2, "the descriptor spans several windows: {reads:?}");
+    assert_eq!(reads.iter().filter(|offset| **offset == 0).count(), 2, "{reads:?}");
 }
 
 #[tokio::test(start_paused = true)]

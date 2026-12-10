@@ -186,15 +186,16 @@ pub async fn discover() -> Result<Vec<DiscoveredNode>> {
     Ok(nodes)
 }
 
-pub async fn discover_kind(kind: &str) -> Result<Vec<DiscoveredNode>> {
-    Ok(discover().await?.into_iter().filter(|node| node.kind() == kind).collect())
+/// The connected nodes whose metadata identifier, such as `helios.rotator`, is `identifier`.
+pub async fn discover_identifier(identifier: &str) -> Result<Vec<DiscoveredNode>> {
+    Ok(discover().await?.into_iter().filter(|node| node.kind() == identifier).collect())
 }
 
 /* === Private Functions === */
 
 async fn connect_kind(selector: DeviceSelector, kind: &str) -> Result<NodeHandle> {
     let selector = if selector == DeviceSelector::Only {
-        let devices = discover_kind(kind).await?;
+        let devices = discover_identifier(kind).await?;
         match devices.as_slice() {
             [] => return Err(Error::DeviceNotFound),
             [device] => DeviceSelector::Port(device.port.clone()),

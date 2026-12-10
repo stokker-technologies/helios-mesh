@@ -22,7 +22,7 @@ pub use helios_mesh_protocol::node::{
 };
 pub use helios_mesh_protocol::peripheral::{MAX_PERIPHERALS, PeripheralReport, PeripheralState, PeripheralStatus};
 
-pub use crate::operations::NodeCatalog;
+pub use crate::operations::{NodeCatalog, NodeDescriptor};
 
 /* === Imports === */
 
@@ -43,11 +43,13 @@ use crate::{
     gateway::GatewayNode,
     journal,
     motion::{self, AxesGuard, Description, StepperConfig},
+    operations::OperationDescriptor,
     transport::{Connection, DEFAULT_TIMEOUT, EXTENDED_TIMEOUT, UsbDevice, usb_devices},
 };
 use helios_mesh_protocol::{
     call::{Call, CallError},
     contract::{Fingerprint, Key, Operation, OperationCall, Payload, decode_payload},
+    descriptor::{DescriptorChunk, fingerprint as descriptor_fingerprint},
     gateway, gpio, node, wire,
 };
 
@@ -73,6 +75,8 @@ pub struct NodeHandle {
     timeout: Option<Duration>,
     // The node's catalog, shared by clones and refreshed when the node refuses a stale identifier.
     catalog: Arc<Mutex<Option<NodeCatalog>>>,
+    // The node's descriptor, shared by clones and refreshed when the node refuses a call encoded from it.
+    descriptor: Arc<Mutex<Option<Arc<NodeDescriptor>>>>,
     // Releases the node's lease when the last clone drops, if this handle ran work under it.
     lease: Arc<LeaseRelease>,
 }
@@ -133,6 +137,7 @@ impl NodeHandle {
             remote,
             timeout: None,
             catalog: Arc::default(),
+            descriptor: Arc::default(),
             lease: Arc::new(LeaseRelease {
                 connection,
                 node: id,
@@ -288,30 +293,93 @@ impl NodeHandle {
         self.started(response)
     }
 
+    /// The node's descriptor: its metadata, lanes, peripherals, operations and events.
+    ///
+    /// One `node.descriptor` read learns the descriptor's fingerprint; a descriptor this process already fetched for
+    /// that fingerprint is reused, and any other is read chunk by chunk, over the mesh in radio-sized windows.
+    pub async fn descriptor(&self) -> Result<Arc<NodeDescriptor>> {
+        let first = self.request(node::ReadDescriptor { offset: 0, length: 0 }).await?;
+        let descriptor = if let Some(descriptor) = crate::operations::cached(first.fingerprint, first.total) {
+            descriptor
+        } else {
+            let descriptor = Arc::new(self.read_descriptor(first.clone()).await?);
+            crate::operations::cache_descriptor(first.fingerprint, first.total, descriptor.clone());
+            descriptor
+        };
+        *self.descriptor.lock().unwrap_or_else(PoisonError::into_inner) = Some(descriptor.clone());
+        Ok(descriptor)
+    }
+
+    /// Reads the rest of a descriptor whose first window is `first`, checking it against the fingerprint.
+    async fn read_descriptor(&self, first: DescriptorChunk) -> Result<NodeDescriptor> {
+        let total = usize::try_from(first.total).map_err(|_| Error::UnexpectedResponse)?;
+        let mut bytes = Vec::with_capacity(total);
+        let mut chunk = first.clone();
+        loop {
+            if chunk.fingerprint != first.fingerprint
+                || chunk.total != first.total
+                || usize::try_from(chunk.offset).ok() != Some(bytes.len())
+            {
+                // The node was reflashed while it was read; the next call reads it afresh.
+                return Err(Error::UnexpectedResponse);
+            }
+            bytes.extend_from_slice(&chunk.bytes);
+            let Some(offset) = chunk.next() else { break };
+            chunk = self.request(node::ReadDescriptor { offset, length: 0 }).await?;
+        }
+        if bytes.len() != total || descriptor_fingerprint(&bytes) != first.fingerprint {
+            return Err(Error::UnexpectedResponse);
+        }
+        NodeDescriptor::decode(&bytes)
+    }
+
     /// Calls an operation by its dotted identifier with a JSON body, waits for it, and returns its JSON response.
+    ///
+    /// The node's own descriptor supplies the operation's schemas, so any node is callable by name.
     pub async fn operation(&self, identifier: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
-        let descriptor = crate::operations::registry().read().unwrap_or_else(PoisonError::into_inner).resolve(identifier)?;
-        let snapshot = self.start_operation(identifier, body).await?.completed().await?;
+        let (invocation, descriptor) = self.start_described(identifier, body).await?;
+        let snapshot = invocation.completed().await?;
         descriptor.decode_response(snapshot.response.as_deref().ok_or(Error::UnexpectedResponse)?)
     }
 
     /// Calls an operation by its dotted identifier with a JSON body and returns its invocation.
     pub async fn start_operation(&self, identifier: &str, body: &serde_json::Value) -> Result<Invocation> {
-        let descriptor = crate::operations::registry().read().unwrap_or_else(PoisonError::into_inner).resolve(identifier)?;
-        let encoded = descriptor.encode(body)?;
-        let payload = Payload::from_slice(&encoded).map_err(|_| Error::InvalidArgument("the operation body exceeds one packet"))?;
-        let fingerprint = descriptor.fingerprint();
-        let response = self
-            .send_operation(&descriptor.identifier, descriptor.key(), fingerprint, |operation| {
-                Ok(OperationCall {
-                    operation,
-                    check: fingerprint.check(),
-                    admission: descriptor.admission(),
-                    payload: payload.clone(),
-                })
-            })
-            .await?;
-        self.started(response)
+        self.start_described(identifier, body).await.map(|(invocation, _)| invocation)
+    }
+
+    async fn start_described(&self, identifier: &str, body: &serde_json::Value) -> Result<(Invocation, OperationDescriptor)> {
+        // An operation call may take the node's lease, so dropping this handle's last clone releases it.
+        self.lease.used.store(true, Ordering::Relaxed);
+        // One retry with a fresh descriptor: the node may have been reflashed since it was read.
+        for refreshed in [false, true] {
+            let cached = if refreshed { None } else { self.descriptor.lock().unwrap_or_else(PoisonError::into_inner).clone() };
+            let descriptor = match cached {
+                Some(descriptor) => descriptor,
+                None => self.descriptor().await?,
+            };
+            let Some((operation, described)) = descriptor.operation(identifier) else {
+                if refreshed {
+                    return Err(Error::OperationMissing {
+                        node: self.id,
+                        operation: identifier.to_owned(),
+                    });
+                }
+                continue;
+            };
+            let encoded = described.encode(body)?;
+            let call = OperationCall {
+                operation,
+                check: described.fingerprint().check(),
+                admission: described.admission(),
+                payload: Payload::from_slice(&encoded).map_err(|_| Error::InvalidArgument("the operation body exceeds one packet"))?,
+            };
+            let response = self.call_extended(Raw(call.into()), false).await?;
+            if !refreshed && response == wire::Response::Error(helios_mesh_protocol::error::Error::UnknownOperation) {
+                continue;
+            }
+            return Ok((self.started(response)?, described.clone()));
+        }
+        unreachable!("the refreshed attempt always returns")
     }
 
     fn started(&self, response: wire::Response) -> Result<Invocation> {

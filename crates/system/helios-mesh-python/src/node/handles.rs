@@ -178,13 +178,13 @@ impl PyNodeHandle {
         })
     }
 
-    /// Reads the node's catalog: `{"operations": [...], "events": [...]}`, one dict per entry with its identifier (when
-    /// registered), key, fingerprint and the per-node identifier or kind it takes.
+    /// Reads the node's catalog: `{"operations": [...], "events": [...]}`, one dict per entry with its identifier, key,
+    /// fingerprint and the per-node identifier or kind it takes.
     fn catalog<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let node = self.inner.clone();
         json_awaitable(py, async move {
             let catalog = node.catalog().await?;
-            let registry = helios_mesh::operations::registry().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let descriptor = node.descriptor().await?;
             let entries = |entries: &[helios_mesh::CatalogEntry], identifier: &dyn Fn(helios_mesh::Key) -> Option<String>| {
                 entries
                     .iter()
@@ -200,9 +200,49 @@ impl PyNodeHandle {
                     .collect::<Vec<_>>()
             };
             Ok(serde_json::json!({
-                "operations": entries(&catalog.operations, &|key| registry.by_key(key).map(|descriptor| descriptor.identifier.clone())),
-                "events": entries(&catalog.events, &|key| registry.event_by_key(key).map(|descriptor| descriptor.identifier.clone())),
+                "operations": entries(&catalog.operations, &|key| descriptor.operation_by_key(key).map(|operation| operation.identifier.clone())),
+                "events": entries(&catalog.events, &|key| descriptor.event_by_key(key).map(|event| event.identifier.clone())),
             }))
+        })
+    }
+
+    /// Reads the node's descriptor as a dict: its metadata, lanes, peripherals, operations with their schemas, and
+    /// events.
+    fn descriptor<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let node = self.inner.clone();
+        json_awaitable(py, async move {
+            let descriptor = node.descriptor().await?;
+            serde_json::to_value(&*descriptor).map_err(|error| helios_mesh::Error::Payload(error.to_string()))
+        })
+    }
+
+    /// Lists the operations the node serves, in identifier order, one dict per operation with its identifier, label,
+    /// description, tags, per-node id and rules.
+    fn operations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let node = self.inner.clone();
+        json_awaitable(py, async move {
+            let descriptor = node.descriptor().await?;
+            Ok(serde_json::Value::Array(
+                descriptor
+                    .operations
+                    .iter()
+                    .zip(helios_mesh::operations::OPERATION_BASE..)
+                    .map(|(operation, id)| {
+                        serde_json::json!({
+                            "identifier": operation.identifier,
+                            "label": operation.label,
+                            "description": operation.description,
+                            "tags": operation.tags,
+                            "id": id,
+                            "usb": operation.usb,
+                            "mesh": operation.mesh,
+                            "write": operation.write,
+                            "priority": operation.priority,
+                            "timeout_ms": operation.timeout_ms,
+                        })
+                    })
+                    .collect(),
+            ))
         })
     }
 

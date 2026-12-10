@@ -21,6 +21,7 @@
 use serde::{Deserialize, Serialize};
 
 // Local Imports
+use crate::contract::Metadata;
 
 /* === Constants === */
 
@@ -59,6 +60,14 @@ pub struct PeripheralReport {
     pub required: bool,
 
     pub state: PeripheralState,
+}
+
+/// One declared peripheral as a node's descriptor lists it: its metadata and whether the node needs it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PeripheralDefinition {
+    pub metadata: Metadata,
+
+    pub required: bool,
 }
 
 /* === Enums === */
