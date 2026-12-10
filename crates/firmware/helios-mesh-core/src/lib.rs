@@ -16,6 +16,7 @@
 pub mod boot;
 pub mod diagnostics;
 pub mod error;
+pub mod firmware;
 pub mod identity;
 pub mod journal;
 pub mod link;

@@ -31,6 +31,7 @@ use static_cell::StaticCell;
 use helios_mesh_board_feather_rp2040::{self as board, peripherals};
 use helios_mesh_core::{
     boot::Boot,
+    firmware::Firmware,
     link::{LinkManager, manager::Routes, usb::UsbLink},
     node::{self, Node as _},
     peripheral::{self, Optional},
@@ -78,31 +79,21 @@ async fn main(spawner: Spawner) {
     defmt::assert!(boot.declares::<Peripherals>());
     let role = Gateway;
     let node = node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, role);
-    let (node, handle) = NODE.init(node).split();
+    let runtime = NODE.init(node);
 
     info!("gateway ready id={}", node_id.0);
 
     let (usb_reader, usb_writer) = board.usb;
     // A gateway is a node whose link manager routes USB requests to the other nodes over its radio.
-    spawner.spawn(defmt::unwrap!(links_task(
+    let firmware = Firmware::new(
+        runtime,
         LINKS.init(LinkManager::new(UsbLink::new(usb_reader, usb_writer), radio).routing(ROUTES.init(Routes::new()))),
-        handle
-    )));
+    );
+    let handle = firmware.handle();
     if let (Some(display), Some(snapshots)) = (display, handle.ui()) {
         display.spawn(spawner, snapshots);
     }
-    spawner.spawn(defmt::unwrap!(node_task(node)));
-    core::future::pending::<()>().await;
-}
-
-#[embassy_executor::task]
-async fn node_task(node: node::Runner<Gateway, board::Storage, board::Platform>) -> ! {
-    node.run().await
-}
-
-#[embassy_executor::task]
-async fn links_task(links: &'static mut Links, node: node::RuntimeHandle<Gateway>) -> ! {
-    links.run(node).await
+    firmware.run().await
 }
 
 /* === Tests === */

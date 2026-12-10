@@ -78,6 +78,9 @@ embassy-time = { workspace = true }
 
 # === Build Dependencies === #
 
+[build-dependencies]
+helios-mesh-build = { workspace = true }
+
 # === Dev Dependencies === #
 
 [dev-dependencies]

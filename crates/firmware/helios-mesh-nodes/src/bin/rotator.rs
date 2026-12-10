@@ -31,6 +31,7 @@ use static_cell::StaticCell;
 use helios_mesh_board_feather_rp2040::{self as board, peripherals};
 use helios_mesh_core::{
     boot::Boot,
+    firmware::Firmware,
     link::{LinkManager, usb::UsbLink},
     node::{self, Node as _},
     peripheral::{self, Optional, Required},
@@ -93,9 +94,8 @@ async fn main(spawner: Spawner) {
     defmt::assert!(boot.declares::<Peripherals>());
     let motors = [motor::Handle::new(&COMMANDS[0]), motor::Handle::new(&COMMANDS[1])];
     let role = Rotator::initialize(&boot, motors, [&COMPLETIONS[0], &COMPLETIONS[1]]);
-    let (node, handle) = NODE
-        .init(node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, role))
-        .split();
+    let runtime =
+        NODE.init(node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, role));
 
     info!("rotator ready id={}", node_id.0);
 
@@ -116,14 +116,8 @@ async fn main(spawner: Spawner) {
     }
 
     let (usb_reader, usb_writer) = board.usb;
-    spawner.spawn(defmt::unwrap!(links_task(LINKS.init(LinkManager::new(UsbLink::new(usb_reader, usb_writer), radio)), handle)));
-    spawner.spawn(defmt::unwrap!(node_task(node)));
-    core::future::pending::<()>().await;
-}
-
-#[embassy_executor::task]
-async fn node_task(node: node::Runner<Rotator, board::Storage, board::Platform>) -> ! {
-    node.run().await
+    let firmware = Firmware::new(runtime, LINKS.init(LinkManager::new(UsbLink::new(usb_reader, usb_writer), radio)));
+    firmware.run().await
 }
 
 #[embassy_executor::task(pool_size = 2)]
@@ -134,11 +128,6 @@ async fn stepper_task(mut stepper: motor::Stepper<StepperPort>) -> ! {
 #[embassy_executor::task]
 async fn wing_task(mut wing: board::MotorRunner) -> ! {
     wing.run().await
-}
-
-#[embassy_executor::task]
-async fn links_task(links: &'static mut Links, node: node::RuntimeHandle<Rotator>) -> ! {
-    links.run(node).await
 }
 
 /* === Tests === */

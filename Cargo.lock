@@ -1057,6 +1057,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "helios-mesh-build"
+version = "0.1.5"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "helios-mesh-cli"
 version = "0.1.5"
 dependencies = [
@@ -1124,6 +1131,7 @@ dependencies = [
  "heapless",
  "helios-mesh",
  "helios-mesh-board-feather-rp2040",
+ "helios-mesh-build",
  "helios-mesh-core",
  "helios-mesh-drivers",
  "helios-mesh-protocol",

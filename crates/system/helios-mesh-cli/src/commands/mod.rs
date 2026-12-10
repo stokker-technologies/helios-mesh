@@ -12,6 +12,7 @@
 /* === Modules === */
 
 mod bench;
+mod build;
 mod describe;
 mod descriptor;
 mod diagnostics;
@@ -94,6 +95,8 @@ enum Command {
 
     Restart(restart::Args),
 
+    /// Builds a firmware package's node binaries into UF2 images under `target/helios/`.
+    Build(build::Args),
     Flash(flash::Args),
 
     Move(move_to::Args),
@@ -114,6 +117,9 @@ impl Cli {
         let target = Target::new(device, self.port, node);
         if let Command::Bench(args) = self.command {
             return bench::run(&target, args).await;
+        }
+        if let Command::Build(args) = self.command {
+            return build::run(&args);
         }
         if let Command::Flash(args) = self.command {
             return flash::run(&target, args).await;
@@ -139,8 +145,8 @@ impl Cli {
             Command::GpioPulse(args) => gpio_pulse::run(&node, args).await,
             Command::Restart(args) => restart::run(&node, args).await,
             Command::Move(args) => move_to::run(&node, args).await,
-            Command::Nodes(_) | Command::Bench(_) | Command::Flash(_) => {
-                unreachable!("nodes, bench, and flash dispatch before target connection")
+            Command::Nodes(_) | Command::Bench(_) | Command::Build(_) | Command::Flash(_) => {
+                unreachable!("nodes, bench, build, and flash dispatch before target connection")
             }
         }
     }

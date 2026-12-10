@@ -13,6 +13,7 @@
 
 pub mod bootsel;
 pub mod error;
+pub mod uf2;
 
 /* === Re-Exports === */
 
