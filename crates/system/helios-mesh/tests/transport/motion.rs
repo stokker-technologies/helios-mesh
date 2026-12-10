@@ -95,8 +95,10 @@ async fn axes_builds_completes() {
             state: InvocationState::Completed,
         })
         .into(),
-        Request::Node(node::Request::Modules(_)) => testing::modules(&[&motion::Motion::DEFINITION]),
-        request if testing::module_operation::<motion::MoveRelative>(request).is_some() => testing::accepted(CHANNEL_1, INVOCATION),
+        Request::Node(node::Request::Catalog(_)) => testing::catalog(motion::OPERATIONS),
+        request if testing::operation_call::<motion::MoveRelative>(request, motion::OPERATIONS).is_some() => {
+            testing::accepted(CHANNEL_1, INVOCATION)
+        }
         other => panic!("unexpected request: {other:?}"),
     });
     {
@@ -148,8 +150,10 @@ async fn stop_awaits_completion() {
             state: InvocationState::Stopped,
         })
         .into(),
-        Request::Node(node::Request::Modules(_)) => testing::modules(&[&motion::Motion::DEFINITION]),
-        request if testing::module_operation::<motion::Stop>(request).is_some() => testing::accepted(CHANNEL_1, INVOCATION),
+        Request::Node(node::Request::Catalog(_)) => testing::catalog(motion::OPERATIONS),
+        request if testing::operation_call::<motion::Stop>(request, motion::OPERATIONS).is_some() => {
+            testing::accepted(CHANNEL_1, INVOCATION)
+        }
         other => panic!("unexpected request: {other:?}"),
     });
     {
@@ -191,18 +195,19 @@ async fn turn_together_axis() {
             state: InvocationState::Completed,
         })
         .into(),
-        Request::Node(node::Request::Modules(_)) => testing::modules(&[&motion::Motion::DEFINITION]),
-        request if let Some(together) = testing::module_operation::<motion::MoveTogether>(request) => node::Accepted {
-            invocations: together
-                .moves
-                .iter()
-                .map(|movement| node::InvocationRef {
-                    channel: movement.channel,
-                    invocation: InvocationId(u32::from(movement.channel.0)),
-                })
-                .collect(),
+        Request::Node(node::Request::Catalog(_)) => testing::catalog(motion::OPERATIONS),
+        request if let Some(together) = testing::operation_call::<motion::MoveTogether>(request, motion::OPERATIONS) => {
+            Response::operation(&node::Accepted {
+                invocations: together
+                    .moves
+                    .iter()
+                    .map(|movement| node::InvocationRef {
+                        channel: movement.channel,
+                        invocation: InvocationId(u32::from(movement.channel.0)),
+                    })
+                    .collect(),
+            })
         }
-        .into(),
         other => panic!("unexpected request: {other:?}"),
     });
     {

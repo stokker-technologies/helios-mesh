@@ -37,10 +37,11 @@ work, cancellation, and cleanup; your application uses typed handles.
 
 - **Extensible Nodes**
 
-  Firmware composes operation modules, such as `helios.motion`, at compile
-  time. Nodes report their modules and schema fingerprints, the Gateway
-  forwards module operations unchanged, and hosts call them typed or by name
-  with a JSON body.
+  A node is a Rust type listing the operations it serves, such as
+  `helios.motion.move_to`, each a type with its own request, response, and
+  rules; no macros. Nodes report their operations and schema fingerprints,
+  the Gateway forwards operations unchanged, and hosts call them typed or by
+  identifier with a JSON body.
 
 - **Firmware-Owned Jobs**
 

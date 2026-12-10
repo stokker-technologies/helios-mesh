@@ -23,8 +23,8 @@ use core::fmt;
 // Local Imports
 use helios_mesh_protocol::{
     call::CallError,
+    contract::Fingerprint,
     error::Error as WireError,
-    module::Fingerprint,
     node::{AuxGpioError, AuxGpioId, InvocationId, NodeId},
     wire::PROTOCOL_VERSION,
 };
@@ -130,20 +130,20 @@ pub enum Error {
     #[error("a request identifier was reused with different request contents")]
     DuplicateRequest,
 
-    // Modules.
-    #[error("node {node:06} does not compose module {module}")]
-    ModuleMissing { node: NodeId, module: String },
+    // Operations.
+    #[error("node {node:06} does not serve operation {operation}")]
+    OperationMissing { node: NodeId, operation: String },
 
     #[error(
-        "node {node:06} composes module {module} with fingerprint {device}, but this host was built with {host}; \
-         rebuild the host or reflash the node so both use the same module version"
+        "node {node:06} serves operation {operation} with fingerprint {device}, but this host was built with {host}; \
+         rebuild the host or reflash the node so both use the same operation version"
     )]
-    ModuleMismatch { node: NodeId, module: String, host: Fingerprint, device: Fingerprint },
+    OperationMismatch { node: NodeId, operation: String, host: Fingerprint, device: Fingerprint },
 
-    #[error("no module descriptor is registered for {0}; register the module's descriptor first")]
-    UnknownModule(String),
+    #[error("no operation descriptor is registered for {0}; register the operation's descriptor first")]
+    UnknownOperation(String),
 
-    #[error("module payload does not match its schema: {0}")]
+    #[error("operation payload does not match its schema: {0}")]
     Payload(String),
 }
 
@@ -164,7 +164,7 @@ impl From<&crate::node::NodeSummary> for Candidate {
     fn from(summary: &crate::node::NodeSummary) -> Self {
         Self {
             id: summary.info.id,
-            label: summary.info.kind.to_string(),
+            label: summary.info.identifier.to_string(),
         }
     }
 }

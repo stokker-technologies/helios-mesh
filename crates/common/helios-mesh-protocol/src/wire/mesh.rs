@@ -141,10 +141,9 @@ mod tests {
 
     use super::*;
     use crate::{
+        contract::{Catalog, NodeEvent, OPERATION_BASE, OperationCall},
         diagnostics::{JOURNAL_PAGE_SIZE, JournalEntry, JournalEvent, JournalPage},
         gateway::{self, NODE_PAGE_SIZE, NodePage},
-        module::{MODULE_BASE, Module, ModuleEvent, ModuleRequest},
-        motion::Motion,
         motion::{
             Configuration, Configure, Event as MotionEvent, Limits, Mechanics, Microsteps, MoveTo, Power, Settings, StepperConfiguration,
             Target, Timing,
@@ -157,21 +156,21 @@ mod tests {
     const GATEWAY: NodeId = NodeId(273_282);
     const ROTATOR: NodeId = NodeId(566_114);
 
-    // The Motion Module At The First Slot, As On The Rotator.
+    // The Motion Operations In Rotator Order.
     impl From<MoveTo> for Request {
         fn from(request: MoveTo) -> Self {
-            Self::Module(ModuleRequest::new(&Motion::DEFINITION.slot(MODULE_BASE), &request).unwrap())
+            Self::Operation(OperationCall::new::<MoveTo>(OPERATION_BASE, &request).unwrap())
         }
     }
 
     impl From<Configure> for Request {
         fn from(request: Configure) -> Self {
-            Self::Module(ModuleRequest::new(&Motion::DEFINITION.slot(MODULE_BASE), &request).unwrap())
+            Self::Operation(OperationCall::new::<Configure>(OPERATION_BASE + 5, &request).unwrap())
         }
     }
 
     fn motion_event(event: MotionEvent) -> EventPayload {
-        EventPayload::Module(ModuleEvent::new::<Motion>(&Motion::DEFINITION.slot(MODULE_BASE), &event).unwrap())
+        EventPayload::Node(NodeEvent::new(OPERATION_BASE, &event).unwrap())
     }
 
     fn encoded_length(envelope: &Envelope) -> usize {
@@ -195,7 +194,7 @@ mod tests {
     fn current_rotator_status() -> NodeStatus {
         NodeStatus {
             info: NodeInfo {
-                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
+                identifier: crate::nodes::node_identifier(crate::nodes::SIDECAR).unwrap(),
                 id: ROTATOR,
                 firmware: FIRMWARE_VERSION,
             },
@@ -315,7 +314,7 @@ mod tests {
         );
         assert!(motion_length <= 32);
         assert!(configuration_length <= 64);
-        // Wire 16 spends three bytes on the dotted `helios.` kind prefix and two on the module event's slot tag and length.
+        // Wire 17 spends three bytes on the dotted `helios.` identifier prefix and two on the node event's kind tag and length.
         assert_eq!(status_length, 29);
         assert_eq!(event_length, 28);
         assert_eq!(envelope_length, 14);
@@ -392,7 +391,7 @@ mod tests {
         // exchange -- the hardware regression this test locks shut.
         let status = NodeStatus {
             info: NodeInfo {
-                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
+                identifier: crate::nodes::node_identifier(crate::nodes::SIDECAR).unwrap(),
                 id: ROTATOR,
                 firmware: FIRMWARE_VERSION,
             },
@@ -455,8 +454,8 @@ mod tests {
         // The pair must fit, with the shortfall satellites caused (this
         // exact scenario encoded to 100 bytes, 4 over budget, while
         // satellites still lived on `NodeStatus`) more than reclaimed --
-        // not merely broken even on a single knife-edge byte. Wire 16's
-        // dotted kind label and module event length byte leave 3 bytes.
+        // not merely broken even on a single knife-edge byte. Wire 17's
+        // dotted node identifier and node event length byte leave 3 bytes.
         assert!(pair_length <= MAX_PACKET_SIZE);
         assert!(MAX_PACKET_SIZE - pair_length >= 3, "pair headroom did not recover the satellites-era shortfall");
     }
@@ -470,7 +469,7 @@ mod tests {
         // the same shape a real rotator's enrollment response carries.
         let description = NodeDescription {
             info: NodeInfo {
-                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
+                identifier: crate::nodes::node_identifier(crate::nodes::SIDECAR).unwrap(),
                 id: ROTATOR,
                 firmware: FIRMWARE_VERSION,
             },
@@ -622,7 +621,7 @@ mod tests {
     fn rotator_summary(id: u32) -> NodeSummary {
         NodeSummary {
             info: NodeInfo {
-                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
+                identifier: crate::nodes::node_identifier(crate::nodes::SIDECAR).unwrap(),
                 id: NodeId(id),
                 firmware: FIRMWARE_VERSION,
             },
@@ -677,20 +676,23 @@ mod tests {
     }
 
     #[test]
-    fn full_module_catalog_packet() {
-        // Every slot taken, with worst-case session and identifiers: `node.modules` must cross the mesh in one packet.
-        let mut modules = heapless::Vec::new();
-        for index in 0..crate::module::MAX_MODULES {
-            let base = MODULE_BASE + u8::try_from(index).unwrap() * 32;
-            modules
-                .push(crate::module::ModuleSlot {
-                    key: crate::module::ModuleKey(u32::MAX),
-                    fingerprint: crate::module::Fingerprint(u32::MAX),
-                    base,
-                    operations: 32,
+    fn full_catalog_page_packet() {
+        // A full page with worst-case session and identifiers: every `node.catalog` page must cross the mesh in one packet.
+        let mut entries = heapless::Vec::new();
+        for _ in 0..crate::contract::CATALOG_PAGE {
+            entries
+                .push(crate::contract::CatalogEntry {
+                    key: crate::contract::Key(u32::MAX),
+                    fingerprint: crate::contract::Fingerprint(u32::MAX),
                 })
                 .unwrap();
         }
+        let page = crate::contract::CatalogPage {
+            operations: u8::MAX,
+            events: u8::MAX,
+            start: u8::MAX,
+            entries,
+        };
         let envelope = Envelope {
             version: PROTOCOL_VERSION,
             source: NodeId(NodeId::MAX_DEVICE),
@@ -698,12 +700,22 @@ mod tests {
             destination: NodeId(NodeId::MAX_DEVICE),
             request_id: RequestId(u32::MAX),
             message: Message::Response {
-                response: Response::Node(node::Response::Modules(crate::module::ModuleCatalog { modules })),
+                response: Response::Node(node::Response::Catalog(page)),
                 event: None,
             },
         };
         let length = encoded_length(&envelope);
-        std::println!("full_module_catalog_bytes={length} packet_budget_bytes={MAX_PACKET_SIZE}");
+        std::println!("full_catalog_page_bytes={length} packet_budget_bytes={MAX_PACKET_SIZE}");
         assert!(length <= MAX_PACKET_SIZE);
+        // The rotator's catalog, events included, fits one page.
+        assert!(
+            Catalog {
+                operations: crate::motion::OPERATIONS,
+                events: &[<MotionEvent as crate::contract::Event>::DEFINITION]
+            }
+            .page(0)
+            .next()
+            .is_none()
+        );
     }
 }

@@ -22,7 +22,7 @@ use core::future::Future;
 use embassy_time::{Duration, with_timeout};
 
 // Local Imports
-use crate::node::{Handle, Node, Origin, Submission};
+use crate::node::{Node, Origin, RuntimeHandle, Submission};
 use helios_mesh_protocol::codec::{MAX_FRAME_SIZE, RequestFrame, decode_request_frame, encode_response};
 
 /* === Constants === */
@@ -89,7 +89,7 @@ impl Accumulator {
 
 /* === Public Functions === */
 
-pub async fn run_usb_reader<T, R>(mut transport: T, node: Handle<R>) -> !
+pub async fn run_usb_reader<T, R>(mut transport: T, node: RuntimeHandle<R>) -> !
 where
     T: FrameRead,
     R: Node + 'static,
@@ -123,7 +123,7 @@ where
     }
 }
 
-pub async fn run_usb_writer<T, R>(mut transport: T, node: Handle<R>) -> !
+pub async fn run_usb_writer<T, R>(mut transport: T, node: RuntimeHandle<R>) -> !
 where
     T: FrameWrite,
     R: Node + 'static,

@@ -14,6 +14,7 @@
 #[macro_use]
 mod conversion;
 pub mod gateway;
+pub mod gpio;
 pub mod mesh;
 pub mod motion;
 pub mod node;
@@ -30,14 +31,14 @@ use serde::{Deserialize, Serialize};
 
 // Local Imports
 use crate::{
+    contract::{NodeEvent, OperationCall, Payload},
     error::Error,
-    module::{ModuleEvent, ModuleRequest},
-    node::{Accepted, ChannelId, EventId, InvocationId, InvocationState, NodeId, RequestId},
+    node::{ChannelId, EventId, InvocationId, InvocationState, NodeId, RequestId},
 };
 
 /* === Constants === */
 
-pub const PROTOCOL_VERSION: u8 = 16;
+pub const PROTOCOL_VERSION: u8 = 17;
 
 /* === Macros === */
 
@@ -72,7 +73,7 @@ pub struct Event {
     pub payload: EventPayload,
 }
 
-/// A terminal invocation state the node runtime reports, readable by gateways without any module.
+/// A terminal invocation state the node runtime reports, readable by gateways without any node contract.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct InvocationEvent {
     pub invocation: InvocationId,
@@ -91,8 +92,8 @@ pub enum Request {
 
     Gateway(gateway::Request),
 
-    /// A module operation, opaque to every node but the one whose catalog assigned its identifier.
-    Module(ModuleRequest),
+    /// A node operation, opaque to every node but the one whose catalog assigned its identifier.
+    Operation(OperationCall),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -102,11 +103,8 @@ pub enum Response {
 
     Gateway(gateway::Response),
 
-    /// The invocations a module operation started.
-    Accepted(Accepted),
-
-    /// A module response body, decoded by the caller that knows which module it addressed.
-    Module(crate::module::Payload),
+    /// A node operation's response body, decoded by the caller that knows which operation it called.
+    Operation(Payload),
 
     Error(Error),
 }
@@ -115,7 +113,7 @@ pub enum Response {
 pub enum EventPayload {
     Invocation(InvocationEvent),
 
-    Module(ModuleEvent),
+    Node(NodeEvent),
 
     // An Event Kind From Newer Firmware; It Is Still Acknowledged So The Event Cursor Advances.
     Unknown { kind: u8 },
@@ -126,12 +124,12 @@ pub enum EventPayload {
 /* === Implementations === */
 
 impl EventPayload {
-    /// The kind byte journals keep: `0x01` for invocations, the module's base slot for module events.
+    /// The kind byte journals keep: `0x01` for invocations, the node's event kind for node events.
     #[must_use]
     pub const fn kind(&self) -> u8 {
         match self {
             Self::Invocation(_) => 0x01,
-            Self::Module(event) => event.module,
+            Self::Node(event) => event.kind,
             Self::Unknown { kind } => *kind,
         }
     }
@@ -143,9 +141,9 @@ impl Response {
         !matches!(self, Self::Error(_))
     }
 
-    /// A module response; a body too large for one packet is a firmware defect answered as `Unavailable`.
-    pub fn module<T: Serialize + ?Sized>(response: &T) -> Self {
-        crate::module::encode_payload(response).map_or_else(Self::Error, Self::Module)
+    /// An operation response; a body too large for one packet is a firmware defect answered as `Unavailable`.
+    pub fn operation<T: Serialize + ?Sized>(response: &T) -> Self {
+        crate::contract::encode_payload(response).map_or_else(Self::Error, Self::Operation)
     }
 }
 
@@ -161,9 +159,9 @@ impl From<gateway::Request> for Request {
     }
 }
 
-impl From<ModuleRequest> for Request {
-    fn from(request: ModuleRequest) -> Self {
-        Self::Module(request)
+impl From<OperationCall> for Request {
+    fn from(request: OperationCall) -> Self {
+        Self::Operation(request)
     }
 }
 

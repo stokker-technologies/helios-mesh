@@ -183,11 +183,11 @@ pub(crate) fn wrap_connected(py: Python<'_>, node: helios_mesh::ConnectedNode) -
 }
 
 #[pyfunction]
-pub(crate) fn register_module(descriptor: &str) -> PyResult<String> {
-    let descriptor = helios_mesh::modules::ModuleDescriptor::from_json(descriptor).map_err(|error| map_error(&error))?;
-    let id = descriptor.id.clone();
-    helios_mesh::modules::register(descriptor);
-    Ok(id)
+pub(crate) fn register_operation(descriptor: &str) -> PyResult<String> {
+    let descriptor = helios_mesh::operations::OperationDescriptor::from_json(descriptor).map_err(|error| map_error(&error))?;
+    let identifier = descriptor.identifier.clone();
+    helios_mesh::operations::register(descriptor);
+    Ok(identifier)
 }
 
 /* === Private Functions === */

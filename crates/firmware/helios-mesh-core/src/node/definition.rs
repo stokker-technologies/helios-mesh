@@ -7,7 +7,7 @@
  * ***
  */
 
-// The node contract: one node's genuine behavior behind the shared chassis.
+// The node contract: a node's metadata, its operations and events, and the handlers that serve them.
 
 /* === Modules === */
 
@@ -24,13 +24,9 @@ use core::future::Future;
 use super::{ctx::Ctx, storage::Document};
 use crate::ui::RoundTripStats;
 use helios_mesh_protocol::{
+    contract::{Catalog, Events, Metadata, Operation, OperationDefinition, decode_payload},
     error::Error,
-    module::{ModuleCatalog, ModuleDefinition},
-    nodes,
-    wire::{
-        self,
-        operation::{OperationSet, Route, RouteRequest},
-    },
+    nodes, wire,
 };
 
 /* === Constants === */
@@ -42,19 +38,6 @@ pub const MAX_STATUS_ROWS: usize = 6;
 /* === Type Aliases === */
 
 /* === Structs === */
-
-#[derive(Clone, Debug)]
-pub struct Outcome {
-    pub(crate) response: wire::Response,
-}
-
-/// A request the runtime matched to a route: a runtime operation, or a module operation it resolved through the
-/// node's catalog and verified against the module's fingerprint.
-#[derive(Clone, Debug)]
-pub struct Routed {
-    pub(crate) request: wire::Request,
-    pub(crate) route: Route,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StatusRow {
@@ -83,32 +66,57 @@ pub enum StatusValue {
 
 /* === Traits === */
 
-pub trait Node: Sized {
+/// A node: its metadata, the operations it serves and the events it emits.
+///
+/// ```ignore
+/// impl Node for Lamp {
+///     type Config = ();
+///     type Operations = (Blink, SetLevel);
+///     type Events = ();
+///
+///     const METADATA: Metadata = Metadata::new("acme.lamp", "Lamp");
+/// }
+///
+/// impl Handle<Blink> for Lamp {
+///     async fn call(&mut self, cx: &mut Context<'_, Self>, request: BlinkRequest) -> Result<(), RequestError> { .. }
+/// }
+/// ```
+pub trait Node: Sized + 'static {
     type Config: Document;
 
-    /// A dotted label such as `acme.greenhouse`; hosts read capabilities from operations and modules instead.
-    const KIND: &'static str;
+    /// The operations this node serves, in identifier order from `OPERATION_BASE`; the node implements
+    /// [`Handle`] for each.
+    type Operations: Operations<Self>;
 
-    /// The modules this node composes, in slot order; their operations take identifiers from `MODULE_BASE` upward.
-    const MODULES: &'static [&'static ModuleDefinition] = &[];
+    /// The events this node emits, in kind order from `OPERATION_BASE`.
+    type Events: Events;
 
-    /// The runtime operations `handle_request` serves; `#[helios_mesh::node]` derives it from the routes.
-    const ROUTES: OperationSet = OperationSet::EMPTY;
+    /// The node's dotted identifier, such as `acme.greenhouse`, with its label, description and tags.
+    const METADATA: Metadata;
+
+    /// Derived from the items above; a malformed node fails the build wherever the runtime evaluates it.
+    const CATALOG: Catalog = {
+        assert!(nodes::is_node_identifier(Self::METADATA.identifier), "a node identifier is a dotted lowercase label of at most 24 bytes");
+        let catalog = Catalog {
+            operations: <Self::Operations as Operations<Self>>::DEFINITIONS,
+            events: <Self::Events as Events>::DEFINITIONS,
+        };
+        assert!(catalog.fits(), "a node's operations and events each have unique identifiers and fit the identifier range");
+        catalog
+    };
 
     fn channels(&self) -> impl Iterator<Item = crate::jobs::ChannelRef<'_>> {
         core::iter::empty()
     }
 
-    fn handle_request(&mut self, cx: &mut Ctx<'_, Self>, request: Routed) -> impl Future<Output = Outcome>;
-
-    fn before_request(&mut self, _request: &mut wire::Request) -> Result<(), helios_mesh_protocol::error::Error> {
+    fn before_request(&mut self, _request: &mut wire::Request) -> Result<(), Error> {
         Ok(())
     }
 
     fn after_response(&mut self, _response: &mut wire::Response) {}
 
-    fn cancel_invocation(&mut self, id: helios_mesh_protocol::node::InvocationId) -> Result<(), helios_mesh_protocol::error::Error> {
-        self.channels().find(|channel| channel.status(id).is_some()).ok_or(helios_mesh_protocol::error::Error::NotFound)?.cancel(id)
+    fn cancel_invocation(&mut self, id: helios_mesh_protocol::node::InvocationId) -> Result<(), Error> {
+        self.channels().find(|channel| channel.status(id).is_some()).ok_or(Error::NotFound)?.cancel(id)
     }
 
     fn invocation_status(&self, id: helios_mesh_protocol::node::InvocationId) -> Option<helios_mesh_protocol::node::InvocationSnapshot> {
@@ -122,35 +130,20 @@ pub trait Node: Sized {
     fn status(&self, _out: &mut StatusRows) {}
 }
 
+/// How a node serves operation `O`.
+pub trait Handle<O: Operation>: Node {
+    fn call(&mut self, cx: &mut Ctx<'_, Self>, request: O::Request) -> impl Future<Output = Result<O::Response, Error>>;
+}
+
+/// A tuple of operations a node serves, in identifier order: `(A, B, ..)`.
+pub trait Operations<N: Node> {
+    const DEFINITIONS: &'static [OperationDefinition];
+
+    /// Decodes the body for operation `index` and calls the node's handler.
+    fn dispatch(node: &mut N, cx: &mut Ctx<'_, N>, index: u8, payload: &[u8]) -> impl Future<Output = wire::Response>;
+}
+
 /* === Implementations === */
-
-impl Outcome {
-    #[must_use]
-    pub fn reply(response: impl Into<wire::Response>) -> Self {
-        Self { response: response.into() }
-    }
-}
-
-impl Routed {
-    #[must_use]
-    pub const fn route(&self) -> Route {
-        self.route
-    }
-
-    #[must_use]
-    pub const fn request(&self) -> &wire::Request {
-        &self.request
-    }
-
-    /// The typed body when this request is `T`'s route: `Err(self)` hands it to the next route.
-    #[cfg_attr(
-        not(target_arch = "arm"),
-        expect(clippy::result_large_err, reason = "The unmatched request moves on to the next route; no_std routing cannot box it.")
-    )]
-    pub fn take<T: RouteRequest>(self) -> Result<Result<T, Error>, Self> {
-        if self.route.matches(T::ROUTE) { Ok(T::from_request(self.request)) } else { Err(self) }
-    }
-}
 
 impl StatusRows {
     #[must_use]
@@ -168,32 +161,63 @@ impl StatusRows {
     }
 }
 
+impl<N: Node> Operations<N> for () {
+    const DEFINITIONS: &'static [OperationDefinition] = &[];
+
+    fn dispatch(_node: &mut N, _cx: &mut Ctx<'_, N>, _index: u8, _payload: &[u8]) -> impl Future<Output = wire::Response> {
+        core::future::ready(Error::UnknownOperation.into())
+    }
+}
+
+macro_rules! operations {
+    ($($operation:ident),+) => {
+        impl<N: Node $(+ Handle<$operation>)+, $($operation: Operation),+> Operations<N> for ($($operation,)+) {
+            const DEFINITIONS: &'static [OperationDefinition] = &[$($operation::DEFINITION),+];
+
+            async fn dispatch(node: &mut N, cx: &mut Ctx<'_, N>, index: u8, payload: &[u8]) -> wire::Response {
+                let mut remaining = index;
+                $(
+                    if remaining == 0 {
+                        return call::<N, $operation>(node, cx, payload).await;
+                    }
+                    remaining -= 1;
+                )+
+                let _ = remaining;
+                Error::UnknownOperation.into()
+            }
+        }
+    };
+}
+
+operations!(A);
+operations!(A, B);
+operations!(A, B, C);
+operations!(A, B, C, D);
+operations!(A, B, C, D, E);
+operations!(A, B, C, D, E, F);
+operations!(A, B, C, D, E, F, G);
+operations!(A, B, C, D, E, F, G, H);
+operations!(A, B, C, D, E, F, G, H, I);
+operations!(A, B, C, D, E, F, G, H, I, J);
+operations!(A, B, C, D, E, F, G, H, I, J, K);
+operations!(A, B, C, D, E, F, G, H, I, J, K, L);
+operations!(A, B, C, D, E, F, G, H, I, J, K, L, M);
+operations!(A, B, C, D, E, F, G, H, I, J, K, L, M, O);
+operations!(A, B, C, D, E, F, G, H, I, J, K, L, M, O, P);
+operations!(A, B, C, D, E, F, G, H, I, J, K, L, M, O, P, Q);
+
 /* === Public Functions === */
 
-/// Whether a node's kind and modules are valid; `#[helios_mesh::node]` asserts it at compile time.
-#[must_use]
-pub const fn composes(kind: &str, modules: &[&'static ModuleDefinition]) -> bool {
-    nodes::is_node_kind(kind) && ModuleCatalog::fits(modules)
-}
-
-/// Adds a route to a node's runtime operation set, refusing a module route whose module the node does not compose.
-#[must_use]
-pub const fn with_route(set: OperationSet, route: Route, modules: &[&'static ModuleDefinition]) -> OperationSet {
-    if let Route::Module { key, ordinal } = route {
-        let mut index = 0;
-        let mut found = false;
-        while index < modules.len() {
-            if modules[index].key.0 == key.0 {
-                assert!((ordinal as usize) < modules[index].operations.len(), "a module route names an undeclared operation");
-                found = true;
-            }
-            index += 1;
-        }
-        assert!(found, "a route serves a module missing from the node's MODULES");
-    }
-    set.with_route(route)
-}
-
 /* === Private Functions === */
+
+async fn call<N: Handle<O>, O: Operation>(node: &mut N, cx: &mut Ctx<'_, N>, payload: &[u8]) -> wire::Response {
+    match decode_payload::<O::Request>(payload) {
+        Ok(request) => match node.call(cx, request).await {
+            Ok(response) => wire::Response::operation(&response),
+            Err(error) => error.into(),
+        },
+        Err(error) => error.into(),
+    }
+}
 
 /* === Tests === */

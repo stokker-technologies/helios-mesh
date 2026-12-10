@@ -102,7 +102,7 @@ async fn attached_pair(require_hardware: bool) -> Result<Option<(GatewayNode, No
         let Ok(description) = node.describe().await else {
             continue;
         };
-        if description.info.kind() == helios_mesh::kinds::ROTATOR {
+        if description.info.identifier() == helios_mesh::kinds::ROTATOR {
             motions.push(node);
         }
     }

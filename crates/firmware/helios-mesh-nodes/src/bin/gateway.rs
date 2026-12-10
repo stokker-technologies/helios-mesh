@@ -65,7 +65,7 @@ type MeshRunner = mesh::coordinator::Runner<board::RadioKind, board::RadioDelay>
 async fn main(spawner: Spawner) {
     let hardware = composition::hardware(board::Wing::Tft(board::wings::TftV2::standard()));
     let hardware = defmt::unwrap!(hardware.validate());
-    let mut board = board::Board::start(spawner, Gateway::KIND, hardware).await;
+    let mut board = board::Board::start(spawner, Gateway::METADATA.identifier, hardware).await;
     let node_id = board.identity.node;
     let mut boot = Boot::new();
     let radio = match board.radio.take() {
@@ -104,17 +104,17 @@ async fn node_task(node: node::Runner<Gateway, board::Flash, board::Platform>) -
 }
 
 #[embassy_executor::task]
-async fn usb_reader_task(reader: board::UsbReader, node: node::Handle<Gateway>) -> ! {
+async fn usb_reader_task(reader: board::UsbReader, node: node::RuntimeHandle<Gateway>) -> ! {
     transport::run_usb_reader(reader, node).await
 }
 
 #[embassy_executor::task]
-async fn usb_writer_task(writer: board::UsbWriter, node: node::Handle<Gateway>) -> ! {
+async fn usb_writer_task(writer: board::UsbWriter, node: node::RuntimeHandle<Gateway>) -> ! {
     transport::run_usb_writer(writer, node).await
 }
 
 #[embassy_executor::task]
-async fn coordinator_task(mesh: MeshRunner, node: node::Handle<Gateway>) -> ! {
+async fn coordinator_task(mesh: MeshRunner, node: node::RuntimeHandle<Gateway>) -> ! {
     mesh.run(node).await
 }
 

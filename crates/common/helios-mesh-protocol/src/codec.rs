@@ -131,7 +131,7 @@ mod tests {
     fn rotator_summary(id: u32) -> NodeSummary {
         NodeSummary {
             info: NodeInfo {
-                kind: crate::nodes::node_kind(crate::nodes::SIDECAR).unwrap(),
+                identifier: crate::nodes::node_identifier(crate::nodes::SIDECAR).unwrap(),
                 id: NodeId(id),
                 // The protocol's maximum legal 24-byte name, not a short
                 // illustrative one -- the realistic worst case must cover
@@ -233,12 +233,12 @@ mod tests {
     }
     #[test]
     fn pulse_admission_usb() {
-        use crate::node::{AuxGpioId, PulseAuxGpio};
+        use crate::{contract::OperationCall, gpio, node::AuxGpioId};
         let request = RequestEnvelope {
             version: PROTOCOL_VERSION,
             request_id: crate::node::RequestId(91),
             destination: NodeId(273_282),
-            request: PulseAuxGpio { gpio: AuxGpioId(2), duration_ms: 60_000 }.into(),
+            request: OperationCall::new::<gpio::Pulse>(0x41, &gpio::Pulse { gpio: AuxGpioId(2), duration_ms: 60_000 }).unwrap().into(),
         };
         let mut buffer = [0; MAX_FRAME_SIZE];
         let length = encode_request(&request, &mut buffer).unwrap().len();
@@ -246,12 +246,7 @@ mod tests {
         let response = ResponseEnvelope {
             version: PROTOCOL_VERSION,
             request_id: request.request_id,
-            response: crate::node::Response::AuxGpioPulseScheduled {
-                invocation: crate::node::InvocationId(1),
-                gpio: AuxGpioId(2),
-                duration_ms: 60_000,
-            }
-            .into(),
+            response: Response::operation(&crate::node::Accepted::one(crate::node::ChannelId(2), crate::node::InvocationId(1))),
         };
         let length = encode_response(&response, &mut buffer).unwrap().len();
         let decoded = decode_response(&mut buffer[..length]).unwrap();

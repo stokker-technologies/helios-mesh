@@ -58,15 +58,15 @@ pub use error::{Error, Result};
 #[cfg(test)]
 mod testing {
     use helios_mesh_protocol::{
-        module::{MODULE_BASE, Module, ModuleOperation, ModuleRequest},
-        motion::Motion,
+        contract::{OPERATION_BASE, Operation, OperationCall},
+        motion,
         wire::Request,
     };
 
-    /// A motion operation addressed to the first module slot, as on the rotator.
-    #[expect(clippy::needless_pass_by_value, reason = "Tests build operations inline.")]
-    pub(crate) fn motion_request<O: ModuleOperation>(operation: O) -> Request {
-        Request::Module(ModuleRequest::new(&Motion::DEFINITION.slot(MODULE_BASE), &operation).unwrap())
+    /// A motion operation addressed in rotator order.
+    pub(crate) fn motion_request<O: Operation>(request: &O::Request) -> Request {
+        let index = motion::OPERATIONS.iter().position(|definition| definition.key == O::DEFINITION.key).unwrap();
+        Request::Operation(OperationCall::new::<O>(OPERATION_BASE + u8::try_from(index).unwrap(), request).unwrap())
     }
 }
 

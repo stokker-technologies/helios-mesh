@@ -20,7 +20,7 @@
 // Third Party Imports
 
 // Local Imports
-use helios_mesh::Node;
+use helios_mesh::{Metadata, Node};
 
 /* === Constants === */
 
@@ -30,7 +30,6 @@ use helios_mesh::Node;
 
 /* === Structs === */
 
-#[helios_mesh::node]
 pub struct Gateway;
 
 /* === Enums === */
@@ -39,11 +38,14 @@ pub struct Gateway;
 
 /* === Implementations === */
 
-#[helios_mesh::node]
 impl Node for Gateway {
     type Config = ();
 
-    const KIND: &'static str = helios_mesh::kinds::GATEWAY;
+    type Operations = ();
+
+    type Events = ();
+
+    const METADATA: Metadata = Metadata::new(helios_mesh::kinds::GATEWAY, "Gateway").description("Brokers mesh traffic for a USB host.");
 }
 
 /* === Public Functions === */

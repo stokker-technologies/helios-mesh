@@ -34,7 +34,7 @@ pub mod motion;
 pub mod node;
 
 #[cfg(feature = "host")]
-pub mod modules;
+pub mod operations;
 
 #[cfg(feature = "host")]
 mod transport;
@@ -44,15 +44,17 @@ pub mod nodes;
 
 /* === Re-Exports === */
 
-pub use helios_mesh_macros::{jobs, node, route};
-pub use helios_mesh_protocol::error::Error as RequestError;
-pub use helios_mesh_protocol::module;
-pub use helios_mesh_protocol::module::{
-    Fingerprint, Module, ModuleCatalog, ModuleDefinition, ModuleKey, ModuleOperation, ModuleSlot, OperationDefinition,
+pub use helios_mesh_macros::{jobs, node};
+pub use helios_mesh_protocol::contract;
+pub use helios_mesh_protocol::contract::{
+    Admission, Catalog, CatalogEntry, CatalogPage, Event, EventDefinition, Events, Fingerprint, Key, Metadata, Operation,
+    OperationDefinition,
 };
-pub use helios_mesh_protocol::node::{AuxGpioConfigured, AuxGpioId, AuxGpioMode, AuxGpioPulseScheduled, ConfigureAuxGpio, PulseAuxGpio};
-pub use helios_mesh_protocol::nodes::{self as kinds, MAX_NODE_KIND, NodeKind};
-pub use helios_mesh_protocol::wire::operation::{Operation, OperationRequest, OperationSet, Route, RouteRequest};
+pub use helios_mesh_protocol::error::Error as RequestError;
+pub use helios_mesh_protocol::gpio;
+pub use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode};
+pub use helios_mesh_protocol::nodes::{self as kinds, MAX_NODE_IDENTIFIER, NodeIdentifier};
+pub use helios_mesh_protocol::wire::operation::{OperationRequest, OperationSet, RuntimeOperation};
 pub use helios_mesh_protocol::wire::{Request, Response};
 
 #[cfg(feature = "host")]
@@ -74,7 +76,7 @@ pub use transport::{UsbDevice, usb_devices};
 pub use nodes::{ConnectedNode, DiscoveredNode, RotatorNode, SidecarNode, discover, discover_kind};
 
 #[cfg(feature = "firmware")]
-pub use helios_mesh_core::node::{Ctx as Context, Node, Outcome, Routed, composes, with_route};
+pub use helios_mesh_core::node::{Ctx as Context, Handle, Node, Operations};
 
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::jobs::{
@@ -93,11 +95,11 @@ pub use helios_mesh_board_feather_rp2040::wings::{Motor, Oled, TftV2};
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::jobs::Duration;
 pub use helios_mesh_protocol::motion::{
-    Configure as ConfigureMotion, Delta as MotionDelta, Motion, MoveRelative, MoveTo, MoveTogether, Response as MotionResponse, SetHome,
+    Configure as ConfigureMotion, Delta as MotionDelta, MoveRelative, MoveTo, MoveTogether, Response as MotionResponse, SetHome,
     Settings as MotionSettings, StepperConfiguration, Stop, Target as MotionTarget,
 };
 pub use helios_mesh_protocol::node::Response as NodeResponse;
-pub use helios_mesh_protocol::node::{Accepted, ChannelId, InvocationId, InvocationRef, InvocationSnapshot, InvocationState, Modules};
+pub use helios_mesh_protocol::node::{Accepted, ChannelId, InvocationId, InvocationRef, InvocationSnapshot, InvocationState};
 pub use helios_mesh_protocol::node::{
     AuxGpioAccess, AuxGpioError, Bootloader, FirmwareVersion, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
 };

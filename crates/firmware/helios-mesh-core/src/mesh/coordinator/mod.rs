@@ -37,14 +37,18 @@ use super::{
 };
 use crate::{
     diagnostics::Diagnostics,
-    node::{Handle as NodeHandle, Node, node_info, node_summary, services::peers},
+    node::{Node, RuntimeHandle as NodeHandle, node_info, node_summary, services::peers},
     ui::RoundTripWindow,
 };
 use helios_mesh_protocol::{
+    contract::decode_payload,
     diagnostics::JournalEvent,
     error::Error,
     gateway,
-    node::{self as wire_node, ChannelId, EventId, InvocationId, InvocationState, NodeDescription, NodeId, NodeInfo, RequestId, SessionId},
+    node::{
+        self as wire_node, Accepted, ChannelId, EventId, InvocationId, InvocationState, NodeDescription, NodeId, NodeInfo, RequestId,
+        SessionId,
+    },
     wire::{
         Event, EventPayload, PROTOCOL_VERSION, Request, RequestEnvelope, Response, ResponseEnvelope,
         mesh::{Envelope, Message},
@@ -267,7 +271,7 @@ where
 
         let destination = envelope.destination;
         let priority = if self.inner.core.contains(destination) {
-            if matches!(&envelope.request, Request::Module(request) if request.admission.is_urgent()) {
+            if matches!(&envelope.request, Request::Operation(call) if call.admission.is_urgent()) {
                 Priority::Emergency
             } else {
                 Priority::Interactive
@@ -561,7 +565,7 @@ where
         };
         node.observe_nearby(peers::Record {
             id,
-            label: record.description.info.kind.as_str().try_into().expect("node kinds fit node labels"),
+            label: record.description.info.identifier.as_str().try_into().expect("node identifiers fit node labels"),
             last_seen_ms: record.last_seen_ms,
         })
         .await;
@@ -655,10 +659,6 @@ fn observe_invocation_response(
         tracked
     };
     match (request, response) {
-        (
-            Request::Node(wire_node::Request::PulseAuxGpio(request)),
-            Response::Node(wire_node::Response::AuxGpioPulseScheduled { invocation, .. }),
-        ) => (!track(invocations, *invocation, ChannelId(request.gpio.0))).then(|| Error::Busy.into()),
         // A `Stop`'s own invocation is tracked exactly like any other
         // admission -- no bulk side-inference about the channel's
         // previously active invocation. The node is the sole authority on
@@ -670,9 +670,13 @@ fn observe_invocation_response(
         // existing stale-invocation reconciliation (`stale_active`,
         // `RECONCILE_AFTER_MS`) instead of a same-instant guess that can be
         // wrong for an invocation the stop never touched.
-        // Module operations report what they started in the runtime's own
-        // `Accepted` response, so this gateway tracks them without the module.
-        (Request::Module(_), Response::Accepted(accepted)) => {
+        // An operation whose admission names invocations responds with
+        // `Accepted`, so this gateway tracks what it started without knowing
+        // the operation.
+        (Request::Operation(call), Response::Operation(payload)) if call.admission.invocations() > 0 => {
+            let Ok(accepted) = decode_payload::<Accepted>(payload) else {
+                return None;
+            };
             let mut saturated = false;
             for started in &accepted.invocations {
                 if !track(invocations, started.invocation, started.channel) {
@@ -721,7 +725,7 @@ fn observe_invocation_response(
 }
 
 fn observe_invocation_event(core: &mut GatewayCore, node: NodeId, event: &Event, now_ms: u64) {
-    // Module Events Are Opaque Here, And A Kind From Newer Firmware Names No Invocation This Gateway Tracks; Either
+    // Node Events Are Opaque Here, And A Kind From Newer Firmware Names No Invocation This Gateway Tracks; Either
     // Way The Cursor Still Advances.
     let EventPayload::Invocation(update) = &event.payload else {
         return;
@@ -754,7 +758,7 @@ mod tests {
     fn describe(id: u32) -> NodeDescription {
         NodeDescription {
             info: NodeInfo {
-                kind: helios_mesh_protocol::nodes::node_kind(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
+                identifier: helios_mesh_protocol::nodes::node_identifier(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
                 id: NodeId(id),
                 firmware: FIRMWARE_VERSION,
             },
@@ -810,7 +814,7 @@ mod tests {
         let source = NodeId(123_456);
         let description = NodeDescription {
             info: NodeInfo {
-                kind: helios_mesh_protocol::nodes::node_kind(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
+                identifier: helios_mesh_protocol::nodes::node_identifier(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
                 id: source,
                 firmware: FIRMWARE_VERSION,
             },
@@ -919,8 +923,8 @@ mod tests {
         let response = observe_invocation_response(
             &mut core,
             node,
-            &motion_request(motion::Stop { channel }),
-            &Response::Accepted(Accepted::one(channel, stop_invocation)),
+            &motion_request::<motion::Stop>(&motion::Stop { channel }),
+            &Response::operation(&Accepted::one(channel, stop_invocation)),
             207_200,
             &diagnostics,
         );
@@ -970,12 +974,12 @@ mod tests {
         let response = observe_invocation_response(
             &mut core,
             node,
-            &motion_request(motion::MoveRelative {
+            &motion_request::<motion::MoveRelative>(&motion::MoveRelative {
                 channel,
                 delta: motion::Delta::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),
             }),
-            &Response::Accepted(Accepted::one(channel, invocation)),
+            &Response::operation(&Accepted::one(channel, invocation)),
             1_000,
             &diagnostics,
         );
@@ -1013,12 +1017,12 @@ mod tests {
         let response = observe_invocation_response(
             &mut core,
             node,
-            &motion_request(motion::MoveTo {
+            &motion_request::<motion::MoveTo>(&motion::MoveTo {
                 channel,
                 target: motion::Target::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),
             }),
-            &Response::Accepted(Accepted::one(channel, new_invocation)),
+            &Response::operation(&Accepted::one(channel, new_invocation)),
             1_000,
             &diagnostics,
         );

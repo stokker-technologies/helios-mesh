@@ -79,7 +79,8 @@ fn device(id: u32, name: &str) -> UsbDevice {
 
 fn description(coordinator: bool) -> NodeDescription {
     let mut info = testing::info(NodeId(0));
-    info.kind = helios_mesh::kinds::node_kind(if coordinator { helios_mesh::kinds::GATEWAY } else { helios_mesh::kinds::SIDECAR }).unwrap();
+    info.identifier =
+        helios_mesh::kinds::node_identifier(if coordinator { helios_mesh::kinds::GATEWAY } else { helios_mesh::kinds::SIDECAR }).unwrap();
     NodeDescription {
         info,
         satellites: heapless::Vec::new(),
@@ -91,18 +92,16 @@ fn description(coordinator: bool) -> NodeDescription {
 async fn gpio_pulse_admission() {
     let (connection, device) = testing::connected();
     let responder = testing::respond(device, |request| match request {
-        Request::Node(node::Request::PulseAuxGpio(request)) if request.gpio == AuxGpioId(1) => node::Response::AuxGpioPulseScheduled {
-            invocation: helios_mesh_protocol::node::InvocationId(1),
-            gpio: request.gpio,
-            duration_ms: request.duration_ms,
-        }
-        .into(),
-        Request::Node(node::Request::PulseAuxGpio(request)) => WireError::AuxGpio {
-            gpio: request.gpio,
-            reason: AuxGpioError::Busy,
-        }
-        .into(),
-        other => panic!("unexpected request: {other:?}"),
+        Request::Node(node::Request::Catalog(_)) => testing::catalog(gpio::OPERATIONS),
+        request => match testing::operation_call::<gpio::Pulse>(request, gpio::OPERATIONS) {
+            Some(request) if request.gpio == AuxGpioId(1) => testing::accepted(ChannelId(1), InvocationId(1)),
+            Some(request) => WireError::AuxGpio {
+                gpio: request.gpio,
+                reason: AuxGpioError::Busy,
+            }
+            .into(),
+            None => panic!("unexpected request: {request:?}"),
+        },
     });
     {
         let gateway = testing::gateway(testing::node(connection, NodeId(273_282), true));
@@ -129,15 +128,12 @@ async fn gpio_pulse_admission() {
         ));
     }
     let seen = responder.await.unwrap();
-    assert_eq!(seen.len(), 3);
+    // One catalog read, then the three pulses.
+    assert_eq!(seen.len(), 4);
     assert!(seen.iter().all(|request| request.destination == NODE));
-    for (request, expected_ms) in seen.iter().zip([60_000, 1, 1_000]) {
-        assert!(matches!(
-            request.request,
-            Request::Node(node::Request::PulseAuxGpio(node::PulseAuxGpio {
-                duration_ms, ..
-            })) if duration_ms == expected_ms
-        ));
+    for (request, expected_ms) in seen[1..].iter().zip([60_000, 1, 1_000]) {
+        let pulse = testing::operation_call::<gpio::Pulse>(&request.request, gpio::OPERATIONS).unwrap();
+        assert_eq!(pulse.duration_ms, expected_ms);
     }
 }
 
@@ -172,14 +168,18 @@ async fn invalid_pulse_transport() {
 async fn mesh_gpio_permissions() {
     let (connection, device) = testing::connected();
     let responder = testing::respond(device, |request| match request {
-        Request::Node(node::Request::ConfigureAuxGpio(request)) if request.gpio == AuxGpioId(1) => {
-            node::Response::AuxGpioConfigured { gpio: request.gpio, mode: request.mode }.into()
+        Request::Node(node::Request::Catalog(_)) => testing::catalog(gpio::OPERATIONS),
+        request if let Some(configure) = testing::operation_call::<gpio::Configure>(request, gpio::OPERATIONS) => {
+            if configure.gpio == AuxGpioId(1) {
+                helios_mesh::Response::operation(&configure)
+            } else {
+                WireError::AuxGpio {
+                    gpio: configure.gpio,
+                    reason: AuxGpioError::Reserved,
+                }
+                .into()
+            }
         }
-        Request::Node(node::Request::ConfigureAuxGpio(request)) => WireError::AuxGpio {
-            gpio: request.gpio,
-            reason: AuxGpioError::Reserved,
-        }
-        .into(),
         Request::Node(node::Request::Status(_)) => {
             let mut status = testing::status(NODE);
             status.auxiliary_gpio_access =
@@ -215,7 +215,8 @@ async fn mesh_gpio_permissions() {
         ));
     }
     let seen = responder.await.unwrap();
-    assert_eq!(seen.len(), 3);
+    // Status, one catalog read and the two GPIO calls that reach the node.
+    assert_eq!(seen.len(), 4);
     assert!(seen.iter().all(|request| request.destination == NODE));
 }
 
@@ -224,7 +225,8 @@ async fn bound_elsewhere_identity() {
     const HOLDER: NodeId = NodeId(273_282);
     let (connection, device) = testing::connected();
     let responder = testing::respond(device, |request| match request {
-        Request::Node(node::Request::ConfigureAuxGpio(_)) => WireError::BoundElsewhere { gateway: HOLDER }.into(),
+        Request::Node(node::Request::Catalog(_)) => testing::catalog(gpio::OPERATIONS),
+        Request::Operation(_) => WireError::BoundElsewhere { gateway: HOLDER }.into(),
         other => panic!("unexpected request: {other:?}"),
     });
     {
@@ -490,9 +492,9 @@ async fn select_probed_opened() {
 async fn json_operation_resolves_catalog() {
     let (connection, device) = testing::connected();
     let responder = testing::respond(device, |request| match request {
-        Request::Node(node::Request::Modules(_)) => testing::modules(&[&helios_mesh_protocol::motion::Motion::DEFINITION]),
+        Request::Node(node::Request::Catalog(_)) => testing::catalog(helios_mesh_protocol::motion::OPERATIONS),
         request
-            if testing::module_operation::<helios_mesh_protocol::motion::Stop>(request)
+            if testing::operation_call::<helios_mesh_protocol::motion::Stop>(request, helios_mesh_protocol::motion::OPERATIONS)
                 == Some(helios_mesh_protocol::motion::Stop { channel: CHANNEL }) =>
         {
             testing::accepted(CHANNEL, INVOCATION)
@@ -502,12 +504,12 @@ async fn json_operation_resolves_catalog() {
     {
         let node = testing::node(connection, NODE, false);
         let reply = node.operation("helios.motion.stop", &serde_json::json!({ "channel": 1 })).await.unwrap();
-        assert_eq!(reply, serde_json::json!({ "accepted": [{ "channel": 1, "invocation": 7 }] }));
-        assert!(matches!(node.operation("helios.motion.fly", &serde_json::json!({})).await, Err(Error::UnknownModule(_))));
+        assert_eq!(reply, serde_json::json!({ "invocations": [{ "channel": 1, "invocation": 7 }] }));
+        assert!(matches!(node.operation("helios.motion.fly", &serde_json::json!({})).await, Err(Error::UnknownOperation(_))));
     }
     let seen = responder.await.unwrap();
     assert_eq!(
-        seen.iter().filter(|envelope| matches!(envelope.request, Request::Node(node::Request::Modules(_)))).count(),
+        seen.iter().filter(|envelope| matches!(envelope.request, Request::Node(node::Request::Catalog(_)))).count(),
         1,
         "the catalog is cached"
     );
@@ -518,8 +520,11 @@ async fn stale_catalog_refreshes_once() {
     let (connection, device) = testing::connected();
     let mut stops = 0;
     let responder = testing::respond(device, move |request| match request {
-        Request::Node(node::Request::Modules(_)) => testing::modules(&[&helios_mesh_protocol::motion::Motion::DEFINITION]),
-        request if testing::module_operation::<helios_mesh_protocol::motion::Stop>(request).is_some() => {
+        Request::Node(node::Request::Catalog(_)) => testing::catalog(helios_mesh_protocol::motion::OPERATIONS),
+        request
+            if testing::operation_call::<helios_mesh_protocol::motion::Stop>(request, helios_mesh_protocol::motion::OPERATIONS)
+                .is_some() =>
+        {
             stops += 1;
             if stops == 1 { helios_mesh::Response::Error(WireError::UnknownOperation) } else { testing::accepted(CHANNEL, INVOCATION) }
         }
@@ -527,9 +532,10 @@ async fn stale_catalog_refreshes_once() {
     });
     {
         let node = testing::node(connection, NODE, false);
-        let reply = node.call(helios_mesh_protocol::motion::Stop { channel: CHANNEL }).await.unwrap();
+        let reply =
+            node.call::<helios_mesh_protocol::motion::Stop>(&helios_mesh_protocol::motion::Stop { channel: CHANNEL }).await.unwrap();
         assert_eq!(reply.invocation().unwrap(), INVOCATION);
     }
     let seen = responder.await.unwrap();
-    assert_eq!(seen.iter().filter(|envelope| matches!(envelope.request, Request::Node(node::Request::Modules(_)))).count(), 2);
+    assert_eq!(seen.iter().filter(|envelope| matches!(envelope.request, Request::Node(node::Request::Catalog(_)))).count(), 2);
 }

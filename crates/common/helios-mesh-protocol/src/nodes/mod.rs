@@ -7,7 +7,7 @@
  * ***
  */
 
-// Node kinds: dotted labels a firmware binary reports. What a node can do comes from its operations and modules.
+// Node identifiers: the dotted metadata identifier a firmware binary reports. What a node can do comes from its catalog.
 
 /* === Modules === */
 
@@ -23,23 +23,23 @@
 
 /* === Constants === */
 
-/// The longest node kind label.
-pub const MAX_NODE_KIND: usize = 24;
+/// The longest node identifier.
+pub const MAX_NODE_IDENTIFIER: usize = 24;
 
 /// The gateway binary: a USB coordinator that forwards operations to mesh nodes.
 pub const GATEWAY: &str = "helios.gateway";
 
-/// The rotator binary: two rotational channels served by the `helios.motion` module.
+/// The rotator binary: two rotational channels served by the `helios.motion` operations.
 pub const ROTATOR: &str = "helios.rotator";
 
-/// The sidecar binary: auxiliary GPIO only.
+/// The sidecar binary: the `helios.gpio` operations only.
 pub const SIDECAR: &str = "helios.sidecar";
 
 /* === Macros === */
 
 /* === Type Aliases === */
 
-pub type NodeKind = heapless::String<MAX_NODE_KIND>;
+pub type NodeIdentifier = heapless::String<MAX_NODE_IDENTIFIER>;
 
 /* === Structs === */
 
@@ -51,16 +51,16 @@ pub type NodeKind = heapless::String<MAX_NODE_KIND>;
 
 /* === Public Functions === */
 
-/// Whether `kind` is a dotted node kind such as `acme.greenhouse`, of at most [`MAX_NODE_KIND`] bytes.
+/// Whether `identifier` is a dotted node identifier such as `acme.greenhouse`, of at most [`MAX_NODE_IDENTIFIER`] bytes.
 #[must_use]
-pub const fn is_node_kind(kind: &str) -> bool {
-    crate::module::is_dotted_id(kind, MAX_NODE_KIND)
+pub const fn is_node_identifier(identifier: &str) -> bool {
+    crate::contract::is_dotted_id(identifier, MAX_NODE_IDENTIFIER)
 }
 
-/// A node kind label; `None` unless [`is_node_kind`] accepts it.
+/// A node identifier; `None` unless [`is_node_identifier`] accepts it.
 #[must_use]
-pub fn node_kind(kind: &str) -> Option<NodeKind> {
-    if is_node_kind(kind) { NodeKind::try_from(kind).ok() } else { None }
+pub fn node_identifier(identifier: &str) -> Option<NodeIdentifier> {
+    if is_node_identifier(identifier) { NodeIdentifier::try_from(identifier).ok() } else { None }
 }
 
 /* === Private Functions === */
@@ -72,12 +72,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn node_kinds_dotted() {
-        for kind in [GATEWAY, ROTATOR, SIDECAR, "acme.greenhouse"] {
-            assert_eq!(node_kind(kind).as_deref(), Some(kind));
+    fn node_identifiers_dotted() {
+        for identifier in [GATEWAY, ROTATOR, SIDECAR, "acme.greenhouse"] {
+            assert_eq!(node_identifier(identifier).as_deref(), Some(identifier));
         }
-        assert_eq!(node_kind("Rotator"), None);
-        assert_eq!(node_kind("rotator"), None);
-        assert_eq!(node_kind("acme.a_very_long_node_kind"), None);
+        assert_eq!(node_identifier("Rotator"), None);
+        assert_eq!(node_identifier("rotator"), None);
+        assert_eq!(node_identifier("acme.a_very_long_node_kind"), None);
     }
 }

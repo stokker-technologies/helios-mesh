@@ -95,8 +95,8 @@ impl PyNodeInfo {
 #[pymethods]
 impl PyNodeInfo {
     #[getter]
-    fn kind(&self) -> String {
-        self.inner.kind().to_owned()
+    fn identifier(&self) -> String {
+        self.inner.identifier().to_owned()
     }
 
     #[getter]
@@ -110,7 +110,7 @@ impl PyNodeInfo {
     }
 
     fn __repr__(&self) -> String {
-        format!("NodeInfo(id=NodeId({}), kind={:?}, firmware={})", self.inner.id.0, self.inner.kind(), self.inner.firmware)
+        format!("NodeInfo(id=NodeId({}), identifier={:?}, firmware={})", self.inner.id.0, self.inner.identifier(), self.inner.firmware)
     }
 }
 

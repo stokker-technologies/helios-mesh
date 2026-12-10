@@ -7,7 +7,7 @@
  * ***
  */
 
-// Compile-time node and route authoring for the Helios Mesh facade.
+// Compile-time channel storage and job catalogs for the Helios Mesh facade; both go when lanes replace channels.
 
 /* === Modules === */
 
@@ -22,7 +22,7 @@ mod channels;
 // Third Party Imports
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
-use syn::{FnArg, ImplItem, ItemEnum, ItemImpl, parse_macro_input};
+use syn::{ItemEnum, parse_macro_input};
 
 // Local Imports
 
@@ -50,17 +50,9 @@ pub fn node(args: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as syn::Item);
     let result = match item {
         syn::Item::Struct(node) => channels::expand(&node),
-        syn::Item::Impl(implementation) => expand_node(implementation),
-        other => Err(syn::Error::new_spanned(other, "expected a node struct or impl of helios_mesh::Node")),
+        other => Err(syn::Error::new_spanned(other, "expected a node struct with Channel fields")),
     };
     result.unwrap_or_else(syn::Error::into_compile_error).into()
-}
-
-#[proc_macro_attribute]
-pub fn route(_args: TokenStream, item: TokenStream) -> TokenStream {
-    syn::Error::new_spanned(proc_macro2::TokenStream::from(item), "place routes inside an #[helios_mesh::node] impl")
-        .into_compile_error()
-        .into()
 }
 
 #[proc_macro_attribute]
@@ -148,121 +140,6 @@ fn expand_jobs(catalog: &ItemEnum) -> syn::Result<proc_macro2::TokenStream> {
     })
 }
 
-#[expect(clippy::too_many_lines, reason = "One linear expansion of the node impl reads best in a single function.")]
-fn expand_node(mut implementation: ItemImpl) -> syn::Result<proc_macro2::TokenStream> {
-    if implementation.trait_.is_none() {
-        return Err(syn::Error::new_spanned(&implementation.self_ty, "expected an impl of helios_mesh::Node"));
-    }
-    let mut routes = Vec::new();
-    let mut types = std::collections::BTreeSet::new();
-    let mut retained = Vec::new();
-    for item in implementation.items {
-        if let ImplItem::Fn(mut function) = item {
-            if function.attrs.iter().any(|attr| attr.path().segments.last().is_some_and(|segment| segment.ident == "route")) {
-                function.attrs.retain(|attr| attr.path().segments.last().is_none_or(|segment| segment.ident != "route"));
-                if function.sig.asyncness.is_none() || function.sig.inputs.len() != 3 || !function.sig.generics.params.is_empty() {
-                    return Err(syn::Error::new_spanned(
-                        &function.sig,
-                        "route signature: async fn name(&mut self, cx: &mut Context<'_, Self>, request: Payload) -> Result<Response, RequestError>",
-                    ));
-                }
-                let Some(FnArg::Typed(argument)) = function.sig.inputs.last() else { unreachable!() };
-                let ty = &argument.ty;
-                if let syn::Type::Path(path) = ty.as_ref() {
-                    let leaf = path.path.segments.last().map(|segment| segment.ident.to_string()).unwrap_or_default();
-                    if matches!(
-                        leaf.as_str(),
-                        "Describe"
-                            | "Status"
-                            | "Identify"
-                            | "ReadDiagnostics"
-                            | "ReadJournal"
-                            | "InvocationStatus"
-                            | "CancelInvocation"
-                            | "Restart"
-                            | "Poll"
-                            | "Modules"
-                    ) {
-                        return Err(syn::Error::new_spanned(
-                            ty,
-                            "shared requests are owned by the runtime; use middleware to observe them",
-                        ));
-                    }
-                }
-                if !types.insert(quote!(#ty).to_string()) {
-                    return Err(syn::Error::new_spanned(ty, "duplicate request route"));
-                }
-                routes.push(function);
-            } else {
-                retained.push(ImplItem::Fn(function));
-            }
-        } else {
-            retained.push(item);
-        }
-    }
-    implementation.items = retained;
-    let dispatch = routes.iter().map(|route| {
-        let name = &route.sig.ident;
-        let Some(FnArg::Typed(argument)) = route.sig.inputs.last() else { unreachable!() };
-        let ty = &argument.ty;
-        quote! {
-            let request = match request.take::<#ty>() {
-                Ok(Ok(payload)) => return helios_mesh::Outcome::reply(match self.#name(cx, payload).await {
-                    Ok(response) => helios_mesh::Response::from(response),
-                    Err(error) => helios_mesh::Response::from(error),
-                }),
-                Ok(Err(error)) => return helios_mesh::Outcome::reply(error),
-                Err(request) => request,
-            };
-        }
-    });
-    let route_types = routes.iter().map(|route| {
-        let Some(FnArg::Typed(argument)) = route.sig.inputs.last() else { unreachable!() };
-        argument.ty.clone()
-    });
-    // Evaluated wherever the runtime lists the node's operations, so a bad kind, an oversized composition or a route
-    // whose module the node does not compose fails the build.
-    implementation.items.push(syn::parse_quote! {
-        const ROUTES: helios_mesh::OperationSet = {
-            assert!(
-                helios_mesh::composes(<Self as helios_mesh::Node>::KIND, <Self as helios_mesh::Node>::MODULES),
-                "a node kind is a dotted label of at most 24 bytes, and its modules fit one catalog"
-            );
-            let set = helios_mesh::OperationSet::EMPTY;
-            #(let set = helios_mesh::with_route(set, <#route_types as helios_mesh::RouteRequest>::ROUTE, <Self as helios_mesh::Node>::MODULES);)*
-            set
-        };
-    });
-    if routes.is_empty() {
-        implementation.items.push(syn::parse_quote! {
-            fn handle_request(&mut self, _cx: &mut helios_mesh::Context<'_, Self>, _request: helios_mesh::Routed) -> impl core::future::Future<Output = helios_mesh::Outcome> {
-                core::future::ready(helios_mesh::Outcome::reply(helios_mesh::RequestError::Unsupported))
-            }
-        });
-    } else {
-        implementation.items.push(syn::parse_quote! {
-        async fn handle_request(&mut self, cx: &mut helios_mesh::Context<'_, Self>, request: helios_mesh::Routed) -> helios_mesh::Outcome {
-            #(#dispatch)*
-            let _ = request;
-            helios_mesh::Outcome::reply(helios_mesh::RequestError::Unsupported)
-        }
-        });
-    }
-    if !implementation.items.iter().any(|item| matches!(item, ImplItem::Fn(function) if function.sig.ident == "channels")) {
-        implementation.items.push(syn::parse_quote! {
-            fn channels(&self) -> impl Iterator<Item = helios_mesh::ChannelRef<'_>> {
-                self.__helios_mesh_channels()
-            }
-        });
-    }
-    let self_type = &implementation.self_ty;
-    let (generics, _, where_clause) = implementation.generics.split_for_impl();
-    Ok(quote! {
-        #implementation
-        impl #generics #self_type #where_clause { #(#routes)* }
-    })
-}
-
 /* === Tests === */
 
 #[cfg(test)]
@@ -273,26 +150,6 @@ mod tests {
     fn module_names_jobs() {
         assert_eq!(module_name("TurnTo"), "turn_to");
         assert_eq!(module_name("USBRelay"), "usb_relay");
-    }
-
-    #[test]
-    fn rejects_duplicate_handlers() {
-        let duplicate: ItemImpl = syn::parse_quote! {
-            impl helios_mesh::Node for Example {
-                #[helios_mesh::route]
-                async fn first(&mut self, cx: &mut helios_mesh::Context<'_, Self>, request: helios_mesh::PulseAuxGpio) -> Result<helios_mesh::Response, helios_mesh::RequestError> { unreachable!() }
-                #[helios_mesh::route]
-                async fn second(&mut self, cx: &mut helios_mesh::Context<'_, Self>, request: helios_mesh::PulseAuxGpio) -> Result<helios_mesh::Response, helios_mesh::RequestError> { unreachable!() }
-            }
-        };
-        assert!(expand_node(duplicate).unwrap_err().to_string().contains("duplicate request route"));
-        let synchronous: ItemImpl = syn::parse_quote! {
-            impl helios_mesh::Node for Example {
-                #[helios_mesh::route]
-                fn pulse(&mut self, cx: &mut helios_mesh::Context<'_, Self>, request: helios_mesh::PulseAuxGpio) {}
-            }
-        };
-        assert!(expand_node(synchronous).is_err());
     }
 
     #[test]
