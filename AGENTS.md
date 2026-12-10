@@ -31,9 +31,6 @@ opaque router.
 
 ## Protocol
 
-- The wire version is 16. Breaking changes are fine before 1.0; no backwards
-  compatibility is kept. Any wire change bumps the version and ships host and
-  firmware together.
 - Runtime operation ids (`0x00`-`0x3F`) are never reused or renumbered; module
   operations take per-node slots from `0x40`.
 - Firmware updates are USB only (1200-baud touch into BOOTSEL); no OTA.
