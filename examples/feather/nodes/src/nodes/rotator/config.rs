@@ -21,7 +21,7 @@
 
 // Local Imports
 use helios_mesh::motion::{Configuration, StepperConfiguration};
-use helios_mesh::motor;
+use helios_mesh_drivers::motor;
 
 /* === Constants === */
 

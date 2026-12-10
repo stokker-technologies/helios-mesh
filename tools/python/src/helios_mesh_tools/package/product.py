@@ -297,7 +297,7 @@ def main() -> None:
                 "Use host software and firmware from the same revision and wire protocol version.\n"
                 "Attach suitable antennas before powering radio firmware. Read the board safety guide:\n"
                 "https://github.com/stokker-technologies/helios-mesh/blob/dev/"
-                "crates/firmware/helios-mesh-board-feather-rp2040/README.md\n"
+                "examples/feather/board/README.md\n"
             ).encode()
             packaged = ZipFile(firmware / "helios-mesh-firmware-feather-rp2040.zip", "w")
             try:

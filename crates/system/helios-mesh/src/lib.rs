@@ -80,12 +80,6 @@ pub use helios_mesh_core::node::{Context, Handle, MAX_QUEUED, MAX_RECORDS, Node,
 #[cfg(not(feature = "host"))]
 pub use helios_mesh_protocol::error::Error;
 
-#[cfg(all(feature = "firmware", target_arch = "arm"))]
-pub use helios_mesh_board_feather_rp2040::{Auxiliary, AuxiliaryPin, Board, Drive, Hardware, HardwareError, ValidatedHardware, Wing};
-
-#[cfg(all(feature = "firmware", target_arch = "arm"))]
-pub use helios_mesh_board_feather_rp2040::wings::{Motor, Oled, TftV2};
-
 pub use helios_mesh_protocol::motion::{
     Configure as ConfigureMotion, Delta as MotionDelta, MoveRelative, MoveTo, MoveTogether, Response as MotionResponse, SetHome,
     Settings as MotionSettings, StepperConfiguration, Stop, Target as MotionTarget,
@@ -100,11 +94,6 @@ pub use helios_mesh_protocol::node::{InvocationId, InvocationSnapshot, Invocatio
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::{boot::BootReport, diagnostics::Diagnostics, firmware::Firmware, link, peripheral};
 
-#[cfg(feature = "firmware")]
-pub use helios_mesh_drivers::motor::{
-    Completions as MotorCompletions, Config as MotorConfig, Handle as MotorHandle, Move as MotorMove, Outcome as MotorOutcome,
-    nearest_heading_target,
-};
 pub use helios_mesh_protocol::diagnostics::JournalEvent;
 
 #[cfg(feature = "host")]
@@ -113,8 +102,6 @@ pub use helios_mesh_protocol::call::{Call, CallError};
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::node::Origin;
 
-#[cfg(feature = "firmware")]
-pub use helios_mesh_drivers::motor;
 pub use helios_mesh_protocol::diagnostics::{
     JOURNAL_PAGE_SIZE, JournalEntry, JournalPage, JournalSummary, NodeDiagnostics, RequestDiagnostics,
 };
@@ -171,46 +158,3 @@ pub type Result<T> = core::result::Result<T, Error>;
 /* === Public Functions === */
 
 /* === Private Functions === */
-
-#[cfg(feature = "firmware")]
-pub mod __private {
-    /* === Modules === */
-
-    /* === Re-Exports === */
-
-    #[cfg(target_arch = "arm")]
-    pub use embassy_executor;
-
-    #[cfg(target_arch = "arm")]
-    pub use static_cell::StaticCell;
-
-    /* === Imports === */
-
-    // Standard Library Imports
-
-    // Third Party Imports
-
-    // Local Imports
-
-    /* === Constants === */
-
-    /* === Macros === */
-
-    /* === Type Aliases === */
-
-    /* === Structs === */
-
-    /* === Enums === */
-
-    /* === Traits === */
-
-    /* === Implementations === */
-
-    /* === Public Functions === */
-
-    /* === Private Functions === */
-
-    /* === Tests === */
-}
-
-/* === Tests === */

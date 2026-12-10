@@ -1014,17 +1014,13 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 name = "helios-mesh"
 version = "0.1.5"
 dependencies = [
- "embassy-executor",
  "heapless",
- "helios-mesh-board-feather-rp2040",
  "helios-mesh-core",
- "helios-mesh-drivers",
  "helios-mesh-protocol",
  "postcard",
  "postcard-dyn",
  "serde",
  "serde_json",
- "static_cell",
  "thiserror",
  "tokio",
  "tokio-serial",

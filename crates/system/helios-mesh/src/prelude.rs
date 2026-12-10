@@ -31,13 +31,7 @@ pub use crate::{
 };
 
 #[cfg(feature = "firmware")]
-pub use crate::{
-    BootReport, Context, Diagnostics, Handle, MotorCompletions, MotorConfig, MotorHandle, MotorMove, MotorOutcome, Node, Operations,
-    Origin, StatusRow, StatusRows, StatusValue, motor, nearest_heading_target,
-};
-
-#[cfg(all(feature = "firmware", target_arch = "arm"))]
-pub use crate::{Auxiliary, AuxiliaryPin, Board, Drive, Hardware, HardwareError, Motor, Oled, TftV2, ValidatedHardware, Wing};
+pub use crate::{BootReport, Context, Diagnostics, Firmware, Handle, Node, Operations, Origin, StatusRow, StatusRows, StatusValue};
 
 /* === Imports === */
 
@@ -87,7 +81,7 @@ mod tests {
     #[cfg(feature = "firmware")]
     #[test]
     fn firmware_identity() {
-        let _: Option<MotorHandle> = None::<crate::MotorHandle>;
+        let _: Option<Origin> = None::<crate::Origin>;
         let _: Option<LaneSet> = None::<crate::LaneSet>;
     }
 }

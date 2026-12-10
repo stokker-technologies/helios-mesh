@@ -1,12 +1,13 @@
 # === Package === #
 
 [package]
-name = "helios-mesh-board-feather-rp2040"
+name = "helios-mesh-drivers"
 version.workspace = true
-description = "Board support for the Adafruit Feather RP2040 RFM95 used by Helios Mesh firmware."
+description = "Driver objects behind embedded-hal traits for Helios Mesh firmware."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+publish = false
 
 # === Package Targets === #
 
@@ -16,7 +17,6 @@ repository.workspace = true
 
 [dependencies]
 # Local
-helios-mesh-core = { workspace = true }
 helios-mesh-protocol = { workspace = true }
 
 # Git
@@ -25,10 +25,15 @@ helios-mesh-protocol = { workspace = true }
 thiserror = { workspace = true }
 
 # Logging
+defmt = { workspace = true }
 
 # Utilities
-embedded-hal.workspace = true
-embedded-hal-async.workspace = true
+embassy-embedded-hal = { workspace = true }
+embedded-graphics = { workspace = true }
+embedded-hal = { workspace = true }
+embedded-hal-async = { workspace = true }
+heapless = { workspace = true }
+pwm-pca9685 = { workspace = true }
 
 # Serialization
 
@@ -41,14 +46,16 @@ embedded-hal-async.workspace = true
 # Concurrency
 
 # Async
-embassy-futures.workspace = true
+embassy-futures = { workspace = true }
+embassy-sync = { workspace = true }
+embassy-time = { workspace = true }
 
 # Networking
-lora-phy.workspace = true
 
 # Storage
 
 # UI
+sky-ili9341 = { workspace = true, default-features = false, features = ["async"] }
 
 # Testing
 
@@ -56,9 +63,7 @@ lora-phy.workspace = true
 
 # === Dev Dependencies === #
 
-# === Target Dependencies === #
-
-[target.'cfg(not(target_os = "none"))'.dev-dependencies]
+[dev-dependencies]
 # Local
 
 # Git
@@ -79,8 +84,10 @@ defmt = { workspace = true, features = ["unstable-test"] }
 # Parsing
 
 # Concurrency
+critical-section = { workspace = true, features = ["std"] }
 
 # Async
+embassy-time = { workspace = true, features = ["generic-queue-8", "mock-driver"] }
 
 # Networking
 
@@ -90,21 +97,19 @@ defmt = { workspace = true, features = ["unstable-test"] }
 
 # Testing
 
-[target.'cfg(target_arch = "arm")'.dependencies]
+# === Target Dependencies === #
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
 # Local
-helios-mesh-drivers = { workspace = true }
 
 # Git
 
 # Error Handling
 
 # Logging
-defmt = { workspace = true }
 
 # Utilities
-embassy-rp = { workspace = true, features = ["rp2040", "time-driver", "critical-section-impl", "boot2-generic-03h", "defmt"] }
-heapless = { workspace = true }
-rp-pac = { workspace = true, features = ["rp2040"] }
+embassy-rp = { workspace = true, features = ["rp2040", "unstable-pac"] }
 
 # Serialization
 
@@ -115,21 +120,14 @@ rp-pac = { workspace = true, features = ["rp2040"] }
 # Parsing
 
 # Concurrency
-portable-atomic = { workspace = true, features = ["critical-section"] }
-static_cell = { workspace = true }
 
 # Async
-embassy-executor = { workspace = true, features = ["platform-cortex-m", "executor-thread", "defmt"] }
-embassy-sync = { workspace = true }
-embassy-time = { workspace = true }
-embassy-usb = { workspace = true, default-features = false, features = ["defmt"] }
 
 # Networking
 
 # Storage
 
 # UI
-smart-leds = { workspace = true }
 
 # Testing
 
