@@ -62,6 +62,23 @@ pub fn catalog(operations: &'static [crate::OperationDefinition]) -> Response {
     helios_mesh_protocol::node::Response::Catalog(catalog.page(0)).into()
 }
 
+/// Answers `node.descriptor` for a node named `identifier` serving `operations`, in USB-sized windows.
+#[must_use]
+pub fn descriptor(
+    identifier: &'static str, operations: &'static [crate::OperationDefinition], read: helios_mesh_protocol::node::ReadDescriptor,
+) -> Response {
+    let descriptor = helios_mesh_protocol::descriptor::Descriptor {
+        node: crate::Metadata::new(identifier, "Test node"),
+        lanes: &[],
+        peripherals: &[],
+        catalog: crate::Catalog { operations, events: &[] },
+    };
+    match descriptor.chunk(read.offset, helios_mesh_protocol::descriptor::DESCRIPTOR_CHUNK) {
+        Ok(chunk) => helios_mesh_protocol::node::Response::Descriptor(chunk).into(),
+        Err(error) => Response::Error(error),
+    }
+}
+
 /// Decodes `request` as a call to operation `O` when it targets `O` in a catalog listing `operations`.
 #[must_use]
 pub fn operation_call<O: crate::Operation>(request: &Request, operations: &'static [crate::OperationDefinition]) -> Option<O::Request> {

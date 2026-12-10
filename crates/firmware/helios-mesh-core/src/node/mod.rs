@@ -66,6 +66,7 @@ use crate::{
 };
 use helios_mesh_protocol::{
     contract::OperationCall,
+    descriptor::{DESCRIPTOR_CHUNK, Descriptor, MESH_DESCRIPTOR_CHUNK},
     diagnostics::JournalEvent,
     error::Error,
     node::{self as wire_node, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary, RequestId, SessionId},
@@ -95,7 +96,8 @@ const RUNTIME_OPERATIONS: OperationSet = OperationSet::EMPTY
     .with(wire_node::ReadLease::OPERATION)
     .with(wire_node::AcquireLease::OPERATION)
     .with(wire_node::ReleaseLease::OPERATION)
-    .with(wire_node::ReadPeripheral::OPERATION);
+    .with(wire_node::ReadPeripheral::OPERATION)
+    .with(wire_node::ReadDescriptor::OPERATION);
 
 const TICK: Duration = Duration::from_millis(250);
 const INPUT_CAPACITY: usize = 8;
@@ -596,7 +598,7 @@ where
                 ),
                 None,
             ) => self.answer_lease(request, submission.origin).await,
-            (wire::Request::Node(request), None) => self.answer_node(request),
+            (wire::Request::Node(request), None) => self.answer_node(request, submission.origin),
             _ => Error::UnknownOperation.into(),
         }
     }
@@ -650,7 +652,7 @@ where
         self.publish_ui();
     }
 
-    fn answer_node(&mut self, request: wire_node::Request) -> Response {
+    fn answer_node(&mut self, request: wire_node::Request, origin: Origin) -> Response {
         match request {
             wire_node::Request::Describe(_) => wire_node::Response::Description(node_description::<R>(
                 self.shared.identity.node,
@@ -663,6 +665,25 @@ where
                 Some(report) => wire_node::Response::Peripheral(report).into(),
                 None => Error::NotFound.into(),
             },
+            wire_node::Request::ReadDescriptor(request) => {
+                // A mesh answer carries a smaller window, so its worst case still fits one packet.
+                let limit = match origin {
+                    Origin::Usb => DESCRIPTOR_CHUNK,
+                    Origin::Lora { .. } => MESH_DESCRIPTOR_CHUNK,
+                };
+                let length = if request.length == 0 { limit } else { usize::from(request.length).min(limit) };
+                let peripherals = self.shared.boot.definitions();
+                let descriptor = Descriptor {
+                    node: R::METADATA,
+                    lanes: R::LANES,
+                    peripherals: &peripherals,
+                    catalog: R::CATALOG,
+                };
+                match descriptor.chunk(request.offset, length) {
+                    Ok(chunk) => wire_node::Response::Descriptor(chunk).into(),
+                    Err(error) => error.into(),
+                }
+            }
             wire_node::Request::Status(_) => wire_node::Response::Status(NodeStatus {
                 info: node_info::<R>(self.shared.identity.node),
                 auxiliary_gpio: self.inner.platform.auxiliary_gpio_modes(),
@@ -1301,6 +1322,30 @@ mod tests {
             };
             assert_eq!((report.identifier.as_str(), report.required, report.state), ("test.wing", true, PeripheralState::Faulted));
             assert_eq!(runner.admit_test(read(2), 0).await, Some(Error::NotFound.into()));
+
+            // The descriptor pages in windows sized to the caller's link and lists every declared peripheral.
+            let window = |origin, request_id, offset| {
+                lease_request(origin, request_id, wire_node::Request::ReadDescriptor(wire_node::ReadDescriptor { offset, length: 0 }))
+            };
+            let Some(Response::Node(wire_node::Response::Descriptor(usb))) = runner.admit_test(window(Origin::Usb, 10, 0), 0).await else {
+                panic!("the descriptor is served over USB")
+            };
+            let Some(Response::Node(wire_node::Response::Descriptor(mesh))) = runner.admit_test(window(lora(), 11, 0), 0).await else {
+                panic!("the descriptor is served over the mesh")
+            };
+            assert_eq!(mesh.fingerprint, usb.fingerprint);
+            assert_eq!(usb.bytes.len(), usize::try_from(usb.total).unwrap().min(DESCRIPTOR_CHUNK));
+            assert_eq!(mesh.bytes.len(), usize::try_from(mesh.total).unwrap().min(MESH_DESCRIPTOR_CHUNK));
+            let peripherals = shared.boot.definitions();
+            let expected = Descriptor {
+                node: LeaseNode::METADATA,
+                lanes: LeaseNode::LANES,
+                peripherals: &peripherals,
+                catalog: LeaseNode::CATALOG,
+            };
+            assert_eq!(expected.chunk(0, DESCRIPTOR_CHUNK), Ok(usb.clone()));
+            assert_eq!(peripherals.len(), 2);
+            assert_eq!(runner.admit_test(window(Origin::Usb, 12, usb.total + 1), 0).await, Some(Error::InvalidInput.into()));
         };
         poll_bounded(with_workers(role, shared, invocations, story), STEPS).expect("the story should finish");
     }

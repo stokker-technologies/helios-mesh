@@ -29,6 +29,7 @@
 import pytest
 
 # Local Imports
+import helios_mesh
 from helios_mesh.node import (
     MAX_PERIPHERALS,
     AuxGpioId,
@@ -38,6 +39,7 @@ from helios_mesh.node import (
     InvocationState,
     LaneId,
     NodeDescription,
+    NodeHandle,
     NodeId,
     PeripheralReport,
     PeripheralState,
@@ -129,3 +131,10 @@ def test_gpio_permissions() -> None:
 # === Private Functions === #
 
 # === Entry Point === #
+
+
+def test_nodes_self_describing() -> None:
+    # Operations are called by name from the node's own descriptor; nothing is registered on the host.
+    for method in ("descriptor", "operations", "operation", "catalog"):
+        assert callable(getattr(NodeHandle, method))
+    assert not hasattr(helios_mesh, "register_operation")

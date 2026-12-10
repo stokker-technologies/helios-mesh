@@ -95,6 +95,9 @@ call!(node::ReleaseLease => (),
 call!(node::ReadPeripheral => crate::peripheral::PeripheralReport,
     wire::Response::Node(node::Response::Peripheral(report)) => report);
 
+call!(node::ReadDescriptor => crate::descriptor::DescriptorChunk,
+    wire::Response::Node(node::Response::Descriptor(chunk)) => chunk);
+
 /* === Type Aliases === */
 
 /* === Structs === */

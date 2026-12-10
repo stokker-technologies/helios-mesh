@@ -141,8 +141,20 @@ absent or faulted); `node.peripheral { index }` names one
 node answers its own operations with `Unavailable` and still serves every
 runtime operation. `node.cancel_invocation` answers with the
 invocation's snapshot as cancellation left it: terminal, or still `Active`
-while its cleanup runs, matching Harmos's cancel. Wire version 20 keeps the
-frame header (version, request ID, destination) and these rules:
+while its cleanup runs, matching Harmos's cancel.
+
+`node.descriptor { offset, length }` serves the node's descriptor: its
+metadata, lanes and declared peripherals, then every operation with its
+metadata, rules and postcard request and response schemas, then every event
+with its schema. The node serializes it on demand and answers one window
+(`DescriptorChunk`: fingerprint, total length, offset, bytes) of at most 192
+bytes over USB and 63 over the mesh, so the worst-case answer fits one radio
+packet; `length: 0` asks for the link's full window. The fingerprint is the
+FNV-1a hash of the whole encoding, so hosts fetch a descriptor once per
+firmware build and only on demand.
+
+Wire version 21 keeps the frame header (version, request ID, destination) and
+these rules:
 
 - A new runtime operation is a new table row with an unused identifier. Older
   firmware answers it with `UnknownOperation` instead of failing the whole
@@ -167,7 +179,7 @@ The same items remain available through their existing crate paths.
 use helios_mesh::prelude::*;
 use std::time::Duration;
 
-let devices = helios_mesh::discover_kind(kinds::SIDECAR).await?;
+let devices = helios_mesh::discover_identifier(kinds::SIDECAR).await?;
 let device = devices.first().ok_or(helios_mesh::Error::DeviceNotFound)?;
 let ConnectedNode::Sidecar(sidecar) = device.connect().await? else {
     unreachable!("the discovery entry rechecks identity and kind")
@@ -180,7 +192,7 @@ let status = sidecar.node().status().await?;
 ```
 
 `discover()` enumerates and handshakes all attached Helios Mesh USB devices;
-`discover_kind(kinds::GATEWAY)` filters by the node identifier the firmware reports.
+`discover_identifier(kinds::GATEWAY)` filters by the node identifier the firmware reports.
 Opening a discovered entry rechecks both its device ID and identifier.
 `SidecarNode::connect`, `RotatorNode::connect`, and `GatewayNode::connect`
 accept a `DeviceSelector` for direct selection.
@@ -204,8 +216,7 @@ configuration and axes belong to `RotatorNode`; mesh scans belong to
 `GatewayNode`. A node without a typed handle connects as
 `ConnectedNode::Generic(NodeHandle)`.
 
-Node operations are called through the node's catalog, typed or by
-identifier:
+Node operations are called typed or by identifier:
 
 ```rust
 use helios_mesh::prelude::*;
@@ -218,13 +229,19 @@ let reply = node.operation("helios.motion.stop", &serde_json::json!({ "lane": 1 
 `call::<O>` encodes `O::Request`, awaits the invocation, and decodes
 `O::Response`; `start::<O>` returns the `Invocation` handle as soon as the
 node admits the call, and `Invocation::response::<T>()` awaits and decodes it
-later. `operation` encodes
-a JSON body against a registered `OperationDescriptor`: the operation's
-metadata, rules, and postcard schemas as JSON, so tools can drive an
-operation they were not compiled with. The `helios.motion` and `helios.gpio`
-operations are always registered; `operations::register` adds others, and
-`OperationDescriptor::of::<O>().to_json()` exports one from firmware sources.
-`node.catalog()` reads every catalog page and caches the result for calls.
+later. Typed calls resolve the operation's per-node identifier through
+`node.catalog()`, which reads every catalog page and caches the result.
+
+`operation` and `start_operation` need nothing registered: they encode the
+JSON body against the node's own `NodeDescriptor`, which
+`node.descriptor()` reads chunk by chunk and caches in the process by
+fingerprint, so a second node running the same build costs one read. A call
+the node refuses as unknown refreshes the descriptor once, for a node
+reflashed since it was read; an identifier the node does not serve is
+`OperationMissing`. `NodeDescriptor::to_json` exports a descriptor for
+offline tools (`helios-mesh descriptor --output node.json` on the CLI), and
+`OperationDescriptor::of::<O>()` builds one operation's entry from firmware
+sources.
 
 ## Python Host API
 
@@ -242,23 +259,27 @@ async def main():
     snapshot = await invocation.completed()
     assert snapshot.cleanup_error is None
     print(sidecar.id, devices[0].kind)
+    print([operation["label"] for operation in await sidecar.node.operations()])
 
 asyncio.run(main())
 ```
 
-Use `await helios_mesh.discover(helios_mesh.NodeKind.GATEWAY)` to find gateways. For mesh
+`discover(identifier=None)` filters attached nodes by their metadata
+identifier. Use `await helios_mesh.discover(helios_mesh.NodeKind.GATEWAY)` to find gateways. For mesh
 selection, `await gateway.scan_one(helios_mesh.NodeKind.ROTATOR)` followed by
 `await gateway.connect_node(summary)` returns a `RotatorNode` instance. Kinds
 are plain strings, so any dotted label works. The published stubs express the
 dynamic connection result as a union of the concrete classes and `NodeHandle`,
 used for kinds without a typed class, allowing `isinstance` narrowing.
 
-`await node.catalog()` lists a node's operations and events, and
-`await node.operation("helios.motion.stop", {"lane": 1})` calls an
-operation with a JSON-compatible body and returns its decoded response once
-the invocation completes. `helios_mesh.register_operation(json)`
-registers another operation's descriptor; missing or mismatched operations
-raise `OperationError`. `NodeInfo.identifier` is the node's dotted identifier.
+`await node.operations()` lists a node's operations with their identifiers,
+labels, descriptions, tags, per-node ids and rules; `await node.descriptor()`
+returns the whole descriptor as a dict, and `await node.catalog()` lists the
+operations and events with their keys and fingerprints. `await
+node.operation("helios.motion.stop", {"lane": 1})` calls any operation the
+node describes with a JSON-compatible body and returns its decoded response
+once the invocation completes; nothing is registered on the host. Missing or
+mismatched operations raise `OperationError`. `NodeInfo.identifier` is the node's dotted identifier.
 
 ## Leases
 

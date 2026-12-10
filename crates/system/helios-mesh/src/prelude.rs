@@ -27,7 +27,7 @@ pub use crate::{
 #[cfg(feature = "host")]
 pub use crate::{
     AxesGuard, Axis, Call, CallError, Candidate, ConnectedNode, DeviceSelector, DiscoveredNode, GatewayNode, Invocation, NodeHandle,
-    NodePage, NodeTarget, RotatorNode, SidecarNode, StepperConfig, UsbDevice, discover, discover_kind, timing_of, usb_devices,
+    NodePage, NodeTarget, RotatorNode, SidecarNode, StepperConfig, UsbDevice, discover, discover_identifier, timing_of, usb_devices,
 };
 
 #[cfg(feature = "firmware")]

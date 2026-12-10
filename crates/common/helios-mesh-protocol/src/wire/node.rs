@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 // Local Imports
 use crate::{
     contract::CatalogPage,
+    descriptor::DescriptorChunk,
     diagnostics::{JournalPage, NodeDiagnostics},
     nodes::NodeIdentifier,
     peripheral::{MAX_PERIPHERALS, PeripheralReport, PeripheralStatus},
@@ -58,6 +59,7 @@ wrap_requests!(
     AcquireLease,
     ReleaseLease,
     ReadPeripheral,
+    ReadDescriptor,
 );
 
 /* === Type Aliases === */
@@ -206,6 +208,15 @@ pub struct ReadPeripheral {
     pub index: u8,
 }
 
+/// Reads up to `length` bytes of the node's descriptor encoding from `offset`; `0` asks for as many as one answer
+/// carries over the caller's link.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReadDescriptor {
+    pub offset: u32,
+
+    pub length: u8,
+}
+
 /// Reads who holds the node's lease.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReadLease;
@@ -325,6 +336,8 @@ pub enum Request {
     ReleaseLease(ReleaseLease),
 
     ReadPeripheral(ReadPeripheral),
+
+    ReadDescriptor(ReadDescriptor),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -357,6 +370,8 @@ pub enum Response {
     LeaseReleased,
 
     Peripheral(PeripheralReport),
+
+    Descriptor(DescriptorChunk),
 }
 
 /* === Traits === */

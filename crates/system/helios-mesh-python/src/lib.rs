@@ -78,7 +78,6 @@ fn _native(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     error::register(py, module)?;
     module.add_function(wrap_pyfunction!(discovery::discover, module)?)?;
     module.add_class::<discovery::PyNodeKind>()?;
-    module.add_function(wrap_pyfunction!(discovery::register_operation, module)?)?;
     module.add_class::<discovery::PyDiscoveredNode>()?;
     module.add_class::<discovery::PySidecarNode>()?;
     module.add_class::<discovery::PyRotatorNode>()?;

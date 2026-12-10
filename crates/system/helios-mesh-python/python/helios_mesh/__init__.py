@@ -75,7 +75,6 @@ from helios_mesh._native import UnexpectedResponseError as UnexpectedResponseErr
 from helios_mesh._native import UnsupportedError as UnsupportedError
 from helios_mesh._native import UsbDevice as UsbDevice
 from helios_mesh._native import discover as discover
-from helios_mesh._native import register_operation as register_operation
 from helios_mesh._native import usb_devices as usb_devices
 
 # Type Checking Imports
@@ -131,7 +130,6 @@ __all__ = [
     "journal",
     "motion",
     "node",
-    "register_operation",
     "usb_devices",
 ]
 

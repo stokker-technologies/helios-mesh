@@ -172,7 +172,6 @@ __all__ = [
     "motion",
     "node",
     "now_us",
-    "register_operation",
     "usb_devices",
 ]
 
@@ -278,8 +277,7 @@ class _PendingProbe:
 
 # === Public Functions === #
 
-async def discover(kind: str | None = None) -> list[DiscoveredNode]: ...
-def register_operation(descriptor: str) -> str: ...
+async def discover(identifier: str | None = None) -> list[DiscoveredNode]: ...
 def usb_devices() -> list[UsbDevice]: ...
 
 # === Private Functions === #

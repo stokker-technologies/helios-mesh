@@ -72,7 +72,7 @@ pub use node::{DeviceSelector, Invocation, NodeHandle, touch_bootloader};
 pub use transport::{UsbDevice, usb_devices};
 
 #[cfg(feature = "host")]
-pub use nodes::{ConnectedNode, DiscoveredNode, RotatorNode, SidecarNode, discover, discover_kind};
+pub use nodes::{ConnectedNode, DiscoveredNode, RotatorNode, SidecarNode, discover, discover_identifier};
 
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::node::{Context, Handle, MAX_QUEUED, MAX_RECORDS, Node, Operations, WORKERS};

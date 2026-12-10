@@ -22,7 +22,10 @@ use defmt::Format;
 
 // Local Imports
 use crate::peripheral::{Declared, Peripheral, Peripherals};
-use helios_mesh_protocol::peripheral::{MAX_PERIPHERALS, PeripheralReport, PeripheralState, PeripheralStatus, peripheral_identifier};
+use helios_mesh_protocol::{
+    contract::Metadata,
+    peripheral::{MAX_PERIPHERALS, PeripheralDefinition, PeripheralReport, PeripheralState, PeripheralStatus, peripheral_identifier},
+};
 
 /* === Constants === */
 
@@ -44,10 +47,10 @@ pub struct BootReport {
     entries: heapless::Vec<Entry, MAX_PERIPHERALS>,
 }
 
-/// One peripheral's identifier and outcome.
+/// One peripheral's metadata and outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Entry {
-    pub identifier: &'static str,
+    pub metadata: Metadata,
 
     pub status: PeripheralStatus,
 }
@@ -90,7 +93,8 @@ impl Boot {
     pub async fn initialize<D: Declared>(
         &mut self, resources: Option<<D::Peripheral as Peripheral>::Resources>,
     ) -> crate::Result<Option<<D::Peripheral as Peripheral>::Ready>> {
-        let identifier = <D::Peripheral as Peripheral>::METADATA.identifier;
+        let metadata = <D::Peripheral as Peripheral>::METADATA;
+        let identifier = metadata.identifier;
         self.reserve(identifier)?;
         let outcome = match resources {
             Some(resources) => D::Peripheral::initialize(resources).await,
@@ -105,7 +109,7 @@ impl Boot {
             }
         };
         let status = PeripheralStatus { required: D::REQUIRED, state };
-        self.entries.push(Entry { identifier, status }).map_err(|_| CatalogError::Full)?;
+        self.entries.push(Entry { metadata, status }).map_err(|_| CatalogError::Full)?;
         Ok(ready)
     }
 
@@ -115,7 +119,7 @@ impl Boot {
     }
 
     fn reserve(&self, identifier: &'static str) -> Result<(), CatalogError> {
-        if self.entries.iter().any(|entry| entry.identifier == identifier) {
+        if self.entries.iter().any(|entry| entry.metadata.identifier == identifier) {
             return Err(CatalogError::Duplicate(identifier));
         }
         if self.entries.is_full() {
@@ -133,7 +137,7 @@ impl BootReport {
 
     #[must_use]
     pub fn state(&self, identifier: &str) -> Option<PeripheralState> {
-        self.entries.iter().find(|entry| entry.identifier == identifier).map(|entry| entry.status.state)
+        self.entries.iter().find(|entry| entry.metadata.identifier == identifier).map(|entry| entry.status.state)
     }
 
     #[must_use]
@@ -159,7 +163,7 @@ impl BootReport {
         let entry = self.entries.get(usize::from(index))?;
         Some(PeripheralReport {
             index,
-            identifier: peripheral_identifier(entry.identifier).unwrap_or_default(),
+            identifier: peripheral_identifier(entry.metadata.identifier).unwrap_or_default(),
             required: entry.status.required,
             state: entry.status.state,
         })
@@ -171,8 +175,20 @@ impl BootReport {
     pub fn declares<P: Peripherals>(&self) -> bool {
         self.entries.len() == P::DECLARATIONS.len()
             && self.entries.iter().zip(P::DECLARATIONS).all(|(entry, declaration)| {
-                entry.identifier == declaration.metadata.identifier && entry.status.required == declaration.required
+                entry.metadata.identifier == declaration.metadata.identifier && entry.status.required == declaration.required
             })
+    }
+
+    /// Every declared peripheral's metadata and requirement, for the node's descriptor.
+    #[must_use]
+    pub fn definitions(&self) -> heapless::Vec<PeripheralDefinition, MAX_PERIPHERALS> {
+        self.entries
+            .iter()
+            .map(|entry| PeripheralDefinition {
+                metadata: entry.metadata,
+                required: entry.status.required,
+            })
+            .collect()
     }
 
     pub(crate) fn statuses(&self) -> heapless::Vec<PeripheralStatus, MAX_PERIPHERALS> {

@@ -162,11 +162,11 @@ impl PyRotatorNode {
 /* === Public Functions === */
 
 #[pyfunction]
-#[pyo3(signature = (kind = None))]
-pub(crate) fn discover(py: Python<'_>, kind: Option<String>) -> PyResult<Bound<'_, PyAny>> {
+#[pyo3(signature = (identifier = None))]
+pub(crate) fn discover(py: Python<'_>, identifier: Option<String>) -> PyResult<Bound<'_, PyAny>> {
     awaitable(py, async move {
-        let nodes = match kind {
-            Some(kind) => helios_mesh::discover_kind(&kind).await?,
+        let nodes = match identifier {
+            Some(identifier) => helios_mesh::discover_identifier(&identifier).await?,
             None => helios_mesh::discover().await?,
         };
         Ok(nodes.into_iter().map(|inner| PyDiscoveredNode { inner }).collect::<Vec<_>>())
@@ -180,14 +180,6 @@ pub(crate) fn wrap_connected(py: Python<'_>, node: helios_mesh::ConnectedNode) -
         helios_mesh::ConnectedNode::Rotator(inner) => Py::new(py, PyRotatorNode { inner }).map(Py::into_any),
         helios_mesh::ConnectedNode::Generic(inner) => Py::new(py, PyNodeHandle::wrap(inner)).map(Py::into_any),
     }
-}
-
-#[pyfunction]
-pub(crate) fn register_operation(descriptor: &str) -> PyResult<String> {
-    let descriptor = helios_mesh::operations::OperationDescriptor::from_json(descriptor).map_err(|error| map_error(&error))?;
-    let identifier = descriptor.identifier.clone();
-    helios_mesh::operations::register(descriptor);
-    Ok(identifier)
 }
 
 /* === Private Functions === */
