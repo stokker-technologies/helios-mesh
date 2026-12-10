@@ -42,7 +42,6 @@ use embassy_sync::{
     channel::{Channel, TrySendError},
 };
 use embassy_time::{Duration, Instant, Ticker};
-use embedded_storage::nor_flash::NorFlash;
 
 // Local Imports
 use self::{
@@ -50,7 +49,7 @@ use self::{
     invocations::{Call, First, Invocations},
     lease::Admission,
     services::{
-        Services,
+        EventManager,
         events::Events,
         peers::{self, Peers},
         replay::{Cache as ReplayCache, Lookup as ReplayLookup},
@@ -145,6 +144,15 @@ struct Forwards {
     entries: [Option<Forward>; FORWARD_CAPACITY],
 }
 
+/// The runtime's operation manager: who may write (the lease), which mesh requests were already served (replay),
+/// and which USB requests wait on a remote node (forwards). Kept together so admission decides atomically.
+/// Invocations live beside it in `Runtime`, shared by reference with the workers.
+struct OperationManager {
+    lease: Lease,
+    replay: ReplayCache<REPLAY_CAPACITY>,
+    forwards: Forwards,
+}
+
 pub(crate) struct Shared<R: Node> {
     role: PhantomData<R>,
     identity: Identity,
@@ -157,39 +165,37 @@ pub(crate) struct Shared<R: Node> {
     config: ConfigCell<R::Config>,
 }
 
-struct Inner<F, P> {
-    storage: Storage<F>,
+struct Inner<S, P> {
+    storage: S,
     platform: P,
-    services: Services,
-    replay: ReplayCache<REPLAY_CAPACITY>,
+    operations: OperationManager,
+    events: EventManager,
     coordinator: Option<coordinator::Handle>,
-    forwards: Forwards,
     activity: Option<RequestActivity>,
     round_trip: Option<RoundTripStats>,
-    lease: Lease,
 }
 
-pub struct Runtime<R: Node, F: NorFlash, P: Platform> {
+pub struct Runtime<R: Node, S: Storage, P: Platform> {
     shared: Shared<R>,
     role: R,
     invocations: Invocations,
-    inner: Inner<F, P>,
+    inner: Inner<S, P>,
 }
 
 pub struct RuntimeHandle<R: Node + 'static> {
     shared: &'static Shared<R>,
 }
 
-pub struct Runner<R, F, P>
+pub struct Runner<R, S, P>
 where
     R: Node + 'static,
-    F: NorFlash + 'static,
+    S: Storage + 'static,
     P: Platform + 'static,
 {
     shared: &'static Shared<R>,
     role: &'static R,
     invocations: &'static Invocations,
-    inner: &'static mut Inner<F, P>,
+    inner: &'static mut Inner<S, P>,
 }
 
 /* === Enums === */
@@ -206,6 +212,7 @@ enum Input {
     Remote(ResponseEnvelope),
     Nearby(peers::Record),
     RoundTrip(RoundTripStats),
+    UsbDisconnected,
 }
 
 /* === Traits === */
@@ -251,16 +258,15 @@ impl<R: Node> Shared<R> {
     }
 }
 
-impl<R, F, P> Runtime<R, F, P>
+impl<R, S, P> Runtime<R, S, P>
 where
     R: Node,
-    F: NorFlash,
+    S: Storage,
     P: Platform,
 {
     #[must_use]
-    pub fn compose(identity: Identity, flash: F, platform: P, boot: BootReport, role: R) -> Self {
-        let mut storage = Storage::new(flash);
-        let config = match storage.configuration().load::<R::Config>() {
+    pub fn compose(identity: Identity, mut storage: S, platform: P, boot: BootReport, role: R) -> Self {
+        let config = match storage.load::<R::Config>() {
             Ok(Some(document)) => {
                 role.restore(&document);
                 Some(document)
@@ -278,16 +284,18 @@ where
             inner: Inner {
                 storage,
                 platform,
-                services: Services {
-                    events: Events::new(),
+                operations: OperationManager {
+                    lease: Lease::new(),
+                    replay: ReplayCache::new(),
+                    forwards: Forwards::new(),
+                },
+                events: EventManager {
+                    queues: Events::new(),
                     peers: Peers::new(),
                 },
-                replay: ReplayCache::new(),
                 coordinator: None,
-                forwards: Forwards::new(),
                 activity: None,
                 round_trip: None,
-                lease: Lease::new(),
             },
         }
     }
@@ -298,11 +306,11 @@ where
         self
     }
 
-    pub fn split(&'static mut self) -> (Runner<R, F, P>, RuntimeHandle<R>) {
+    pub fn split(&'static mut self) -> (Runner<R, S, P>, RuntimeHandle<R>) {
         let shared: &'static Shared<R> = &self.shared;
         let role: &'static R = &self.role;
         let invocations: &'static Invocations = &self.invocations;
-        let inner: &'static mut Inner<F, P> = &mut self.inner;
+        let inner: &'static mut Inner<S, P> = &mut self.inner;
         (Runner { shared, role, invocations, inner }, RuntimeHandle { shared })
     }
 }
@@ -346,6 +354,11 @@ impl<R: Node + 'static> RuntimeHandle<R> {
         self.shared.inputs.send(Input::Rejected { origin: Origin::Usb, request_id, error }).await;
     }
 
+    /// Reports that the USB host went away, ending a lease it held.
+    pub async fn usb_disconnected(&self) {
+        self.shared.inputs.send(Input::UsbDisconnected).await;
+    }
+
     pub async fn next_usb_response(&self) -> ResponseEnvelope {
         self.shared.usb_responses.receive().await
     }
@@ -368,10 +381,10 @@ impl<R: Node + 'static> RuntimeHandle<R> {
     }
 }
 
-impl<R, F, P> Runner<R, F, P>
+impl<R, S, P> Runner<R, S, P>
 where
     R: Node + 'static,
-    F: NorFlash + 'static,
+    S: Storage + 'static,
     P: Platform + 'static,
 {
     /// Serves requests and runs the node's invocations; the runtime task's whole life.
@@ -398,13 +411,14 @@ where
                 Either3::First(Input::Remote(envelope)) => self.complete_remote(envelope),
                 Either3::First(Input::Nearby(record)) => {
                     self.inner.platform.led().communicating();
-                    self.inner.services.peers.update(record);
+                    self.inner.events.peers.update(record);
                     self.publish_ui();
                 }
                 Either3::First(Input::RoundTrip(stats)) => {
                     self.inner.round_trip = Some(stats);
                     self.publish_ui();
                 }
+                Either3::First(Input::UsbDisconnected) => self.usb_disconnected().await,
                 Either3::Second(()) => {
                     self.handle_tick();
                     self.tick_lease().await;
@@ -480,7 +494,7 @@ where
         self.inner.platform.led().communicating();
         if let Origin::Lora { peer, .. } = submission.origin {
             self.shared.diagnostics.record(JournalEvent::MeshRequestReceived { peer, request_id: submission.request_id });
-            self.inner.services.peers.observe(peer, now_ms);
+            self.inner.events.peers.observe(peer, now_ms);
         }
 
         // The lease precedes replay: retrying any request from the holder is
@@ -500,7 +514,7 @@ where
             Origin::Lora { .. } | Origin::Usb => None,
         };
         if let Some((peer, session)) = replay_key {
-            match self.inner.replay.lookup(peer, session, submission.request_id, &submission.request) {
+            match self.inner.operations.replay.lookup(peer, session, submission.request_id, &submission.request) {
                 ReplayLookup::Replay(response) => return Some(response.clone()),
                 ReplayLookup::Conflict => {
                     return Some(Error::DuplicateRequestConflict.into());
@@ -524,6 +538,7 @@ where
             };
             if self
                 .inner
+                .operations
                 .forwards
                 .insert(Forward {
                     origin: submission.origin,
@@ -540,7 +555,7 @@ where
                 request: submission.request,
             };
             if coordinator.try_forward(envelope).is_err() {
-                let _ = self.inner.forwards.remove(submission.request_id);
+                let _ = self.inner.operations.forwards.remove(submission.request_id);
                 return Some(Error::Busy.into());
             }
             return None;
@@ -550,7 +565,7 @@ where
         let replayable = replay_key.map(|_| submission.request.clone());
         let response = self.execute(submission, admitted.operation).await;
         if let (Some((peer, session)), Some(request)) = (replay_key, replayable) {
-            self.inner.replay.insert(peer, session, request_id, request, response.clone());
+            self.inner.operations.replay.insert(peer, session, request_id, request, response.clone());
         }
         Some(response)
     }
@@ -614,7 +629,7 @@ where
                     invocation: settled.invocation,
                     state: settled.state,
                 });
-                if self.inner.services.events.queue(peer, event).is_none() {
+                if self.inner.events.queues.queue(peer, event).is_none() {
                     defmt::warn!("invocation event dropped");
                 }
             }
@@ -694,7 +709,7 @@ where
             } => {
                 let event = attach_event
                     .then(|| {
-                        self.inner.services.events.next_after(peer, self.shared.identity.session, acknowledged_session, acknowledged_event)
+                        self.inner.events.queues.next_after(peer, self.shared.identity.session, acknowledged_session, acknowledged_event)
                     })
                     .flatten();
                 if let Some(event) = &event {
@@ -712,7 +727,7 @@ where
     }
 
     fn complete_remote(&mut self, envelope: ResponseEnvelope) {
-        let Some(forward) = self.inner.forwards.remove(envelope.request_id) else {
+        let Some(forward) = self.inner.operations.forwards.remove(envelope.request_id) else {
             return;
         };
         let succeeded = envelope.response.is_success();
@@ -737,10 +752,10 @@ where
     /// Applies the lease to a local request: a write on a free node acquires it, and a takeover ends the old one first.
     async fn admit_lease(&mut self, origin: Origin, write: bool, now_ms: u64) -> Result<(), Error> {
         let caller = Lease::caller(origin);
-        match self.inner.lease.admit(caller, write)? {
+        match self.inner.operations.lease.admit(caller, write)? {
             Admission::Open => Ok(()),
             Admission::Held => {
-                self.inner.lease.renew(now_ms);
+                self.inner.operations.lease.renew(now_ms);
                 Ok(())
             }
             Admission::Acquire => self.begin_lease(caller, now_ms).await,
@@ -752,7 +767,7 @@ where
     }
 
     async fn begin_lease(&mut self, holder: wire_node::LeaseHolder, now_ms: u64) -> Result<(), Error> {
-        self.inner.lease.start(holder, now_ms);
+        self.inner.operations.lease.start(holder, now_ms);
         if let Err(error) = self.role.initialize(holder).await {
             self.end_lease(LeaseEnd::InitializeFailed).await;
             return Err(error);
@@ -762,12 +777,20 @@ where
 
     /// Ends the lease, if one is held: running work is cancelled and its cleanup awaited before `finalize`.
     async fn end_lease(&mut self, end: LeaseEnd) {
-        if self.inner.lease.end().is_none() {
+        if self.inner.operations.lease.end().is_none() {
             return;
         }
         self.invocations.cancel_all();
         self.invocations.settled().await;
         self.role.finalize(end).await;
+    }
+
+    /// A USB host that goes away gives up its lease; a gateway's lease is unaffected.
+    async fn usb_disconnected(&mut self) {
+        if self.inner.operations.lease.holder() == Some(wire_node::LeaseHolder::Usb) {
+            self.end_lease(LeaseEnd::Disconnected).await;
+            self.publish_ui();
+        }
     }
 
     async fn answer_lease(&mut self, request: wire_node::Request, origin: Origin) -> Response {
@@ -776,13 +799,13 @@ where
             wire_node::Request::AcquireLease(request) => {
                 // Admission already took or renewed the lease for this caller.
                 if let Some(duration_ms) = request.duration_ms
-                    && let Err(error) = self.inner.lease.set_duration(duration_ms, now_ms)
+                    && let Err(error) = self.inner.operations.lease.set_duration(duration_ms, now_ms)
                 {
                     return error.into();
                 }
-                wire_node::Response::Lease(self.inner.lease.status(now_ms)).into()
+                wire_node::Response::Lease(self.inner.operations.lease.status(now_ms)).into()
             }
-            wire_node::Request::ReleaseLease(_) => match self.inner.lease.holder() {
+            wire_node::Request::ReleaseLease(_) => match self.inner.operations.lease.holder() {
                 // USB outranks every holder, so it may release any lease.
                 Some(holder) if holder == Lease::caller(origin) || origin == Origin::Usb => {
                     self.end_lease(LeaseEnd::Released).await;
@@ -796,13 +819,13 @@ where
                 self.inner.platform.restart(request.bootloader);
                 wire_node::Response::RestartScheduled { bootloader: request.bootloader }.into()
             }
-            _ => wire_node::Response::Lease(self.inner.lease.status(now_ms)).into(),
+            _ => wire_node::Response::Lease(self.inner.operations.lease.status(now_ms)).into(),
         }
     }
 
     async fn tick_lease(&mut self) {
         let now_ms = Instant::now().as_millis();
-        if self.inner.lease.tick(now_ms, self.invocations.busy()) {
+        if self.inner.operations.lease.tick(now_ms, self.invocations.busy()) {
             self.end_lease(LeaseEnd::Expired).await;
         }
     }
@@ -813,7 +836,7 @@ where
         if !self.persist_staged_config() {
             defmt::warn!("configuration store failed");
         }
-        let expired = self.inner.services.peers.expire(now_ms);
+        let expired = self.inner.events.peers.expire(now_ms);
         if expired {
             self.publish_ui();
         }
@@ -823,14 +846,14 @@ where
         let Some(document) = self.shared.config.take_pending() else {
             return true;
         };
-        self.inner.storage.configuration().store(document).is_ok()
+        self.inner.storage.store(document).is_ok()
     }
 
     fn publish_ui(&mut self) {
         let inner = &mut *self.inner;
         let mut local = LocalPage::new(self.shared.identity.node, R::METADATA.identifier);
 
-        let nearby_count = inner.services.peers.iter().count();
+        let nearby_count = inner.events.peers.iter().count();
         let mut rows = StatusRows::new();
         if let Some(stats) = inner.round_trip {
             rows.push("RTT Last / Mean", StatusValue::RoundTrip(stats));
@@ -841,7 +864,7 @@ where
 
         let mut snapshot = Snapshot::new(local);
         snapshot.activity = inner.activity;
-        for record in inner.services.peers.iter() {
+        for record in inner.events.peers.iter() {
             snapshot.upsert_nearby(NearbyPage {
                 id: record.id,
                 label: record.label.clone(),
@@ -934,6 +957,7 @@ mod tests {
     use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode, EventId, InvocationState, LaneId};
 
     use super::*;
+    use crate::node::storage::FlashStorage;
 
     /// Drives `future` with the runtime's workers alongside, as `Runner::run` does.
     async fn with_workers<R: Node, T>(
@@ -1141,7 +1165,7 @@ mod tests {
         const STEPS: usize = 10_000;
         let node = std::boxed::Box::leak(std::boxed::Box::new(Runtime::compose(
             Identity { node: NODE, session: SessionId(1) },
-            WedgeFlash,
+            FlashStorage::new(WedgeFlash),
             ReplayPlatform,
             BootReport::default(),
             LeaseNode::default(),
@@ -1192,11 +1216,42 @@ mod tests {
     }
 
     #[test]
+    fn usb_disconnect_ends_lease() {
+        const STEPS: usize = 10_000;
+        let node = std::boxed::Box::leak(std::boxed::Box::new(Runtime::compose(
+            Identity { node: NODE, session: SessionId(1) },
+            FlashStorage::new(WedgeFlash),
+            ReplayPlatform,
+            BootReport::default(),
+            LeaseNode::default(),
+        )));
+        let (mut runner, _handle) = node.split();
+        let (role, shared, invocations) = (runner.role, runner.shared, runner.invocations);
+        let story = async {
+            // A gateway's lease survives a USB disconnect.
+            let held = runner.admit_test(hold(lora(), 1), 0).await.and_then(|response| response.invocation().map(|snapshot| snapshot.id));
+            runner.usb_disconnected().await;
+            assert!(role.finalized.borrow().is_empty());
+            assert_eq!(invocations.status(held.unwrap()).unwrap().state, InvocationState::Active);
+
+            // USB takes it over; disconnecting then cancels the work and finalizes, leaving the node free.
+            let usb =
+                runner.admit_test(hold(Origin::Usb, 2), 0).await.and_then(|response| response.invocation().map(|snapshot| snapshot.id));
+            runner.usb_disconnected().await;
+            assert_eq!(*role.finalized.borrow(), [LeaseEnd::TakenOver, LeaseEnd::Disconnected]);
+            assert_eq!(invocations.status(usb.unwrap()).unwrap().state, InvocationState::Stopped);
+            assert!(!invocations.busy());
+            assert_eq!(runner.inner.operations.lease.holder(), None);
+        };
+        poll_bounded(with_workers(role, shared, invocations, story), STEPS).expect("the story should finish");
+    }
+
+    #[test]
     fn lease_acquire_sets_duration() {
         const STEPS: usize = 10_000;
         let node = std::boxed::Box::leak(std::boxed::Box::new(Runtime::compose(
             Identity { node: NODE, session: SessionId(1) },
-            WedgeFlash,
+            FlashStorage::new(WedgeFlash),
             ReplayPlatform,
             BootReport::default(),
             LeaseNode::default(),
@@ -1431,7 +1486,7 @@ mod tests {
     fn gpio_refusal_reason() {
         let node = std::boxed::Box::leak(std::boxed::Box::new(Runtime::compose(
             Identity { node: NODE, session: SessionId(1) },
-            WedgeFlash,
+            FlashStorage::new(WedgeFlash),
             ReplayPlatform,
             BootReport::default(),
             ReplayNode::new(Some(wire_node::AuxGpioError::Reserved)),
@@ -1463,8 +1518,8 @@ mod tests {
         const STEPS: usize = 10_000;
         const REQUEST: RequestId = RequestId(41);
         let identity = Identity { node: NODE, session: SessionId(1) };
-        let node: &'static mut Runtime<ReplayNode, WedgeFlash, ReplayPlatform> = std::boxed::Box::leak(std::boxed::Box::new(
-            Runtime::compose(identity, WedgeFlash, ReplayPlatform, BootReport::default(), ReplayNode::new(None)),
+        let node: &'static mut Runtime<ReplayNode, FlashStorage<WedgeFlash>, ReplayPlatform> = std::boxed::Box::leak(std::boxed::Box::new(
+            Runtime::compose(identity, FlashStorage::new(WedgeFlash), ReplayPlatform, BootReport::default(), ReplayNode::new(None)),
         ));
         let (mut runner, _handle) = node.split();
         let parts = (runner.role, runner.shared, runner.invocations);
@@ -1518,8 +1573,8 @@ mod tests {
         const STEPS: usize = 10_000;
         const REQUEST: RequestId = RequestId(41);
         let identity = Identity { node: NODE, session: SessionId(1) };
-        let node: &'static mut Runtime<ReplayNode, WedgeFlash, ReplayPlatform> = std::boxed::Box::leak(std::boxed::Box::new(
-            Runtime::compose(identity, WedgeFlash, ReplayPlatform, BootReport::default(), ReplayNode::new(None)),
+        let node: &'static mut Runtime<ReplayNode, FlashStorage<WedgeFlash>, ReplayPlatform> = std::boxed::Box::leak(std::boxed::Box::new(
+            Runtime::compose(identity, FlashStorage::new(WedgeFlash), ReplayPlatform, BootReport::default(), ReplayNode::new(None)),
         ));
         let (mut runner, _handle) = node.split();
         let parts = (runner.role, runner.shared, runner.invocations);
@@ -1583,8 +1638,8 @@ mod tests {
         const STEPS: usize = 10_000;
 
         let identity = Identity { node: NODE, session: SessionId(1) };
-        let node: &'static mut Runtime<WedgeRole, WedgeFlash, WedgePlatform> = std::boxed::Box::leak(std::boxed::Box::new(
-            Runtime::compose(identity, WedgeFlash, WedgePlatform, BootReport::default(), WedgeRole),
+        let node: &'static mut Runtime<WedgeRole, FlashStorage<WedgeFlash>, WedgePlatform> = std::boxed::Box::leak(std::boxed::Box::new(
+            Runtime::compose(identity, FlashStorage::new(WedgeFlash), WedgePlatform, BootReport::default(), WedgeRole),
         ));
         let (mut runner, _handle) = node.split();
 
@@ -1678,7 +1733,7 @@ mod tests {
     fn middleware_cannot_gates() {
         let node = std::boxed::Box::leak(std::boxed::Box::new(Runtime::compose(
             Identity { node: NODE, session: SessionId(1) },
-            WedgeFlash,
+            FlashStorage::new(WedgeFlash),
             ReplayPlatform,
             BootReport::default(),
             MiddlewareNode {

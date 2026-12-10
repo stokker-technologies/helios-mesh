@@ -40,7 +40,7 @@ use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode};
 
 /* === Constants === */
 
-static NODE: StaticCell<node::Runtime<Sidecar, board::Flash, board::Platform>> = StaticCell::new();
+static NODE: StaticCell<node::Runtime<Sidecar, board::Storage, board::Platform>> = StaticCell::new();
 
 /* === Macros === */
 
@@ -93,7 +93,9 @@ async fn main(spawner: Spawner) {
     let display = defmt::unwrap!(composition::Display::bring_up(&mut board, &mut boot).await);
     let boot = boot.seal();
     let sidecar = Sidecar::initialize(&mut board);
-    let (node, handle) = NODE.init(node::Runtime::compose(board.identity, board.flash, board.platform, boot, sidecar)).split();
+    let (node, handle) = NODE
+        .init(node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, sidecar))
+        .split();
 
     info!("sidecar ready id={}", node_id.0);
 
@@ -111,7 +113,7 @@ async fn main(spawner: Spawner) {
 }
 
 #[embassy_executor::task]
-async fn node_task(node: node::Runner<Sidecar, board::Flash, board::Platform>) -> ! {
+async fn node_task(node: node::Runner<Sidecar, board::Storage, board::Platform>) -> ! {
     node.run().await
 }
 

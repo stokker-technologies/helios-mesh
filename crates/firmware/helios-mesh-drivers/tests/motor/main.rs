@@ -23,6 +23,7 @@ use std::{
     future::Future,
     pin::pin,
     rc::Rc,
+    sync::{Mutex, MutexGuard, PoisonError},
     task::{Context, Poll, Waker},
 };
 
@@ -160,10 +161,17 @@ impl I2cBatch for Bus {
 
 /* === Private Functions === */
 
+/// Serializes the tests that move embassy's one process-wide mock clock.
+fn clock() -> MutexGuard<'static, ()> {
+    static CLOCK: Mutex<()> = Mutex::new(());
+    CLOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /* === Tests === */
 
 #[test]
 fn initialization_preserves_cause() {
+    let _clock = clock();
     let state = Rc::new(RefCell::new(State::new(false)));
     state.borrow_mut().fail_next = true;
     let result = block_on(Wing::connect(Bus(state.clone())));
@@ -176,6 +184,7 @@ fn initialization_preserves_cause() {
 
 #[test]
 fn initialization_timeout() {
+    let _clock = clock();
     let state = Rc::new(RefCell::new(State::new(true)));
     let mut connecting = pin!(Wing::connect(Bus(state.clone())));
     let mut context = Context::from_waker(Waker::noop());
@@ -189,6 +198,7 @@ fn initialization_timeout() {
 
 #[test]
 fn paired_steps_recover() {
+    let _clock = clock();
     let state = Rc::new(RefCell::new(State::new(false)));
     let wing = Box::leak(Box::new(block_on(Wing::connect(Bus(state.clone()))).unwrap()));
     let (mut runner, [mut first, mut second]) = wing.into_steppers();

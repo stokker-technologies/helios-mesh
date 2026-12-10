@@ -401,8 +401,8 @@ another leaf's lease. `Leased` rejects writes from another gateway; reads,
 including the typed-handle `Describe`, remain open.
 
 The deterministic firmware harness in `helios-mesh-core/tests/runtime/mesh.rs` drives
-the production gateway dispatcher, coordinator, link, and codec with scheduled
-chip-level packet arrivals. It covers 2, 3, 4, 8, and 17 total nodes, roster paging,
+the production gateway dispatcher, coordinator, transceiver, and codec over
+`SimulatedLink`, a scripted link that schedules packet arrivals on the mock clock. It covers 2, 3, 4, 8, and 17 total nodes, roster paging,
 addressing, lost-reply replay, queue saturation, malformed frames, and receive
 deadlines. Host transport coverage checks concurrent typed handles and reversed
 responses at the same sizes. These tests prescribe packet delivery; they do not

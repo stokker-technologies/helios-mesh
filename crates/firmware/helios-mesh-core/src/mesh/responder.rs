@@ -20,10 +20,9 @@
 // Third Party Imports
 use defmt::warn;
 use embassy_time::{Duration, Timer};
-use lora_phy::{DelayNs, mod_traits::RadioKind};
 
 // Local Imports
-use super::link::{Error as RadioError, Link};
+use super::link::{Error as RadioError, Link, Transceiver};
 use crate::node::{Node, Origin, RuntimeHandle, Submission};
 use helios_mesh_protocol::{
     diagnostics::JournalEvent,
@@ -45,13 +44,12 @@ const BROADCAST_REPLY_JITTER_MS: u64 = 500;
 
 /* === Structs === */
 
-pub struct Responder<RK, DLY, R>
+pub struct Responder<L, R>
 where
-    RK: RadioKind,
-    DLY: DelayNs,
+    L: Link,
     R: Node + 'static,
 {
-    link: Link<RK, DLY>,
+    link: Transceiver<L>,
     node: RuntimeHandle<R>,
 }
 
@@ -61,15 +59,14 @@ where
 
 /* === Implementations === */
 
-impl<RK, DLY, R> Responder<RK, DLY, R>
+impl<L, R> Responder<L, R>
 where
-    RK: RadioKind,
-    DLY: DelayNs,
+    L: Link,
     R: Node + 'static,
 {
     #[must_use]
-    pub const fn new(link: Link<RK, DLY>, node: RuntimeHandle<R>) -> Self {
-        Self { link, node }
+    pub const fn new(link: L, node: RuntimeHandle<R>) -> Self {
+        Self { link: Transceiver::new(link), node }
     }
 
     pub async fn run(mut self) -> ! {

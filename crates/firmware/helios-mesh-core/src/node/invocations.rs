@@ -604,6 +604,7 @@ mod tests {
     struct Harness {
         node: &'static Lanes,
         invocations: &'static Invocations,
+        _clock: std::sync::MutexGuard<'static, ()>,
     }
 
     impl Harness {
@@ -615,6 +616,7 @@ mod tests {
                     cleanups: Cell::new(0),
                 })),
                 invocations: std::boxed::Box::leak(std::boxed::Box::new(Invocations::new())),
+                _clock: crate::node::testing::clock(),
             }
         }
 

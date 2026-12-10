@@ -64,6 +64,9 @@ pub enum LeaseEnd {
     /// A USB host, or the same gateway after a reboot, took it over.
     TakenOver,
 
+    /// The USB host holding it disconnected.
+    Disconnected,
+
     /// [`crate::node::Node::initialize`] failed, so the lease never became usable.
     InitializeFailed,
 

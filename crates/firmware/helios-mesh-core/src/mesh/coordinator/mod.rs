@@ -28,11 +28,10 @@ pub use core::{
 use embassy_futures::select::{Either, select};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer};
-use lora_phy::{DelayNs, mod_traits::RadioKind};
 
 // Local Imports
 use super::{
-    link::{Error as LinkError, Link},
+    link::{Error as LinkError, Link, Transceiver},
     retry::{BACKGROUND, INTERACTIVE, Policy},
 };
 use crate::{
@@ -88,12 +87,11 @@ struct Shared {
     requests: Channel<CriticalSectionRawMutex, RequestEnvelope, MAX_QUEUED_REQUESTS>,
 }
 
-struct Inner<RK, DLY>
+struct Inner<L>
 where
-    RK: RadioKind,
-    DLY: DelayNs,
+    L: Link,
 {
-    link: Link<RK, DLY>,
+    link: Transceiver<L>,
     core: GatewayCore,
     round_trip: RoundTripWindow,
     interactive: Policy,
@@ -101,13 +99,12 @@ where
     discovery_request_id: RequestId,
 }
 
-pub struct Coordinator<RK, DLY>
+pub struct Coordinator<L>
 where
-    RK: RadioKind,
-    DLY: DelayNs,
+    L: Link,
 {
     shared: Shared,
-    inner: Inner<RK, DLY>,
+    inner: Inner<L>,
 }
 
 #[derive(Clone, Copy)]
@@ -115,13 +112,12 @@ pub struct Handle {
     shared: &'static Shared,
 }
 
-pub struct Runner<RK, DLY>
+pub struct Runner<L>
 where
-    RK: RadioKind + 'static,
-    DLY: DelayNs + 'static,
+    L: Link + 'static,
 {
     shared: &'static Shared,
-    inner: &'static mut Inner<RK, DLY>,
+    inner: &'static mut Inner<L>,
 }
 
 struct BroadcastReply {
@@ -147,17 +143,16 @@ impl PeerCursor {
     }
 }
 
-impl<RK, DLY> Coordinator<RK, DLY>
+impl<L> Coordinator<L>
 where
-    RK: RadioKind,
-    DLY: DelayNs,
+    L: Link,
 {
     #[must_use]
-    pub const fn new(link: Link<RK, DLY>) -> Self {
+    pub const fn new(link: L) -> Self {
         Self {
             shared: Shared { requests: Channel::new() },
             inner: Inner {
-                link,
+                link: Transceiver::new(link),
                 core: GatewayCore::new(MAINTENANCE_INTERVAL_MS),
                 round_trip: RoundTripWindow::new(),
                 interactive: INTERACTIVE,
@@ -167,9 +162,9 @@ where
         }
     }
 
-    pub fn split(&'static mut self) -> (Runner<RK, DLY>, Handle) {
+    pub fn split(&'static mut self) -> (Runner<L>, Handle) {
         let shared: &'static Shared = &self.shared;
-        let inner: &'static mut Inner<RK, DLY> = &mut self.inner;
+        let inner: &'static mut Inner<L> = &mut self.inner;
         (Runner { shared, inner }, Handle { shared })
     }
 }
@@ -180,10 +175,9 @@ impl Handle {
     }
 }
 
-impl<RK, DLY> Runner<RK, DLY>
+impl<L> Runner<L>
 where
-    RK: RadioKind + 'static,
-    DLY: DelayNs + 'static,
+    L: Link + 'static,
 {
     pub async fn run<R: Node + 'static>(mut self, node: NodeHandle<R>) -> ! {
         let gateway = node_info::<R>(node.node_id());

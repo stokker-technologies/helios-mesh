@@ -39,7 +39,9 @@ const CHECKSUM_SIZE: usize = 4;
 
 /* === Structs === */
 
-pub struct Storage<F> {
+/// The [`Storage`] adapter over NOR flash: the configuration document alternates between the last two sectors,
+/// each record checksummed and generation-numbered, so a torn write leaves the previous document readable.
+pub struct FlashStorage<F> {
     flash: F,
 }
 
@@ -76,6 +78,26 @@ pub enum Error<E> {
 
 /* === Traits === */
 
+/// Persists the node's configuration document across restarts. Calls are synchronous: they run on the runtime's
+/// task between requests, and a flash write blocks only that task.
+pub trait Storage {
+    type Error: core::fmt::Debug;
+
+    /// The stored document, or `None` when nothing valid is stored.
+    ///
+    /// # Errors
+    ///
+    /// The device failed or the storage area does not fit it.
+    fn load<D: Document>(&mut self) -> Result<Option<D>, Self::Error>;
+
+    /// Stores `document`, returning whether anything changed.
+    ///
+    /// # Errors
+    ///
+    /// The document is invalid, or the device failed to write or verify it.
+    fn store<D: Document>(&mut self, document: D) -> Result<bool, Self::Error>;
+}
+
 pub trait Document: Copy + Eq + Serialize + DeserializeOwned {
     const MAGIC: u32;
 
@@ -95,7 +117,7 @@ impl Document for () {
     }
 }
 
-impl<F> Storage<F>
+impl<F> FlashStorage<F>
 where
     F: NorFlash,
 {
@@ -111,6 +133,21 @@ where
 
     pub const fn configuration(&mut self) -> Configuration<'_, F> {
         Configuration { flash: &mut self.flash }
+    }
+}
+
+impl<F> Storage for FlashStorage<F>
+where
+    F: NorFlash,
+{
+    type Error = Error<F::Error>;
+
+    fn load<D: Document>(&mut self) -> Result<Option<D>, Self::Error> {
+        self.configuration().load()
+    }
+
+    fn store<D: Document>(&mut self, document: D) -> Result<bool, Self::Error> {
+        self.configuration().store(document)
     }
 }
 
@@ -322,7 +359,7 @@ mod tests {
 
     #[test]
     fn configuration_round_documents() {
-        let mut storage = Storage::new(Flash { bytes: [0xFF; CAPACITY] });
+        let mut storage = FlashStorage::new(Flash { bytes: [0xFF; CAPACITY] });
         let config = Config { value: 7 };
 
         assert_eq!(storage.configuration().load::<Config>().unwrap(), None);
@@ -337,14 +374,14 @@ mod tests {
 
     #[test]
     fn configuration_rejects_documents() {
-        let mut storage = Storage::new(Flash { bytes: [0xFF; CAPACITY] });
+        let mut storage = FlashStorage::new(Flash { bytes: [0xFF; CAPACITY] });
 
         assert!(matches!(storage.configuration().store(Config { value: 0 }), Err(Error::InvalidDocument)));
     }
 
     #[test]
     fn configuration_ignores_records() {
-        let mut storage = Storage::new(Flash { bytes: [0xFF; CAPACITY] });
+        let mut storage = FlashStorage::new(Flash { bytes: [0xFF; CAPACITY] });
         storage.configuration().store(Config { value: 7 }).unwrap();
         storage.configuration().store(Config { value: 8 }).unwrap();
         let newest_slot = CAPACITY - CONFIGURATION_SIZE as usize;
@@ -386,7 +423,7 @@ mod tests {
             }
         }
 
-        let mut storage = Storage::new(FailingFlash);
+        let mut storage = FlashStorage::new(FailingFlash);
         assert_eq!(storage.configuration().load::<()>().unwrap(), None);
         assert!(!storage.configuration().store(()).unwrap());
     }

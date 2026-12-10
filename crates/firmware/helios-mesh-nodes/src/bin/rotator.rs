@@ -53,7 +53,7 @@ const UNCONFIGURED: motor::Config = motor::Config {
     },
     power: Power { moving: 0, holding: 0 },
 };
-static NODE: StaticCell<node::Runtime<Rotator, board::Flash, board::Platform>> = StaticCell::new();
+static NODE: StaticCell<node::Runtime<Rotator, board::Storage, board::Platform>> = StaticCell::new();
 static WING: StaticCell<board::MotorWing> = StaticCell::new();
 static COMMANDS: [motor::Commands; LANES.len()] = [motor::Commands::new(), motor::Commands::new()];
 static COMPLETIONS: [motor::Completions; 2] = [motor::Completions::new(), motor::Completions::new()];
@@ -93,7 +93,9 @@ async fn main(spawner: Spawner) {
     let boot = boot.seal();
     let motors = [motor::Handle::new(&COMMANDS[0]), motor::Handle::new(&COMMANDS[1])];
     let role = Rotator::initialize(&boot, motors, [&COMPLETIONS[0], &COMPLETIONS[1]]);
-    let (node, handle) = NODE.init(node::Runtime::compose(board.identity, board.flash, board.platform, boot, role)).split();
+    let (node, handle) = NODE
+        .init(node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, role))
+        .split();
 
     info!("rotator ready id={}", node_id.0);
 
@@ -127,7 +129,7 @@ async fn main(spawner: Spawner) {
 }
 
 #[embassy_executor::task]
-async fn node_task(node: node::Runner<Rotator, board::Flash, board::Platform>) -> ! {
+async fn node_task(node: node::Runner<Rotator, board::Storage, board::Platform>) -> ! {
     node.run().await
 }
 

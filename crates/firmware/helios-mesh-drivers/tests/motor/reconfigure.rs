@@ -95,6 +95,7 @@ fn config(microsteps: Microsteps) -> Config {
 
 #[test]
 fn reconfigure_applies_invocations() {
+    let _clock = super::clock();
     let commands: &'static Commands = Box::leak(Box::new(Commands::new()));
     let completions: &'static Completions = Box::leak(Box::new(Completions::new()));
     let modes = Rc::new(RefCell::new(Vec::new()));
