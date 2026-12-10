@@ -23,7 +23,10 @@ use core::{
     pin::Pin,
     task::{Context as TaskContext, Waker},
 };
-use std::boxed::Box;
+use std::{
+    boxed::Box,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 // Third Party Imports
 use embassy_futures::join::join_array;
@@ -143,6 +146,13 @@ impl<N: Node> Harness<N> {
 }
 
 /* === Public Functions === */
+
+/// Serializes tests that move embassy's mock clock. `MockDriver` is one process-wide clock, so a test that advances
+/// it shifts every deadline of a test running beside it; hold this guard for the whole test.
+pub fn clock() -> MutexGuard<'static, ()> {
+    static CLOCK: Mutex<()> = Mutex::new(());
+    CLOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /* === Private Functions === */
 

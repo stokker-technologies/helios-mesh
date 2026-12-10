@@ -7,14 +7,17 @@
  * ***
  */
 
-// Mesh modes and the `LoRa` transport they share.
+// Mesh modes and the links they run over.
 
 /* === Modules === */
 
 pub mod coordinator;
 pub mod link;
+mod lora;
 mod responder;
 pub mod retry;
+#[cfg(feature = "std")]
+pub mod simulated;
 
 /* === Re-Exports === */
 

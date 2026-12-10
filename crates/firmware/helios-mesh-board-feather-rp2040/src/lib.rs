@@ -55,7 +55,7 @@ pub use hardware::{Auxiliary, Drive, Hardware, HardwareError, Pull, ValidatedHar
 pub use wings::Wing;
 
 #[cfg(target_arch = "arm")]
-pub use board::{Board, Flash, I2cBus, Radio, RadioDelay, RadioKind, RadioLink, RadioUnavailable, SecondaryCore, SpiBus};
+pub use board::{Board, Flash, I2cBus, Radio, RadioDelay, RadioKind, RadioLink, RadioUnavailable, SecondaryCore, SpiBus, Storage};
 
 #[cfg(target_arch = "arm")]
 pub use display::{OledPanel, OledResources, TftPanel, TftResources};

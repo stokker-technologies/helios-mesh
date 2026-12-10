@@ -120,6 +120,7 @@ where
             }
         }
         defmt::info!("USB request endpoint disconnected");
+        node.usb_disconnected().await;
     }
 }
 

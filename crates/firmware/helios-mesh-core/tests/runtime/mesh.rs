@@ -11,9 +11,6 @@
 
 /* === Modules === */
 
-#[path = "../support/radio.rs"]
-mod radio;
-
 /* === Re-Exports === */
 
 /* === Imports === */
@@ -22,6 +19,7 @@ mod radio;
 use std::{
     cell::RefCell,
     collections::VecDeque,
+    convert::Infallible,
     future::Future,
     pin::pin,
     rc::Rc,
@@ -30,22 +28,26 @@ use std::{
 
 // Third Party Imports
 use embassy_futures::{
-    block_on,
     join::join,
     select::{Either, select},
 };
 use embassy_time::{Duration, Instant, MockDriver, Timer};
-use embedded_storage::nor_flash::{ErrorType, NorFlash, NorFlashErrorKind, ReadNorFlash};
 
 // Local Imports
 use helios_mesh_core::{
     boot::BootReport,
     identity::Identity,
-    mesh::{Coordinator, link::Link, retry::INTERACTIVE},
+    mesh::{
+        Coordinator,
+        retry::INTERACTIVE,
+        simulated::{Air, Arrival, SimulatedLink},
+    },
     node::{
         Node, Origin, Runtime, RuntimeHandle as Handle, Submission,
         lease::{Admission as LeaseAdmission, Lease},
         services::replay::{Cache, Lookup},
+        storage::{Document, Storage},
+        testing::clock,
     },
     platform::{Platform, led},
 };
@@ -60,7 +62,6 @@ use helios_mesh_protocol::{
         mesh::{Envelope, Message},
     },
 };
-use radio::{Air, Arrival, Delay, Radio};
 
 /* === Constants === */
 
@@ -74,7 +75,7 @@ const SESSION: SessionId = SessionId(7);
 /* === Structs === */
 
 struct Gateway;
-struct Flash;
+struct NoStorage;
 struct Board;
 
 struct Leaf {
@@ -188,26 +189,13 @@ impl Node for Gateway {
     const METADATA: Metadata = Metadata::new(nodes::GATEWAY, "Gateway");
 }
 
-impl ErrorType for Flash {
-    type Error = NorFlashErrorKind;
-}
-impl ReadNorFlash for Flash {
-    const READ_SIZE: usize = 1;
-    fn read(&mut self, _: u32, _: &mut [u8]) -> Result<(), Self::Error> {
+impl Storage for NoStorage {
+    type Error = Infallible;
+    fn load<D: Document>(&mut self) -> Result<Option<D>, Self::Error> {
+        Ok(None)
+    }
+    fn store<D: Document>(&mut self, _: D) -> Result<bool, Self::Error> {
         unreachable!("this node has no configuration")
-    }
-    fn capacity(&self) -> usize {
-        0
-    }
-}
-impl NorFlash for Flash {
-    const WRITE_SIZE: usize = 1;
-    const ERASE_SIZE: usize = 1;
-    fn write(&mut self, _: u32, _: &[u8]) -> Result<(), Self::Error> {
-        unreachable!()
-    }
-    fn erase(&mut self, _: u32, _: u32) -> Result<(), Self::Error> {
-        unreachable!()
     }
 }
 impl Platform for Board {
@@ -293,11 +281,11 @@ async fn usb(node: Handle<Gateway>, id: u32, destination: NodeId, request: Reque
     reply.response
 }
 
-fn gateway(link: Link<Radio, Delay>) -> (impl Future<Output = ()>, Handle<Gateway>) {
+fn gateway(link: SimulatedLink) -> (impl Future<Output = ()>, Handle<Gateway>) {
     let coordinator = Box::leak(Box::new(Coordinator::new(link)));
     let (radio, handle) = coordinator.split();
     let runtime =
-        Runtime::compose(Identity { node: GATEWAY, session: SESSION }, Flash, Board, BootReport::default(), Gateway).forward_to(handle);
+        Runtime::compose(Identity { node: GATEWAY, session: SESSION }, NoStorage, Board, BootReport::default(), Gateway).forward_to(handle);
     let (node, handle) = Box::leak(Box::new(runtime)).split();
     (
         async move {
@@ -312,6 +300,7 @@ fn gateway(link: Link<Radio, Delay>) -> (impl Future<Output = ()>, Handle<Gatewa
 
 #[test]
 fn exchange_survives_corruption() {
+    let _clock = clock();
     let mut leaves = [Leaf::new(100_001), Leaf::new(100_002), Leaf::new(100_003)];
     let air = Rc::new(RefCell::new(Air {
         sent: Vec::new(),
@@ -329,7 +318,7 @@ fn exchange_survives_corruption() {
             }
         }),
     }));
-    let (background, handle) = gateway(block_on(radio::link(air)));
+    let (background, handle) = gateway(SimulatedLink::new(air));
     drive(async {
         let workflow = async {
             Timer::after(Duration::from_millis(660)).await;
@@ -344,6 +333,7 @@ fn exchange_survives_corruption() {
 
 #[test]
 fn mesh_backpressure() {
+    let _clock = clock();
     let mut leaves = [Leaf::new(100_001), Leaf::new(100_002), Leaf::new(100_003)];
     let air = Rc::new(RefCell::new(Air {
         sent: Vec::new(),
@@ -358,7 +348,7 @@ fn mesh_backpressure() {
             }
         }),
     }));
-    let (background, handle) = gateway(block_on(radio::link(air)));
+    let (background, handle) = gateway(SimulatedLink::new(air));
     drive(async {
         let workflow = async {
             Timer::after(Duration::from_millis(660)).await;
@@ -399,6 +389,7 @@ fn mesh_backpressure() {
 
 #[test]
 fn mesh_scales() {
+    let _clock = clock();
     for leaf_count in [1, 2, 3, 7, 16] {
         let leaves = Rc::new(RefCell::new((1..=leaf_count).map(|id| Leaf::new(100_000 + id)).collect::<Vec<_>>()));
         let endpoints = leaves.clone();
@@ -419,7 +410,7 @@ fn mesh_scales() {
                 }
             }),
         }));
-        let link = block_on(radio::link(air.clone()));
+        let link = SimulatedLink::new(air.clone());
         let (background, handle) = gateway(link);
         drive(async {
             let workflow = async {
@@ -468,6 +459,7 @@ fn mesh_scales() {
 
 #[test]
 fn discovery_survives_corruption() {
+    let _clock = clock();
     for leaf_count in [2, 3, 7, 16] {
         let mut leaves = (1..=leaf_count).map(|id| Leaf::new(100_000 + id)).collect::<Vec<_>>();
         let air = Rc::new(RefCell::new(Air {
@@ -482,7 +474,7 @@ fn discovery_survives_corruption() {
                 }
             }),
         }));
-        let (background, handle) = gateway(block_on(radio::link(air)));
+        let (background, handle) = gateway(SimulatedLink::new(air));
         drive(async {
             let workflow = async {
                 Timer::after(Duration::from_millis(660)).await;
@@ -508,6 +500,7 @@ fn discovery_survives_corruption() {
 
 #[test]
 fn exchange_deadline_authoritative() {
+    let _clock = clock();
     let mut leaf = Leaf::new(100_001);
     let air = Rc::new(RefCell::new(Air {
         sent: Vec::new(),
@@ -532,7 +525,7 @@ fn exchange_deadline_authoritative() {
         }),
     }));
     let observed = air.clone();
-    let (background, handle) = gateway(block_on(radio::link(air)));
+    let (background, handle) = gateway(SimulatedLink::new(air));
     drive(async {
         let workflow = async {
             Timer::after(Duration::from_millis(660)).await;
@@ -563,6 +556,7 @@ fn exchange_deadline_authoritative() {
 
 #[test]
 fn gateway_forwards_node_operations() {
+    let _clock = clock();
     let mut leaf = Leaf::new(100_001);
     let air = Rc::new(RefCell::new(Air {
         sent: Vec::new(),
@@ -573,7 +567,7 @@ fn gateway_forwards_node_operations() {
         }),
     }));
     let observed = air.clone();
-    let (background, handle) = gateway(block_on(radio::link(air)));
+    let (background, handle) = gateway(SimulatedLink::new(air));
     drive(async {
         let workflow = async {
             Timer::after(Duration::from_millis(660)).await;

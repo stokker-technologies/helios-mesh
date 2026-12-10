@@ -475,10 +475,11 @@ A lease is the node's activation, as in Harmos. `Node::initialize(holder)` runs
 when a caller takes the lease, before its first write runs; an error refuses
 that write. `Node::finalize(end)` runs exactly once after every attempted
 `initialize`, with the reason it ended: `Released`, `Expired`, `TakenOver`,
-`InitializeFailed`, or `Restart`. Before `finalize`, the runtime cancels every
-running invocation and waits for each operation's `cleanup`, so `finalize`
-always sees idle hardware. Both default to doing nothing. Disconnecting USB does
-not end a USB lease yet; it expires like any other.
+`Disconnected`, `InitializeFailed`, or `Restart`. Before `finalize`, the runtime
+cancels every running invocation and waits for each operation's `cleanup`, so
+`finalize` always sees idle hardware. Both default to doing nothing. When the
+USB host disconnects, a lease it holds ends with `Disconnected`; a gateway's
+lease is unaffected.
 
 ### Replay Protection
 
@@ -540,9 +541,12 @@ nothing.
 
 - The USB reader frames incoming requests; the independent writer sends correlated
   responses with a timeout. A stalled host cannot stop node dispatch.
-- One node runner owns request ordering, replay, the lease, and shared services.
+- One node runner owns request ordering and the runtime's managers: the
+  operation manager (lease, replay cache, pending forwards), the event manager
+  (per-caller event queues, nearby peers), and configuration storage.
 - One radio owner runs a responder on leaf nodes or the coordinator on Gateway.
   A missing radio leaves USB service available.
+- The USB reader reports a disconnect to the runner, which ends a USB-held lease.
 - Display residents run only after their declared wing boots successfully.
 - The runner's four workers run admitted calls; a call holds its lanes, and
   the node's own locks, through execution and cleanup.
@@ -593,7 +597,23 @@ lanes continue running. Awaiting completion alone does not make physical
 start times simultaneous; the call and driver decide when physical activity
 starts.
 
+### Adapters
 
+The runtime reaches hardware through two adapter traits, so the mesh and the
+runtime do not depend on a particular radio or flash part:
+
+- `mesh::link::Link` carries frames. It declares `CAPABILITIES` (MTU, duplex,
+  broadcast, reliability, duty cycle) and implements `send` and
+  `receive(buffer, timeout)`. The mesh's `Transceiver` encodes envelopes,
+  applies the half-duplex turnaround, and listens again until its own
+  deadline when a link returns early. `LoraLink` drives the RFM95 through
+  `lora-phy`; `mesh::simulated::SimulatedLink` (feature `std`) is a scripted,
+  deterministic link for tests. `Coordinator<L>` and `Responder<L, N>` take any
+  link.
+- `node::storage::Storage` persists the configuration document with
+  synchronous `load` and `store`; `FlashStorage` adapts NOR flash, keeping two
+  checksummed, generation-numbered slots in the last two sectors.
+  `Runtime::compose` takes any storage.
 
 ## Field Debugging
 

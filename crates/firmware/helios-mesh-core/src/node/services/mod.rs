@@ -7,7 +7,7 @@
  * ***
  */
 
-// Generic chassis services no role reimplements.
+// Generic chassis services no role reimplements, and the event manager that owns the per-peer ones.
 
 /* === Modules === */
 
@@ -33,8 +33,9 @@ pub mod replay;
 
 /* === Structs === */
 
-pub(crate) struct Services {
-    pub(crate) events: events::Events,
+/// The runtime's event manager: per-caller event queues with their acknowledgements, and the nearby-peer table.
+pub(crate) struct EventManager {
+    pub(crate) queues: events::Events,
     pub(crate) peers: peers::Peers,
 }
 

@@ -55,7 +55,7 @@ use crate::{
 use helios_mesh_core::{
     boot::{Outcome as BootOutcome, Satellite},
     identity::{self, Identity},
-    mesh::link::Link,
+    mesh::link::LoraLink,
 };
 use helios_mesh_drivers::bus::{
     i2c::SharedI2c,
@@ -92,7 +92,8 @@ bind_interrupts!(struct Irqs {
 pub type I2cBus = SharedI2c<CriticalSectionRawMutex, I2c<'static, I2C1, I2cAsync>>;
 pub type SpiBus = SharedSpi<CriticalSectionRawMutex, HybridAsyncSpi<Spi<'static, SPI1, SpiAsync>>>;
 pub type Flash = flash::Flash<'static, FLASH, Blocking, FLASH_SIZE>;
-pub type RadioLink = Link<RadioKind, Delay>;
+pub type RadioLink = LoraLink<RadioKind, Delay>;
+pub type Storage = helios_mesh_core::node::storage::FlashStorage<Flash>;
 pub type RadioDelay = Delay;
 pub type RadioKind = Sx127x<RadioSpi, Interface<Output<'static>, Input<'static>>, Sx1276>;
 type RadioSpi = SpiDeviceWithConfig<'static, CriticalSectionRawMutex, HybridAsyncSpi<Spi<'static, SPI1, SpiAsync>>, Output<'static>>;
@@ -133,8 +134,8 @@ pub enum RadioUnavailable {
     #[error("radio initialization failed: {0:?}")]
     Driver(lora_phy::mod_params::RadioError),
 
-    #[error("radio link configuration failed: {0}")]
-    Link(#[from] helios_mesh_core::mesh::link::Error),
+    #[error("radio link configuration failed: {0:?}")]
+    Link(lora_phy::mod_params::RadioError),
 }
 
 /* === Traits === */
@@ -248,7 +249,7 @@ impl Board {
 impl Radio {
     async fn link(self) -> crate::Result<RadioLink> {
         let lora = LoRa::new(self.inner, false, Delay).await.map_err(RadioUnavailable::Driver)?;
-        Link::new(lora).map_err(|error| RadioUnavailable::Link(error).into())
+        LoraLink::new(lora).map_err(|error| RadioUnavailable::Link(error).into())
     }
 }
 

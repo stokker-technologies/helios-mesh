@@ -39,15 +39,15 @@ use helios_mesh_nodes::{composition, nodes::gateway::Gateway};
 
 /* === Constants === */
 
-static NODE: StaticCell<node::Runtime<Gateway, board::Flash, board::Platform>> = StaticCell::new();
+static NODE: StaticCell<node::Runtime<Gateway, board::Storage, board::Platform>> = StaticCell::new();
 static COORDINATOR: StaticCell<Mesh> = StaticCell::new();
 
 /* === Macros === */
 
 /* === Type Aliases === */
 
-type Mesh = mesh::Coordinator<board::RadioKind, board::RadioDelay>;
-type MeshRunner = mesh::coordinator::Runner<board::RadioKind, board::RadioDelay>;
+type Mesh = mesh::Coordinator<board::RadioLink>;
+type MeshRunner = mesh::coordinator::Runner<board::RadioLink>;
 
 /* === Structs === */
 
@@ -76,7 +76,7 @@ async fn main(spawner: Spawner) {
     let boot = boot.seal();
     let role = Gateway;
     let mesh = radio.map(|link| COORDINATOR.init(mesh::Coordinator::new(link)).split());
-    let node = node::Runtime::compose(board.identity, board.flash, board.platform, boot, role);
+    let node = node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, role);
     let node = match &mesh {
         Some((_, forward)) => node.forward_to(*forward),
         None => node,
@@ -99,7 +99,7 @@ async fn main(spawner: Spawner) {
 }
 
 #[embassy_executor::task]
-async fn node_task(node: node::Runner<Gateway, board::Flash, board::Platform>) -> ! {
+async fn node_task(node: node::Runner<Gateway, board::Storage, board::Platform>) -> ! {
     node.run().await
 }
 
