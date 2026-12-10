@@ -11,7 +11,6 @@
 
 /* === Modules === */
 
-pub mod binding;
 pub mod events;
 pub mod peers;
 pub mod replay;

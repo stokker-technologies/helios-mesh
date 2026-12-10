@@ -95,7 +95,7 @@ mise run dev:cli -- --node <sidecar-id> gpio-pulse 1 1000
 
 These are ordinary node requests forwarded over LoRa; there is no separate
 GPIO forwarding service. The Sidecar board checks allocation after the normal
-request validation and write-binding admission. Direct USB commands reach the
+request validation and lease admission. Direct USB commands reach the
 same board check. Rejections distinguish invalid IDs, unallocated pins,
 reserved pins and unsupported modes. Every rejection leaves pad state
 unchanged, including a high-impedance request to a reserved pin.
@@ -107,8 +107,9 @@ The pulse reads the pin allocation: with `Pull::Up` it drives low, awaits its
 local timer, then releases to high impedance with a pulled-up high idle. With
 `Pull::None` or `Pull::Down`, it drives high then low. A cancelled pulse's
 cleanup returns the pin to the same idle level. Admission
-returns an invocation handle; `completed()` waits through cleanup. Closing the
-host or losing radio communication does not cancel the pulse.
+returns an invocation handle; `completed()` waits through cleanup. Losing the
+host or radio communication does not cancel the pulse; releasing the lease
+does.
 
 ```rust
 use helios_mesh::{AuxGpioId, ConnectedNode, DeviceSelector, GatewayNode, NodeId};
@@ -378,14 +379,14 @@ before changing either.
 ### Guaranteed Entry Points And Middleware
 
 Describe, status, identify, diagnostics, journal, invocation status,
-cancellation, restart, polling, and the catalog always enter through the
-runtime, which owns every invocation record.
+cancellation, restart, polling, the catalog, and the lease operations always
+enter through the runtime, which owns every invocation record and the lease.
 Every other operation reaches the node only through its `Operations` tuple; a
 call for an operation the node does not list answers `UnknownOperation`.
 
 Optional `before_request(&self, &mut Request)` and `after_response(&self, &mut Response)`
 methods provide synchronous middleware. Request rewriting runs before origin,
-write-binding, and replay checks, so those gates see the rewritten request.
+lease, and replay checks, so those gates see the rewritten request.
 Use middleware for bounded inspection or transformation; put long work in operations.
 See [Request Pipeline](#request-pipeline) for ordering.
 
@@ -415,7 +416,7 @@ There are no TOML node, request, response, or wing data catalogs.
 ## Request Pipeline
 
 `helios-mesh-core::node::Runtime<N, F, P>` owns one node definition, storage, replay,
-radio write binding, diagnostics, and transport response queues. Splitting it
+the lease, diagnostics, and transport response queues. Splitting it
 yields one runner and shareable transport handles. USB and mesh enter the same
 runner; a node cannot replace the shared dispatcher by serving operations.
 
@@ -424,7 +425,8 @@ runner; a node cannot replace the shared dispatcher by serving operations.
 1. Record request activity and validate the exact protocol version.
 2. Invoke `Node::before_request`. It may reject or rewrite the request.
 3. Apply origin restrictions to the resulting request.
-4. Record transport activity and apply the radio write binding.
+4. Record transport activity and apply the lease: a write may take it, which runs
+   `Node::initialize`, or take it over, which ends the old lease first.
 5. Resolve duplicate radio requests through the replay cache.
 6. Route by destination. Forward remote requests through the gateway coordinator.
 7. Answer shared entry points, or dispatch to the node's `Handle<O>` for the resolved operation.
@@ -434,13 +436,13 @@ runner; a node cannot replace the shared dispatcher by serving operations.
 Response middleware also sees rejections. Request middleware is synchronous and
 must remain bounded. It executes on retries before replay lookup, so it must not
 perform physical work or rely on exactly-once execution. Put physical effects in
-operation handlers. A rewritten read cannot bypass write binding, and a rewritten
+operation handlers. A rewritten read cannot bypass the lease, and a rewritten
 mesh request cannot bypass USB-only restrictions; both are regression-tested.
 
 ### Shared Entry Points
 
 Describe, status, identify, diagnostics, journal, invocation status, cancellation,
-restart, polling, and the catalog belong to the runtime on every node. Describe
+restart, polling, the catalog, and the lease belong to the runtime on every node. Describe
 takes the identifier from `Node::METADATA` and the sealed boot report;
 `node.catalog` reports the node's operations and events, one page at a time. Status includes board GPIO
 allocation separately from current modes. Invocation status and cancellation
@@ -459,20 +461,31 @@ requests can arrive over USB or radio as their operation rules allow. Version an
 acknowledgment claims. Transport origin is supplied by the reader/responder,
 not accepted from the caller's payload.
 
-### Radio Write Binding
+### Leases And Lifecycle
 
-The first mutating radio request binds the whole node to one gateway and boot
-session. Reads remain open. Requests from the bound pair refresh its 30-second
-silence deadline, including reads and replayed writes. Another gateway receives
-`BoundElsewhere` for writes until expiry. A rebooted session of the same gateway
-can take over on its next write. USB bypasses and does not change this binding.
+Writes need the node's lease; reads stay open. A write on a free node takes the
+lease for its caller (a USB host, or a gateway in one boot session), every
+command from the holder renews it, and it expires after 60 s of silence by
+default. Expiry is frozen while any invocation runs. USB takes the lease from a
+gateway, never the reverse; a rebooted gateway reclaims its own lease on its
+next write; any other write answers `Leased { holder }`. See the host
+[lease contract](../../system/helios-mesh/README.md#leases) for the operations.
+
+A lease is the node's activation, as in Harmos. `Node::initialize(holder)` runs
+when a caller takes the lease, before its first write runs; an error refuses
+that write. `Node::finalize(end)` runs exactly once after every attempted
+`initialize`, with the reason it ended: `Released`, `Expired`, `TakenOver`,
+`InitializeFailed`, or `Restart`. Before `finalize`, the runtime cancels every
+running invocation and waits for each operation's `cleanup`, so `finalize`
+always sees idle hardware. Both default to doing nothing. Disconnecting USB does
+not end a USB lease yet; it expires like any other.
 
 ### Replay Protection
 
 Non-broadcast radio requests are keyed by source node, source boot session, and
 request ID. A repeated identical request returns the cached response; reuse of
 the same identity for another payload returns `DuplicateRequestConflict`.
-Binding refresh precedes replay, so retries retain ownership without repeating
+Lease renewal precedes replay, so retries retain the lease without repeating
 physical effects. A pulse retry returns the original invocation ID rather than
 queuing another pulse. A host timeout still means admission is uncertain;
 a new request ID is new work, not a retry of the original admission.
@@ -499,7 +512,8 @@ failures are separately visible. `Invocation::status` exposes the full
 snapshot; `completed` and `settled` provide the host wait policies.
 
 The common cancellation request is available as `invocation.cancel()` in Rust
-and Python. Disconnecting the host does not cancel admitted work. Firmware reboot
+and Python. Losing the host connection does not cancel admitted work, but
+every lease end does, a clean release included. Firmware reboot
 loses queues and retained history, which are boot-local.
 
 ### Responses And Backpressure
@@ -526,7 +540,7 @@ nothing.
 
 - The USB reader frames incoming requests; the independent writer sends correlated
   responses with a timeout. A stalled host cannot stop node dispatch.
-- One node runner owns request ordering, replay, write binding, and shared services.
+- One node runner owns request ordering, replay, the lease, and shared services.
 - One radio owner runs a responder on leaf nodes or the coordinator on Gateway.
   A missing radio leaves USB service available.
 - Display residents run only after their declared wing boots successfully.

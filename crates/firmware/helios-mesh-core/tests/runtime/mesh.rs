@@ -44,10 +44,8 @@ use helios_mesh_core::{
     mesh::{Coordinator, link::Link, retry::INTERACTIVE},
     node::{
         Node, Origin, Runtime, RuntimeHandle as Handle, Submission,
-        services::{
-            binding::Binding,
-            replay::{Cache, Lookup},
-        },
+        lease::{Admission as LeaseAdmission, Lease},
+        services::replay::{Cache, Lookup},
     },
     platform::{Platform, led},
 };
@@ -81,7 +79,7 @@ struct Board;
 
 struct Leaf {
     id: NodeId,
-    binding: Binding,
+    lease: Lease,
     replay: Cache<6>,
     writes: usize,
 }
@@ -96,7 +94,7 @@ impl Leaf {
     fn new(id: u32) -> Self {
         Self {
             id: NodeId(id),
-            binding: Binding::new(),
+            lease: Lease::new(),
             replay: Cache::new(),
             writes: 0,
         }
@@ -105,8 +103,20 @@ impl Leaf {
     fn response(&mut self, packet: &Envelope) -> Envelope {
         let Message::Request { request, .. } = &packet.message else { unreachable!() };
         let write = is_gpio_write(request);
-        let response = if let Err(gateway) = self.binding.admit(packet.source, packet.session, write, Instant::now().as_millis()) {
-            Error::BoundElsewhere { gateway }.into()
+        let caller = node::LeaseHolder::Gateway {
+            node: packet.source,
+            session: packet.session,
+        };
+        let admitted = self.lease.admit(caller, write).map(|admission| {
+            let now_ms = Instant::now().as_millis();
+            match admission {
+                LeaseAdmission::Acquire | LeaseAdmission::Takeover => self.lease.start(caller, now_ms),
+                LeaseAdmission::Held => self.lease.renew(now_ms),
+                LeaseAdmission::Open => {}
+            }
+        });
+        let response = if let Err(error) = admitted {
+            error.into()
         } else if packet.destination != NodeId::BROADCAST {
             match self.replay.lookup(packet.source, packet.session, packet.request_id, request) {
                 Lookup::Replay(response) => response.clone(),

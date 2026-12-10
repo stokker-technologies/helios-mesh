@@ -18,7 +18,7 @@ pub use helios_mesh_protocol::diagnostics::{
 };
 pub use helios_mesh_protocol::node::{
     AUX_GPIO_COUNT, AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode, Bootloader, FirmwareVersion, InvocationId, InvocationSnapshot,
-    InvocationState, LaneId, MAX_LANES, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
+    InvocationState, LaneId, LeaseHolder, LeaseStatus, MAX_LANES, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
 };
 pub use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteName, SatelliteReport, SatelliteState};
 
@@ -28,7 +28,10 @@ pub use crate::operations::NodeCatalog;
 
 // Standard Library Imports
 use std::{
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -70,6 +73,16 @@ pub struct NodeHandle {
     timeout: Option<Duration>,
     // The node's catalog, shared by clones and refreshed when the node refuses a stale identifier.
     catalog: Arc<Mutex<Option<NodeCatalog>>>,
+    // Releases the node's lease when the last clone drops, if this handle ran work under it.
+    lease: Arc<LeaseRelease>,
+}
+
+/// Sends a best-effort `node.lease.release` when dropped, once its handle has called an operation.
+struct LeaseRelease {
+    connection: Connection,
+    node: NodeId,
+    used: AtomicBool,
+    runtime: Option<tokio::runtime::Handle>,
 }
 
 /// A prepared wire request whose raw response the caller decodes.
@@ -115,11 +128,17 @@ impl Call for Raw {
 impl NodeHandle {
     pub(crate) fn new(connection: Connection, id: NodeId, remote: bool) -> Self {
         Self {
-            connection,
+            connection: connection.clone(),
             id,
             remote,
             timeout: None,
             catalog: Arc::default(),
+            lease: Arc::new(LeaseRelease {
+                connection,
+                node: id,
+                used: AtomicBool::new(false),
+                runtime: tokio::runtime::Handle::try_current().ok(),
+            }),
         }
     }
 
@@ -188,7 +207,13 @@ impl NodeHandle {
     }
 
     pub(crate) async fn close(self) {
-        self.connection.close().await;
+        let Self { connection, id, lease, .. } = self;
+        // Release here, not from the guard: closing needs the connection's only owner.
+        if lease.used.swap(false, Ordering::Relaxed) {
+            let _ = connection.call(id, DEFAULT_TIMEOUT, node::ReleaseLease).await;
+        }
+        drop(lease);
+        connection.close().await;
     }
 
     #[must_use]
@@ -304,6 +329,8 @@ impl NodeHandle {
     async fn send_operation(
         &self, identifier: &str, key: Key, fingerprint: Fingerprint, encode: impl Fn(u8) -> Result<OperationCall>,
     ) -> Result<wire::Response> {
+        // An operation call may take the node's lease, so dropping this handle's last clone releases it.
+        self.lease.used.store(true, Ordering::Relaxed);
         // One retry with a fresh catalog: the node may have been reflashed with other operations since it was cached.
         for refreshed in [false, true] {
             let cached = if refreshed { None } else { self.catalog.lock().unwrap_or_else(PoisonError::into_inner).clone() };
@@ -405,6 +432,31 @@ impl NodeHandle {
         self.request(node::Poll).await
     }
 
+    /// Takes the node's lease, or renews it, for `duration` of silence (60 s by default; 1 s to 10 min).
+    ///
+    /// Any write takes a free lease implicitly; acquire first to hold the node before writing, or to change how
+    /// long it lasts. The last clone of this handle releases it when dropped; [`NodeHandle::release_lease`]
+    /// releases it at once.
+    pub async fn acquire_lease(&self, duration: Option<Duration>) -> Result<LeaseStatus> {
+        let duration_ms = duration
+            .map(|duration| u32::try_from(duration.as_millis()).map_err(|_| Error::InvalidArgument("a lease lasts at most 10 minutes")))
+            .transpose()?;
+        self.lease.used.store(true, Ordering::Relaxed);
+        self.request(node::AcquireLease { duration_ms }).await
+    }
+
+    /// Ends this host's lease on the node; the node cancels the work started under it and cleans up.
+    pub async fn release_lease(&self) -> Result<()> {
+        self.request(node::ReleaseLease).await?;
+        self.lease.used.store(false, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Reads who holds the node's lease and how long it has left.
+    pub async fn lease(&self) -> Result<LeaseStatus> {
+        self.request(node::ReadLease).await
+    }
+
     async fn roster_entry(&self) -> Result<Option<NodeSummary>> {
         let after = Some(NodeId(self.id.0.saturating_sub(1)));
         let page: gateway::NodePage = self.request(gateway::Nodes { after }).await?;
@@ -461,6 +513,25 @@ impl NodeHandle {
 
     pub(crate) fn peer(&self, id: NodeId) -> Self {
         Self::new(self.connection.clone(), id, id != self.id || self.remote)
+    }
+}
+
+impl Drop for LeaseRelease {
+    fn drop(&mut self) {
+        if !self.used.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(runtime) = self.runtime.take() else {
+            return;
+        };
+        let connection = self.connection.clone();
+        let node = self.node;
+        // Fire and forget: the lease's expiry is the guarantee if this never arrives.
+        drop(runtime.spawn(async move {
+            if let Err(error) = connection.call(node, DEFAULT_TIMEOUT, node::ReleaseLease).await {
+                tracing::debug!(node = node.0, %error, "lease release on drop failed");
+            }
+        }));
     }
 }
 

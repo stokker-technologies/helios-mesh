@@ -21,7 +21,9 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use super::{PyAuxGpioAccess, PyAuxGpioMode, PyInvocationId, PyInvocationState, PyLaneId, PyNodeInfo, PySatelliteName, PySatelliteState};
+use super::{
+    PyAuxGpioAccess, PyAuxGpioMode, PyInvocationId, PyInvocationState, PyLaneId, PyNodeId, PyNodeInfo, PySatelliteName, PySatelliteState,
+};
 use helios_mesh::node::{InvocationSnapshot, NodeStatus, SatelliteReport};
 
 /* === Constants === */
@@ -48,6 +50,13 @@ pub(crate) struct PyNodeStatus {
 #[derive(Clone)]
 pub(crate) struct PyInvocationSnapshot {
     inner: InvocationSnapshot,
+}
+
+/// A node's lease: who holds it, how long it lasts without a command, and how much of that is left.
+#[pyclass(name = "LeaseStatus", module = "helios_mesh.node", frozen, skip_from_py_object)]
+#[derive(Clone)]
+pub(crate) struct PyLeaseStatus {
+    pub(crate) inner: helios_mesh::LeaseStatus,
 }
 
 /* === Enums === */
@@ -154,6 +163,55 @@ impl PyInvocationSnapshot {
             "InvocationSnapshot(id=InvocationId({}), operation={}, state={:?})",
             self.inner.id.0, self.inner.operation, self.inner.state
         )
+    }
+}
+
+impl PyLeaseStatus {
+    pub(crate) const fn wrap(inner: helios_mesh::LeaseStatus) -> Self {
+        Self { inner }
+    }
+}
+
+#[pymethods]
+impl PyLeaseStatus {
+    /// Whether anyone holds the lease.
+    #[getter]
+    const fn held(&self) -> bool {
+        self.inner.holder.is_some()
+    }
+
+    /// Whether a USB host holds the lease.
+    #[getter]
+    const fn usb(&self) -> bool {
+        matches!(self.inner.holder, Some(helios_mesh::LeaseHolder::Usb))
+    }
+
+    /// The gateway that holds the lease, if one does.
+    #[getter]
+    const fn gateway(&self) -> Option<PyNodeId> {
+        match self.inner.holder {
+            Some(helios_mesh::LeaseHolder::Gateway { node, .. }) => Some(PyNodeId::wrap(node)),
+            _ => None,
+        }
+    }
+
+    /// Seconds the lease lasts without a command from its holder.
+    #[getter]
+    fn duration(&self) -> f64 {
+        f64::from(self.inner.duration_ms) / 1_000.0
+    }
+
+    /// Seconds left before it expires; frozen while work started under it runs.
+    #[getter]
+    fn remaining(&self) -> f64 {
+        f64::from(self.inner.remaining_ms) / 1_000.0
+    }
+
+    fn __repr__(&self) -> String {
+        match self.inner.holder {
+            Some(holder) => format!("LeaseStatus(holder={holder}, remaining={:.1}s)", self.remaining()),
+            None => "LeaseStatus(holder=None)".to_owned(),
+        }
     }
 }
 

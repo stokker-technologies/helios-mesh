@@ -7,7 +7,7 @@
  * ***
  */
 
-// `gpio-pulse`: schedule a high pulse on the node's local timer.
+// `gpio-pulse`: run a pulse on the node's local timer and wait for it to end.
 
 /* === Modules === */
 
@@ -51,11 +51,13 @@ pub(crate) struct Args {
 /* === Public Functions === */
 
 pub(crate) async fn run(node: &NodeHandle, args: Args) -> Result<()> {
-    helios_mesh::SidecarNode::from_handle(node.clone())
+    let invocation = helios_mesh::SidecarNode::from_handle(node.clone())
         .await?
         .pulse_gpio(AuxGpioId(args.gpio), Duration::from_millis(u64::from(args.duration_ms)))
         .await?;
-    println!("scheduled node {:06} gpio={} pulse_ms={}", node.id().0, args.gpio, args.duration_ms);
+    // Exiting releases this host's lease, which cancels running work, so wait for the pulse to end.
+    let snapshot = invocation.completed().await?;
+    println!("pulsed node {:06} gpio={} pulse_ms={} state={:?}", node.id().0, args.gpio, args.duration_ms, snapshot.state);
     Ok(())
 }
 

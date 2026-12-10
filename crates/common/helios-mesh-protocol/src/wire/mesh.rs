@@ -380,7 +380,7 @@ mod tests {
         // above, which is expected to overflow regardless). `satellites`
         // moved to `NodeDescription` (boot-static; see
         // `describe_catalogued_packet`
-        // below), while node write-binding is dispatcher-local state that
+        // below), while node lease is dispatcher-local state that
         // never rides `NodeStatus`, precisely so this hot 250ms
         // collection-path pair is not taxed by either: with satellites still
         // in `NodeStatus`, this exact

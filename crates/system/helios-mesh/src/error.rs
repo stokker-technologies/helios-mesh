@@ -25,7 +25,7 @@ use helios_mesh_protocol::{
     call::CallError,
     contract::Fingerprint,
     error::Error as WireError,
-    node::{AuxGpioError, AuxGpioId, InvocationId, NodeId},
+    node::{AuxGpioError, AuxGpioId, InvocationId, LeaseHolder, NodeId},
     wire::PROTOCOL_VERSION,
 };
 
@@ -121,8 +121,8 @@ pub enum Error {
     #[error("node state does not allow the request yet; change that state first")]
     Conflict,
 
-    #[error("node writes are bound to gateway {gateway:06}; retry after its binding expires")]
-    BoundElsewhere { gateway: NodeId },
+    #[error("the node is leased to {holder}; retry once that lease is released or expires")]
+    Leased { holder: LeaseHolder },
 
     #[error("the node cannot serve the request right now; retry later")]
     Unavailable,
@@ -180,7 +180,7 @@ impl From<WireError> for Error {
             WireError::NotFound => Self::NotFound,
             WireError::Busy => Self::Busy,
             WireError::Conflict => Self::Conflict,
-            WireError::BoundElsewhere { gateway } => Self::BoundElsewhere { gateway },
+            WireError::Leased { holder } => Self::Leased { holder },
             WireError::Unavailable => Self::Unavailable,
             WireError::Timeout => Self::Timeout,
             WireError::UnsupportedVersion => Self::ProtocolMismatch { host: PROTOCOL_VERSION, device: None },
@@ -227,10 +227,7 @@ mod tests {
     fn wire_rejections_map() {
         assert!(matches!(Error::from(WireError::Busy), Error::Busy));
         assert!(matches!(Error::from(WireError::NotFound), Error::NotFound));
-        assert!(matches!(
-            Error::from(WireError::BoundElsewhere { gateway: NodeId(273_282) }),
-            Error::BoundElsewhere { gateway: NodeId(273_282) }
-        ));
+        assert!(matches!(Error::from(WireError::Leased { holder: LeaseHolder::Usb }), Error::Leased { holder: LeaseHolder::Usb }));
         assert!(matches!(Error::from(WireError::Unavailable), Error::Unavailable));
         assert!(matches!(Error::from(WireError::UnsupportedVersion), Error::ProtocolMismatch { host: PROTOCOL_VERSION, device: None }));
     }
@@ -238,8 +235,8 @@ mod tests {
     #[test]
     fn call_failures_mismatch() {
         assert!(matches!(
-            Error::from(CallError::Rejected(WireError::BoundElsewhere { gateway: NodeId(273_282) })),
-            Error::BoundElsewhere { gateway: NodeId(273_282) }
+            Error::from(CallError::Rejected(WireError::Leased { holder: LeaseHolder::Usb })),
+            Error::Leased { holder: LeaseHolder::Usb }
         ));
         assert!(matches!(Error::from(CallError::UnexpectedResponse), Error::UnexpectedResponse));
     }

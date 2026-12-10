@@ -96,7 +96,12 @@ create_exception!(helios_mesh, BusyError, HeliosMeshError, "The resource is exec
 
 create_exception!(helios_mesh, ConflictError, HeliosMeshError, "NodeHandle state does not allow the request yet; change that state first.");
 
-create_exception!(helios_mesh, BoundElsewhereError, HeliosMeshError, "Another gateway currently owns the node's write binding.");
+create_exception!(
+    helios_mesh,
+    LeasedError,
+    HeliosMeshError,
+    "Another host holds the node's lease; writes wait until it is released or expires."
+);
 
 create_exception!(helios_mesh, UnavailableError, HeliosMeshError, "The node cannot serve the request right now; retry later.");
 
@@ -161,7 +166,7 @@ pub(crate) fn map_error(error: &helios_mesh::Error) -> PyErr {
         Error::NotFound => NotFoundError::new_err(message),
         Error::Busy => BusyError::new_err(message),
         Error::Conflict => ConflictError::new_err(message),
-        Error::BoundElsewhere { .. } => BoundElsewhereError::new_err(message),
+        Error::Leased { .. } => LeasedError::new_err(message),
         Error::Unavailable => UnavailableError::new_err(message),
         Error::DuplicateRequest => DuplicateRequestError::new_err(message),
         Error::OperationMissing { .. } | Error::OperationMismatch { .. } | Error::UnknownOperation(_) => OperationError::new_err(message),
@@ -188,7 +193,7 @@ pub(crate) fn register(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult
         ("NotFoundError", py.get_type::<NotFoundError>()),
         ("BusyError", py.get_type::<BusyError>()),
         ("ConflictError", py.get_type::<ConflictError>()),
-        ("BoundElsewhereError", py.get_type::<BoundElsewhereError>()),
+        ("LeasedError", py.get_type::<LeasedError>()),
         ("UnavailableError", py.get_type::<UnavailableError>()),
         ("DuplicateRequestError", py.get_type::<DuplicateRequestError>()),
         ("OperationError", py.get_type::<OperationError>()),

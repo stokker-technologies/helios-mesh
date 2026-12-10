@@ -54,6 +54,9 @@ wrap_requests!(
     Restart,
     Poll,
     Catalog,
+    ReadLease,
+    AcquireLease,
+    ReleaseLease,
 );
 
 /* === Type Aliases === */
@@ -195,6 +198,29 @@ pub struct Restart {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Poll;
 
+/// Reads who holds the node's lease.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReadLease;
+
+/// Takes the node's lease, or renews it for its holder, for `duration_ms` (default 60 s) of silence.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AcquireLease {
+    pub duration_ms: Option<u32>,
+}
+
+/// Ends the caller's lease, cancelling its running work; releasing a free node succeeds.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReleaseLease;
+
+/// The node's lease: its holder, how long it lasts without a command, and how much of that is left.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LeaseStatus {
+    pub holder: Option<LeaseHolder>,
+    pub duration_ms: u32,
+    /// Time left before expiry; the full duration while work started under the lease runs.
+    pub remaining_ms: u32,
+}
+
 /// Reads one page of the node's catalog, starting at entry `start`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Catalog {
@@ -202,6 +228,14 @@ pub struct Catalog {
 }
 
 /* === Enums === */
+
+/// Who holds a node's lease: a USB host, or a gateway in one boot session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum LeaseHolder {
+    Usb,
+
+    Gateway { node: NodeId, session: SessionId },
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum AuxGpioMode {
@@ -275,6 +309,12 @@ pub enum Request {
     Poll(Poll),
 
     Catalog(Catalog),
+
+    ReadLease(ReadLease),
+
+    AcquireLease(AcquireLease),
+
+    ReleaseLease(ReleaseLease),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -301,6 +341,10 @@ pub enum Response {
     Polled,
 
     Catalog(CatalogPage),
+
+    Lease(LeaseStatus),
+
+    LeaseReleased,
 }
 
 /* === Traits === */
@@ -311,6 +355,15 @@ impl NodeInfo {
     #[must_use]
     pub fn identifier(&self) -> &str {
         &self.identifier
+    }
+}
+
+impl core::fmt::Display for LeaseHolder {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Usb => formatter.write_str("a USB host"),
+            Self::Gateway { node, session } => write!(formatter, "gateway {:06} (session {})", node.0, session.0),
+        }
     }
 }
 

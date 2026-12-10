@@ -26,7 +26,7 @@ use crate::{
     diagnostics::{JournalPage, NodeDiagnostics},
     error::Error,
     gateway::{self, NodePage},
-    node::{self, InvocationSnapshot, NodeDescription, NodeStatus},
+    node::{self, InvocationSnapshot, LeaseStatus, NodeDescription, NodeStatus},
     wire,
 };
 
@@ -82,6 +82,15 @@ call!(gateway::Nodes => NodePage,
 
 call!(node::Catalog => CatalogPage,
     wire::Response::Node(node::Response::Catalog(page)) => page);
+
+call!(node::ReadLease => LeaseStatus,
+    wire::Response::Node(node::Response::Lease(status)) => status);
+
+call!(node::AcquireLease => LeaseStatus,
+    wire::Response::Node(node::Response::Lease(status)) => status);
+
+call!(node::ReleaseLease => (),
+    wire::Response::Node(node::Response::LeaseReleased) => ());
 
 /* === Type Aliases === */
 

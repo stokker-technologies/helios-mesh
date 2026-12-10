@@ -62,6 +62,8 @@ from helios_mesh.node import JournalEvent as JournalEvent
 from helios_mesh.node import JournalPage as JournalPage
 from helios_mesh.node import JournalSummary as JournalSummary
 from helios_mesh.node import LaneId as LaneId
+from helios_mesh.node import Lease as Lease
+from helios_mesh.node import LeaseStatus as LeaseStatus
 from helios_mesh.node import NodeDescription as NodeDescription
 from helios_mesh.node import NodeDiagnostics as NodeDiagnostics
 from helios_mesh.node import NodeHandle as NodeHandle
@@ -94,7 +96,6 @@ __all__ = [
     "AxesGuard",
     "Axis",
     "Bootloader",
-    "BoundElsewhereError",
     "BusyError",
     "Configuration",
     "ConflictError",
@@ -123,6 +124,9 @@ __all__ = [
     "JournalSummary",
     "Kind",
     "LaneId",
+    "Lease",
+    "LeaseStatus",
+    "LeasedError",
     "Limits",
     "Mechanics",
     "Metadata",
@@ -247,7 +251,7 @@ class UnauthorizedError(HeliosMeshError): ...
 class NotFoundError(HeliosMeshError): ...
 class BusyError(HeliosMeshError): ...
 class ConflictError(HeliosMeshError): ...
-class BoundElsewhereError(HeliosMeshError): ...
+class LeasedError(HeliosMeshError): ...
 class UnavailableError(HeliosMeshError): ...
 class DuplicateRequestError(HeliosMeshError): ...
 class OperationError(HeliosMeshError): ...

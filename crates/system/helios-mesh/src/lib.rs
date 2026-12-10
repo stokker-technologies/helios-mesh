@@ -92,7 +92,8 @@ pub use helios_mesh_protocol::motion::{
 };
 pub use helios_mesh_protocol::node::Response as NodeResponse;
 pub use helios_mesh_protocol::node::{
-    AuxGpioAccess, AuxGpioError, Bootloader, FirmwareVersion, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
+    AuxGpioAccess, AuxGpioError, Bootloader, FirmwareVersion, LeaseHolder, LeaseStatus, NodeDescription, NodeId, NodeInfo, NodeStatus,
+    NodeSummary,
 };
 pub use helios_mesh_protocol::node::{InvocationId, InvocationSnapshot, InvocationState, LaneId, LaneSet};
 

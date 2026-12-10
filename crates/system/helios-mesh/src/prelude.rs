@@ -16,12 +16,12 @@
 pub use crate::{
     AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode, Bootloader, CancelInvocation, ConfigureMotion, Describe, Error, Event,
     Fingerprint, FirmwareVersion, Identify, InvocationId, InvocationSnapshot, InvocationState, InvocationStatus, JournalEntry,
-    JournalEvent, JournalPage, JournalSummary, Key, Lane, LaneId, LaneSet, Limits, Mechanics, Metadata, Microsteps, MotionConfiguration,
-    MotionDelta, MotionDescription, MotionKind, MotionResponse, MotionSettings, MotionTarget, MotionTiming, MoveRelative, MoveTo,
-    MoveTogether, NodeDescription, NodeDiagnostics, NodeId, NodeIdentifier, NodeInfo, NodeLabel, NodeResponse, NodeStatus, NodeSummary,
-    Operation, OperationDefinition, Poll, Power, ReadDiagnostics, ReadJournal, Request, RequestDiagnostics, RequestError, RequestId,
-    Response, Restart, Result, SatelliteName, SatelliteReport, SatelliteState, SessionId, SetHome, Status, StepperConfiguration, Stop,
-    gpio, kinds,
+    JournalEvent, JournalPage, JournalSummary, Key, Lane, LaneId, LaneSet, LeaseHolder, LeaseStatus, Limits, Mechanics, Metadata,
+    Microsteps, MotionConfiguration, MotionDelta, MotionDescription, MotionKind, MotionResponse, MotionSettings, MotionTarget,
+    MotionTiming, MoveRelative, MoveTo, MoveTogether, NodeDescription, NodeDiagnostics, NodeId, NodeIdentifier, NodeInfo, NodeLabel,
+    NodeResponse, NodeStatus, NodeSummary, Operation, OperationDefinition, Poll, Power, ReadDiagnostics, ReadJournal, Request,
+    RequestDiagnostics, RequestError, RequestId, Response, Restart, Result, SatelliteName, SatelliteReport, SatelliteState, SessionId,
+    SetHome, Status, StepperConfiguration, Stop, gpio, kinds,
 };
 
 #[cfg(feature = "host")]

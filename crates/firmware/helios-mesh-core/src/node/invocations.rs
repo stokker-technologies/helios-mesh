@@ -288,6 +288,33 @@ impl Invocations {
         })
     }
 
+    /// Whether any invocation is queued or running.
+    pub(crate) fn busy(&self) -> bool {
+        self.state.borrow().records.iter().any(|record| !record.snapshot.is_settled())
+    }
+
+    /// Cancels every active invocation, whatever lanes it holds.
+    pub(crate) fn cancel_all(&self) {
+        let targets: heapless::Vec<InvocationId, MAX_RECORDS> =
+            self.state.borrow().records.iter().filter(|record| !record.snapshot.is_settled()).map(|record| record.snapshot.id).collect();
+        for id in targets {
+            let _ = self.cancel(id);
+        }
+    }
+
+    /// Waits until no invocation is queued or running.
+    pub(crate) fn settled(&self) -> impl Future<Output = ()> + '_ {
+        poll_fn(move |cx| {
+            let mut state = self.state.borrow_mut();
+            if state.records.iter().any(|record| !record.snapshot.is_settled()) {
+                state.waiters.register(cx.waker());
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+    }
+
     /// Waits until an invocation settles.
     pub(crate) async fn changed(&self) {
         self.changed.wait().await;
