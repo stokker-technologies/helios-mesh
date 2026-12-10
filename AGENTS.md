@@ -4,20 +4,8 @@ Helios Mesh is a Rust library, gateway, and Python package for controlling
 RP2040 LoRa mesh nodes (Feather RP2040 RFM95). Read
 [CONTRIBUTING.md](CONTRIBUTING.md) for the full task and CI reference.
 
-## Layout
-
-| Path | Contents |
-| --- | --- |
-| `crates/common/helios-mesh-protocol` | Wire types, operation table, `module!` contracts |
-| `crates/system/helios-mesh` | Public Rust facade for hosts and firmware authors |
-| `crates/system/helios-mesh-{cli,python,macros}` | CLI, PyO3 adapter, authoring macros |
-| `crates/firmware/helios-mesh-core` | Node runtime: dispatcher, invocations, journal, mesh |
-| `crates/firmware/helios-mesh-{nodes,drivers,board-feather-rp2040}` | Node images, drivers, board wiring |
-| `tools/python` | Project automation behind the mise tasks |
-| `tools/project.toml`, `.stkr/project.toml` | Runtime policy; local authoring metadata |
-
 Contracts live in `crates/system/helios-mesh/README.md` (host API, wire rules)
-and `crates/firmware/helios-mesh-board-feather-rp2040/README.md` (hardware,
+and `examples/feather/board/README.md` (hardware,
 wiring, flashing). Update them in the same change as the behavior.
 
 ## Vocabulary
