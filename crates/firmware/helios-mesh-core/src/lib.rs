@@ -18,11 +18,10 @@ pub mod diagnostics;
 pub mod error;
 pub mod identity;
 pub mod journal;
-pub mod mesh;
+pub mod link;
 pub mod node;
 pub mod peripheral;
 pub mod platform;
-pub mod transport;
 pub mod ui;
 
 /* === Re-Exports === */

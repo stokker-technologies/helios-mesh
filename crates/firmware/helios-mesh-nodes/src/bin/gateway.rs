@@ -31,26 +31,25 @@ use static_cell::StaticCell;
 use helios_mesh_board_feather_rp2040::{self as board, peripherals};
 use helios_mesh_core::{
     boot::Boot,
-    mesh,
+    link::{LinkManager, manager::Routes, usb::UsbLink},
     node::{self, Node as _},
     peripheral::{self, Optional},
-    transport,
 };
 use helios_mesh_nodes::{composition, nodes::gateway::Gateway};
 
 /* === Constants === */
 
 static NODE: StaticCell<node::Runtime<Gateway, board::Storage, board::Platform>> = StaticCell::new();
-static COORDINATOR: StaticCell<Mesh> = StaticCell::new();
+static ROUTES: StaticCell<Routes> = StaticCell::new();
+static LINKS: StaticCell<Links> = StaticCell::new();
 
 /* === Macros === */
 
 /* === Type Aliases === */
 
-type Peripherals = (Optional<peripherals::LoraRadio>, Optional<peripherals::TftFeatherWing>);
+type Links = LinkManager<board::UsbReader, board::UsbWriter, board::RadioLink>;
 
-type Mesh = mesh::Coordinator<board::RadioLink>;
-type MeshRunner = mesh::coordinator::Runner<board::RadioLink>;
+type Peripherals = (Optional<peripherals::LoraRadio>, Optional<peripherals::TftFeatherWing>);
 
 /* === Structs === */
 
@@ -78,22 +77,17 @@ async fn main(spawner: Spawner) {
     let boot = boot.seal();
     defmt::assert!(boot.declares::<Peripherals>());
     let role = Gateway;
-    let mesh = radio.map(|link| COORDINATOR.init(mesh::Coordinator::new(link)).split());
     let node = node::Runtime::compose(board.identity, node::storage::FlashStorage::new(board.flash), board.platform, boot, role);
-    let node = match &mesh {
-        Some((_, forward)) => node.forward_to(*forward),
-        None => node,
-    };
     let (node, handle) = NODE.init(node).split();
 
     info!("gateway ready id={}", node_id.0);
 
     let (usb_reader, usb_writer) = board.usb;
-    spawner.spawn(defmt::unwrap!(usb_reader_task(usb_reader, handle)));
-    spawner.spawn(defmt::unwrap!(usb_writer_task(usb_writer, handle)));
-    if let Some((mesh, _)) = mesh {
-        spawner.spawn(defmt::unwrap!(coordinator_task(mesh, handle)));
-    }
+    // A gateway is a node whose link manager routes USB requests to the other nodes over its radio.
+    spawner.spawn(defmt::unwrap!(links_task(
+        LINKS.init(LinkManager::new(UsbLink::new(usb_reader, usb_writer), radio).routing(ROUTES.init(Routes::new()))),
+        handle
+    )));
     if let (Some(display), Some(snapshots)) = (display, handle.ui()) {
         display.spawn(spawner, snapshots);
     }
@@ -107,18 +101,8 @@ async fn node_task(node: node::Runner<Gateway, board::Storage, board::Platform>)
 }
 
 #[embassy_executor::task]
-async fn usb_reader_task(reader: board::UsbReader, node: node::RuntimeHandle<Gateway>) -> ! {
-    transport::run_usb_reader(reader, node).await
-}
-
-#[embassy_executor::task]
-async fn usb_writer_task(writer: board::UsbWriter, node: node::RuntimeHandle<Gateway>) -> ! {
-    transport::run_usb_writer(writer, node).await
-}
-
-#[embassy_executor::task]
-async fn coordinator_task(mesh: MeshRunner, node: node::RuntimeHandle<Gateway>) -> ! {
-    mesh.run(node).await
+async fn links_task(links: &'static mut Links, node: node::RuntimeHandle<Gateway>) -> ! {
+    links.run(node).await
 }
 
 /* === Tests === */

@@ -31,10 +31,9 @@ use static_cell::StaticCell;
 use helios_mesh_board_feather_rp2040::{self as board, peripherals};
 use helios_mesh_core::{
     boot::Boot,
-    mesh,
+    link::{LinkManager, usb::UsbLink},
     node::{self, Node as _},
     peripheral::{self, Optional},
-    transport,
 };
 use helios_mesh_nodes::{composition, nodes::sidecar::Sidecar};
 use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode};
@@ -42,10 +41,13 @@ use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode};
 /* === Constants === */
 
 static NODE: StaticCell<node::Runtime<Sidecar, board::Storage, board::Platform>> = StaticCell::new();
+static LINKS: StaticCell<Links> = StaticCell::new();
 
 /* === Macros === */
 
 /* === Type Aliases === */
+
+type Links = LinkManager<board::UsbReader, board::UsbWriter, board::RadioLink>;
 
 type Peripherals = (Optional<peripherals::LoraRadio>, Optional<peripherals::OledFeatherWing>);
 
@@ -103,11 +105,7 @@ async fn main(spawner: Spawner) {
     info!("sidecar ready id={}", node_id.0);
 
     let (usb_reader, usb_writer) = board.usb;
-    spawner.spawn(defmt::unwrap!(usb_reader_task(usb_reader, handle)));
-    spawner.spawn(defmt::unwrap!(usb_writer_task(usb_writer, handle)));
-    if let Some(link) = radio {
-        spawner.spawn(defmt::unwrap!(mesh_task(link, handle)));
-    }
+    spawner.spawn(defmt::unwrap!(links_task(LINKS.init(LinkManager::new(UsbLink::new(usb_reader, usb_writer), radio)), handle)));
     if let (Some(display), Some(snapshots)) = (display, handle.ui()) {
         display.spawn(spawner, snapshots);
     }
@@ -121,18 +119,8 @@ async fn node_task(node: node::Runner<Sidecar, board::Storage, board::Platform>)
 }
 
 #[embassy_executor::task]
-async fn usb_reader_task(reader: board::UsbReader, node: node::RuntimeHandle<Sidecar>) -> ! {
-    transport::run_usb_reader(reader, node).await
-}
-
-#[embassy_executor::task]
-async fn usb_writer_task(writer: board::UsbWriter, node: node::RuntimeHandle<Sidecar>) -> ! {
-    transport::run_usb_writer(writer, node).await
-}
-
-#[embassy_executor::task]
-async fn mesh_task(link: board::RadioLink, node: node::RuntimeHandle<Sidecar>) -> ! {
-    mesh::Responder::new(link, node).run().await
+async fn links_task(links: &'static mut Links, node: node::RuntimeHandle<Sidecar>) -> ! {
+    links.run(node).await
 }
 
 /* === Tests === */

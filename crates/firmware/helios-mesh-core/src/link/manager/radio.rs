@@ -7,36 +7,35 @@
  * ***
  */
 
-// Own Gateway Scheduling, Discovery, Correlation And Retry State.
+// The radio side of the link manager: it answers requests addressed to this node, and on a routing node it also
+// schedules, sends and retries requests for other nodes, discovers peers, and tracks their invocations.
 
 /* === Modules === */
 
-mod core;
-
 /* === Re-Exports === */
-
-pub use core::{
-    DISCOVERY_COLLECTION_WINDOW_MS, DiscoveryOutcome, Error as CoordinatorError, FailureOutcome, GatewayCore, InvocationCache,
-    MAX_MANAGED_NODES, MAX_QUEUED_REQUESTS, MAX_TRACKED_INVOCATIONS, NodeRecord, Priority, ScheduledRequest,
-};
 
 /* === Imports === */
 
 // Standard Library Imports
 
 // Third Party Imports
-use embassy_futures::select::{Either, select};
+use defmt::warn;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer};
 
 // Local Imports
 use super::{
-    link::{Error as LinkError, Link, Transceiver},
+    Ports,
     retry::{BACKGROUND, INTERACTIVE, Policy},
+    routes::{
+        self, DISCOVERY_COLLECTION_WINDOW_MS, DiscoveryOutcome, FailureOutcome, GatewayCore, MAX_QUEUED_REQUESTS, Priority,
+        ScheduledRequest,
+    },
 };
 use crate::{
     diagnostics::Diagnostics,
-    node::{Node, RuntimeHandle as NodeHandle, node_info, node_summary, services::peers},
+    link::{Error as LinkError, Link, Transceiver},
+    node::{LinkEvent, Node, Origin, Submission, node_info, node_summary, services::peers},
     ui::RoundTripWindow,
 };
 use helios_mesh_protocol::{
@@ -45,8 +44,8 @@ use helios_mesh_protocol::{
     gateway,
     node::{self as wire_node, EventId, InvocationState, NodeDescription, NodeId, NodeInfo, RequestId, SessionId},
     wire::{
-        Event, EventPayload, PROTOCOL_VERSION, Request, RequestEnvelope, Response, ResponseEnvelope,
-        mesh::{Envelope, Message},
+        Event, EventPayload, PROTOCOL_VERSION, Request, RequestEnvelope, Response,
+        mesh::{self, Envelope, Frame, Message},
     },
 };
 
@@ -54,15 +53,15 @@ use helios_mesh_protocol::{
 
 const MAINTENANCE_INTERVAL_MS: u64 = 30_000;
 const INVOCATION_EVENT_POLL_INTERVAL_MS: u64 = 250;
+const RECEIVE_SLICE: Duration = Duration::from_millis(250);
+const ROUTING_RECEIVE_SLICE: Duration = Duration::from_millis(50);
+const BROADCAST_REPLY_JITTER_MS: u64 = 500;
 
 /* === Macros === */
 
 /* === Type Aliases === */
 
 /* === Structs === */
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ForwardQueueFull;
 
 #[derive(Clone, Debug)]
 struct Exchange {
@@ -83,15 +82,11 @@ struct PeerCursor {
     event: EventId,
 }
 
-struct Shared {
-    requests: Channel<CriticalSectionRawMutex, RequestEnvelope, MAX_QUEUED_REQUESTS>,
-}
-
-struct Inner<L>
-where
-    L: Link,
-{
-    link: Transceiver<L>,
+/// What a routing node knows about the other nodes: its roster, their invocations, its priority queue of requests
+/// for them, and its radio statistics. Firmware keeps it in a static cell, since it is large.
+/// The routing state of a node that routes requests for other nodes: its peer roster, outbound priority queue,
+/// exchanges and retry policies. Large, so it lives in a `StaticCell` on firmware.
+pub struct Routes {
     core: GatewayCore,
     round_trip: RoundTripWindow,
     interactive: Policy,
@@ -99,25 +94,10 @@ where
     discovery_request_id: RequestId,
 }
 
-pub struct Coordinator<L>
-where
-    L: Link,
-{
-    shared: Shared,
-    inner: Inner<L>,
-}
-
-#[derive(Clone, Copy)]
-pub struct Handle {
-    shared: &'static Shared,
-}
-
-pub struct Runner<L>
-where
-    L: Link + 'static,
-{
-    shared: &'static Shared,
-    inner: &'static mut Inner<L>,
+/// The radio of a routing node.
+pub(super) struct Radio<'a, L: Link> {
+    link: Transceiver<L>,
+    state: &'a mut Routes,
 }
 
 struct BroadcastReply {
@@ -143,100 +123,118 @@ impl PeerCursor {
     }
 }
 
-impl<L> Coordinator<L>
-where
-    L: Link,
-{
+impl Routes {
     #[must_use]
-    pub const fn new(link: L) -> Self {
+    pub const fn new() -> Self {
         Self {
-            shared: Shared { requests: Channel::new() },
-            inner: Inner {
-                link: Transceiver::new(link),
-                core: GatewayCore::new(MAINTENANCE_INTERVAL_MS),
-                round_trip: RoundTripWindow::new(),
-                interactive: INTERACTIVE,
-                background: BACKGROUND,
-                discovery_request_id: RequestId(1),
-            },
+            core: GatewayCore::new(MAINTENANCE_INTERVAL_MS),
+            round_trip: RoundTripWindow::new(),
+            interactive: INTERACTIVE,
+            background: BACKGROUND,
+            discovery_request_id: RequestId(1),
         }
     }
+}
 
-    pub fn split(&'static mut self) -> (Runner<L>, Handle) {
-        let shared: &'static Shared = &self.shared;
-        let inner: &'static mut Inner<L> = &mut self.inner;
-        (Runner { shared, inner }, Handle { shared })
+impl Default for Routes {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-impl Handle {
-    pub fn try_forward(&self, request: RequestEnvelope) -> Result<(), ForwardQueueFull> {
-        self.shared.requests.try_send(request).map_err(|_| ForwardQueueFull)
+/// Answers requests addressed to this node, for a node that routes nothing.
+pub(super) async fn respond<L: Link, R: Node + 'static>(link: L, ports: Ports<'_, R>) -> ! {
+    let mut link = Transceiver::new(link);
+    loop {
+        match link.receive_frame_timeout(RECEIVE_SLICE).await {
+            Ok(frame) => serve(&mut link, ports, frame).await,
+            Err(LinkError::Timeout) => {}
+            Err(_) => {
+                warn!("radio receive failed");
+                Timer::after_millis(100).await;
+            }
+        }
     }
 }
 
-impl<L> Runner<L>
-where
-    L: Link + 'static,
-{
-    pub async fn run<R: Node + 'static>(mut self, node: NodeHandle<R>) -> ! {
+impl<'a, L: Link> Radio<'a, L> {
+    pub(super) fn new(link: L, state: &'a mut Routes) -> Self {
+        Self { link: Transceiver::new(link), state }
+    }
+
+    pub(super) async fn run<R: Node + 'static>(
+        mut self, ports: Ports<'_, R>, routed: &Channel<CriticalSectionRawMutex, RequestEnvelope, MAX_QUEUED_REQUESTS>,
+    ) -> ! {
+        let node = ports.node;
         let gateway = node_info::<R>(node.node_id());
         let gateway_session = node.session_id();
         loop {
-            while let Ok(request) = self.shared.requests.try_receive() {
-                self.accept_host_request(&gateway, node, request).await;
+            while let Ok(request) = routed.try_receive() {
+                self.accept_host_request(&gateway, ports, request).await;
             }
-
+            // The link says when it may next send; until then this node only listens.
+            let ready_in = self.link.ready_in();
             let now_ms = Instant::now().as_millis();
-            if let Some(scheduled) = self.inner.core.take_next(now_ms) {
-                self.service_scheduled(&gateway, gateway_session, node, scheduled).await;
+            if ready_in == Duration::from_ticks(0) && self.schedule(&gateway, gateway_session, ports, now_ms).await {
                 continue;
             }
-
-            if let Some(due) = self.inner.core.due_maintenance(now_ms) {
-                let priority = if self.inner.core.invocations().has_active(due) { Priority::INVOCATION } else { Priority::MAINTENANCE };
-                let _ = self.inner.core.enqueue(ScheduledRequest::new(
-                    due,
-                    maintenance_request(&self.inner.core, due, now_ms),
-                    priority,
-                    now_ms,
-                    now_ms,
-                ));
-                continue;
-            }
-
-            // Reached only with an empty ready queue and no maintenance due,
-            // so a broadcast sweep never displaces host or maintenance work;
-            // the cadence itself is the core's registry-driven policy.
-            if self.inner.core.due_discovery(now_ms) {
-                let _ = self.inner.core.enqueue(ScheduledRequest::new(
-                    NodeId::BROADCAST,
-                    Request::Node(wire_node::Request::Describe(wire_node::Describe)),
-                    Priority::DISCOVERY,
-                    now_ms,
-                    now_ms,
-                ));
-                self.inner.core.defer_discovery(now_ms);
-                continue;
-            }
-
-            let mut wake_ms = self.inner.core.next_discovery_deadline();
-            if let Some(deadline) = self.inner.core.next_maintenance_deadline() {
+            let mut wake_ms = self.state.core.next_discovery_deadline();
+            if let Some(deadline) = self.state.core.next_maintenance_deadline() {
                 wake_ms = wake_ms.min(deadline);
             }
-            if let Some(deadline) = self.inner.core.next_request_deadline() {
+            if let Some(deadline) = self.state.core.next_request_deadline() {
                 wake_ms = wake_ms.min(deadline);
             }
-            match select(self.shared.requests.receive(), Timer::at(Instant::from_millis(wake_ms))).await {
-                Either::First(request) => {
-                    self.accept_host_request(&gateway, node, request).await;
+            let until_wake = Instant::from_millis(wake_ms).saturating_duration_since(Instant::now());
+            // Short slices keep routed requests from waiting long for the radio.
+            let slice = ROUTING_RECEIVE_SLICE.min(until_wake.max(ready_in)).max(Duration::from_millis(1));
+            match self.link.receive_frame_timeout(slice).await {
+                Ok(frame) => serve(&mut self.link, ports, frame).await,
+                Err(LinkError::Timeout) => {}
+                Err(_) => {
+                    warn!("radio receive failed");
+                    Timer::after_millis(100).await;
                 }
-                Either::Second(()) => {}
             }
         }
     }
 
-    async fn accept_host_request<R: Node + 'static>(&mut self, gateway: &NodeInfo, node: NodeHandle<R>, envelope: RequestEnvelope) {
+    /// Runs the next due piece of routing work; `false` when nothing is due.
+    async fn schedule<R: Node + 'static>(
+        &mut self, gateway: &NodeInfo, gateway_session: SessionId, ports: Ports<'_, R>, now_ms: u64,
+    ) -> bool {
+        if let Some(scheduled) = self.state.core.take_next(now_ms) {
+            self.service_scheduled(gateway, gateway_session, ports, scheduled).await;
+            return true;
+        }
+        if let Some(due) = self.state.core.due_maintenance(now_ms) {
+            let priority = if self.state.core.invocations().has_active(due) { Priority::INVOCATION } else { Priority::MAINTENANCE };
+            let _ = self.state.core.enqueue(ScheduledRequest::new(
+                due,
+                maintenance_request(&self.state.core, due, now_ms),
+                priority,
+                now_ms,
+                now_ms,
+            ));
+            return true;
+        }
+        // Reached only with an empty ready queue and no maintenance due, so a broadcast sweep never displaces host or
+        // maintenance work; the cadence itself is the core's registry-driven policy.
+        if self.state.core.due_discovery(now_ms) {
+            let _ = self.state.core.enqueue(ScheduledRequest::new(
+                NodeId::BROADCAST,
+                Request::Node(wire_node::Request::Describe(wire_node::Describe)),
+                Priority::DISCOVERY,
+                now_ms,
+                now_ms,
+            ));
+            self.state.core.defer_discovery(now_ms);
+            return true;
+        }
+        false
+    }
+
+    async fn accept_host_request<R: Node + 'static>(&mut self, gateway: &NodeInfo, ports: Ports<'_, R>, envelope: RequestEnvelope) {
         let reply = envelope.request_id;
         // Node paging is gateway semantics beyond forwarding: answer it from
         // the authoritative registry without a radio turn. Roster entries
@@ -245,24 +243,24 @@ where
         if let Request::Gateway(gateway::Request::Nodes(query)) = &envelope.request {
             let summary = node_summary::<R>(gateway.id);
             let now_ms = Instant::now().as_millis();
-            let page = self.inner.core.nodes(query.after, &summary, now_ms);
-            respond(node, reply, gateway::Response::Nodes(page).into()).await;
+            let page = self.state.core.nodes(query.after, &summary, now_ms);
+            ports.reply(reply, gateway::Response::Nodes(page).into()).await;
             return;
         }
         // Remote invocation status answered from the local projection when the
         // invocation is known; otherwise ask the node itself.
         if let Request::Node(wire_node::Request::InvocationStatus(query)) = &envelope.request
-            && let Some(snapshot) = self.inner.core.invocations().status(envelope.destination, query.invocation)
+            && let Some(snapshot) = self.state.core.invocations().status(envelope.destination, query.invocation)
             && snapshot.state.is_terminal()
             // An event reports a completion without its response; the node itself still has it.
             && (snapshot.state != InvocationState::Completed || snapshot.response.is_some())
         {
-            respond(node, reply, wire_node::Response::InvocationStatus(snapshot).into()).await;
+            ports.reply(reply, wire_node::Response::InvocationStatus(snapshot).into()).await;
             return;
         }
 
         let destination = envelope.destination;
-        let priority = if self.inner.core.contains(destination) {
+        let priority = if self.state.core.contains(destination) {
             match &envelope.request {
                 Request::Operation(call) => call.admission.priority,
                 _ => Priority::INTERACTIVE,
@@ -270,7 +268,7 @@ where
         } else if matches!(envelope.request, Request::Node(wire_node::Request::Describe(_))) {
             Priority::DISCOVERY
         } else {
-            respond(node, reply, Error::NotFound.into()).await;
+            ports.reply(reply, Error::NotFound.into()).await;
             return;
         };
         let now_ms = Instant::now().as_millis();
@@ -285,27 +283,27 @@ where
         // atomic pair). `observe_invocation_response`'s post-hoc override
         // remains as defense in depth for the gap between this check and
         // the exchange actually completing, when capacity can still move.
-        if self.inner.core.enqueue_checked(scheduled).is_err() {
-            respond(node, reply, Error::Busy.into()).await;
+        if self.state.core.enqueue_checked(scheduled).is_err() {
+            ports.reply(reply, Error::Busy.into()).await;
         }
     }
 
     async fn service_scheduled<R: Node + 'static>(
-        &mut self, gateway: &NodeInfo, gateway_session: SessionId, node: NodeHandle<R>, scheduled: ScheduledRequest,
+        &mut self, gateway: &NodeInfo, gateway_session: SessionId, ports: Ports<'_, R>, scheduled: ScheduledRequest,
     ) {
-        let diagnostics = node.diagnostics();
-        if !self.inner.core.contains(scheduled.node) {
-            self.service_discovery(gateway, gateway_session, node, &scheduled).await;
+        let diagnostics = ports.node.diagnostics();
+        if !self.state.core.contains(scheduled.node) {
+            self.service_discovery(gateway, gateway_session, ports, &scheduled).await;
             return;
         }
 
-        let allocated = self.inner.core.allocate_request_id(scheduled.node).ok();
-        let acknowledged = self.inner.core.acknowledgement(scheduled.node).ok();
+        let allocated = self.state.core.allocate_request_id(scheduled.node).ok();
+        let acknowledged = self.state.core.acknowledgement(scheduled.node).ok();
         let (Some(request_id), Some((session, event))) = (allocated, acknowledged) else {
             // The registry check above makes this unreachable; still answer,
             // because a dropped reply strands the chassis forward entry.
             if let Some(reply) = scheduled.reply {
-                respond(node, reply, unreachable_error(true).into()).await;
+                ports.reply(reply, unreachable_error(true).into()).await;
             }
             return;
         };
@@ -316,51 +314,51 @@ where
             destination: scheduled.node,
             request_id,
         };
-        let policy = if scheduled.priority >= Priority::MAINTENANCE { self.inner.background } else { self.inner.interactive };
+        let policy = if scheduled.priority >= Priority::MAINTENANCE { self.state.background } else { self.state.interactive };
         let exchange = self.exchange(route, scheduled.request.clone(), &mut cursor, policy, diagnostics).await;
         let now_ms = Instant::now().as_millis();
-        let _ = self.inner.core.mark_served(scheduled.node);
+        let _ = self.state.core.mark_served(scheduled.node);
         let Some(exchange) = exchange else {
-            if self.inner.core.observe_failure(scheduled.node, now_ms) == Ok(FailureOutcome::Evicted) {
+            if self.state.core.observe_failure(scheduled.node, now_ms) == Ok(FailureOutcome::Evicted) {
                 diagnostics.record(JournalEvent::NodeEvicted { node: scheduled.node });
             }
             self.schedule_invocation_collection(scheduled.node, now_ms);
             if let Some(reply) = scheduled.reply {
-                respond(node, reply, unreachable_error(true).into()).await;
+                ports.reply(reply, unreachable_error(true).into()).await;
             }
             return;
         };
-        let _ = self.inner.core.observe_cursor(scheduled.node, cursor.session, cursor.event, now_ms);
+        let _ = self.state.core.observe_cursor(scheduled.node, cursor.session, cursor.event, now_ms);
         let override_response =
-            observe_invocation_response(&mut self.inner.core, scheduled.node, &scheduled.request, &exchange.response, now_ms, diagnostics);
+            observe_invocation_response(&mut self.state.core, scheduled.node, &scheduled.request, &exchange.response, now_ms, diagnostics);
         self.schedule_invocation_collection(scheduled.node, now_ms);
-        self.push_nearby(node, scheduled.node).await;
-        if let Some(stats) = self.inner.round_trip.stats() {
-            node.observe_round_trip(stats).await;
+        self.push_nearby(ports, scheduled.node).await;
+        if let Some(stats) = self.state.round_trip.stats() {
+            ports.node.observe(LinkEvent::RoundTrip(stats)).await;
         }
         if let Some(reply) = scheduled.reply {
-            respond(node, reply, override_response.unwrap_or(exchange.response)).await;
+            ports.reply(reply, override_response.unwrap_or(exchange.response)).await;
         }
     }
 
     async fn service_discovery<R: Node + 'static>(
-        &mut self, gateway: &NodeInfo, gateway_session: SessionId, node: NodeHandle<R>, scheduled: &ScheduledRequest,
+        &mut self, gateway: &NodeInfo, gateway_session: SessionId, ports: Ports<'_, R>, scheduled: &ScheduledRequest,
     ) {
         if scheduled.node == NodeId::BROADCAST {
-            self.service_broadcast_discovery(gateway, gateway_session, node).await;
+            self.service_broadcast_discovery(gateway, gateway_session, ports).await;
             return;
         }
-        let diagnostics = node.diagnostics();
+        let diagnostics = ports.node.diagnostics();
         let reply = scheduled.reply;
-        let request_id = self.inner.discovery_request_id;
-        let policy = if reply.is_some() { self.inner.interactive } else { self.inner.background };
+        let request_id = self.state.discovery_request_id;
+        let policy = if reply.is_some() { self.state.interactive } else { self.state.background };
         let discovered = self.discover(gateway.id, gateway_session, scheduled.node, request_id, policy, diagnostics).await;
-        advance(&mut self.inner.discovery_request_id);
+        advance(&mut self.state.discovery_request_id);
         let response = if let Some((description, cursor)) = discovered {
             let discovered_node = description.info.id;
             let now_ms = Instant::now().as_millis();
-            if self.inner.core.absorb_discovery(description.clone(), cursor.session, cursor.event, request_id, now_ms).is_ok() {
-                self.push_nearby(node, discovered_node).await;
+            if self.state.core.absorb_discovery(description.clone(), cursor.session, cursor.event, request_id, now_ms).is_ok() {
+                self.push_nearby(ports, discovered_node).await;
                 wire_node::Response::Description(description).into()
             } else {
                 Error::Busy.into()
@@ -369,7 +367,7 @@ where
             unreachable_error(false).into()
         };
         if let Some(reply) = reply {
-            respond(node, reply, response).await;
+            ports.reply(reply, response).await;
         }
     }
 
@@ -390,11 +388,11 @@ where
     }
 
     async fn service_broadcast_discovery<R: Node + 'static>(
-        &mut self, gateway: &NodeInfo, gateway_session: SessionId, node: NodeHandle<R>,
+        &mut self, gateway: &NodeInfo, gateway_session: SessionId, ports: Ports<'_, R>,
     ) {
-        let diagnostics = node.diagnostics();
-        let request_id = self.inner.discovery_request_id;
-        advance(&mut self.inner.discovery_request_id);
+        let diagnostics = ports.node.diagnostics();
+        let request_id = self.state.discovery_request_id;
+        advance(&mut self.state.discovery_request_id);
         let packet = Envelope {
             version: PROTOCOL_VERSION,
             source: gateway.id,
@@ -407,10 +405,10 @@ where
                 acknowledged_event: EventId(0),
             },
         };
-        if self.inner.link.send(&packet).await.is_err() {
+        if self.link.send(&packet).await.is_err() {
             return;
         }
-        let timing = self.inner.link.last_send_timing();
+        let timing = self.link.last_send_timing();
         diagnostics.record(JournalEvent::MeshTransmit {
             peer: NodeId::BROADCAST,
             request_id,
@@ -425,7 +423,7 @@ where
             if remaining == Duration::MIN {
                 return;
             }
-            let Ok(incoming) = self.inner.link.receive_timeout(remaining).await else {
+            let Ok(incoming) = self.link.receive_timeout(remaining).await else {
                 return;
             };
             if incoming.destination != gateway.id
@@ -443,7 +441,7 @@ where
             };
             let now_ms = Instant::now().as_millis();
             if absorb_broadcast_response(
-                &mut self.inner.core,
+                &mut self.state.core,
                 BroadcastReply {
                     source: incoming.source,
                     source_session: incoming.session,
@@ -456,7 +454,7 @@ where
             )
             .is_ok()
             {
-                self.push_nearby(node, incoming.source).await;
+                self.push_nearby(ports, incoming.source).await;
             }
         }
     }
@@ -470,7 +468,7 @@ where
     async fn exchange_from(
         &mut self, route: ExchangeRoute, request: Request, cursor: &mut PeerCursor, policy: Policy, diagnostics: &Diagnostics,
     ) -> Option<(NodeId, Exchange)> {
-        let inner = &mut *self.inner;
+        let inner = &mut *self;
         let started = Instant::now();
         let packet = Envelope {
             version: PROTOCOL_VERSION,
@@ -531,8 +529,16 @@ where
                         request_id: route.request_id,
                         duration_ms: u32::try_from(duration_ms).unwrap_or(u32::MAX),
                     });
-                    inner.round_trip.record(u32::try_from(duration_ms).unwrap_or(u32::MAX));
-                    observe_event(&mut inner.core, cursor, incoming.source, incoming.session, incoming.request_id, event, diagnostics);
+                    inner.state.round_trip.record(u32::try_from(duration_ms).unwrap_or(u32::MAX));
+                    observe_event(
+                        &mut inner.state.core,
+                        cursor,
+                        incoming.source,
+                        incoming.session,
+                        incoming.request_id,
+                        event,
+                        diagnostics,
+                    );
                     return Some((incoming.source, Exchange { response }));
                 }
             }
@@ -541,21 +547,23 @@ where
     }
 
     fn schedule_invocation_collection(&mut self, node: NodeId, now_ms: u64) {
-        if self.inner.core.invocations().has_active(node) {
-            let _ = self.inner.core.bring_maintenance_forward(node, now_ms.saturating_add(INVOCATION_EVENT_POLL_INTERVAL_MS));
+        if self.state.core.invocations().has_active(node) {
+            let _ = self.state.core.bring_maintenance_forward(node, now_ms.saturating_add(INVOCATION_EVENT_POLL_INTERVAL_MS));
         }
     }
 
-    async fn push_nearby<R: Node + 'static>(&self, node: NodeHandle<R>, id: NodeId) {
-        let Some(record) = self.inner.core.node(id) else {
+    async fn push_nearby<R: Node + 'static>(&self, ports: Ports<'_, R>, id: NodeId) {
+        let Some(record) = self.state.core.node(id) else {
             return;
         };
-        node.observe_nearby(peers::Record {
-            id,
-            label: record.description.info.identifier.as_str().try_into().expect("node identifiers fit node labels"),
-            last_seen_ms: record.last_seen_ms,
-        })
-        .await;
+        ports
+            .node
+            .observe(LinkEvent::Nearby(peers::Record {
+                id,
+                label: record.description.info.identifier.as_str().try_into().expect("node identifiers fit node labels"),
+                last_seen_ms: record.last_seen_ms,
+            }))
+            .await;
     }
 }
 
@@ -563,13 +571,88 @@ where
 
 /* === Private Functions === */
 
-async fn respond<R: Node + 'static>(node: NodeHandle<R>, request_id: RequestId, response: Response) {
-    node.remote_response(ResponseEnvelope {
-        version: PROTOCOL_VERSION,
-        request_id,
-        response,
-    })
-    .await;
+/// Answers one frame heard on the radio: a request for this node, or one it cannot serve.
+async fn serve<L: Link, R: Node + 'static>(link: &mut Transceiver<L>, ports: Ports<'_, R>, frame: Frame) {
+    let node = ports.node;
+    let node_id = node.node_id();
+    let session_id = node.session_id();
+    match frame {
+        Frame::Rejected { header, error } => {
+            // The Frozen Header Names The Sender And Request, So A Request This Firmware Cannot Serve
+            // (Another Wire Version Or An Unknown Command) Still Gets A Clean Answer.
+            if !header.source.is_device() || header.destination != node_id {
+                return;
+            }
+            let outgoing = Envelope {
+                version: PROTOCOL_VERSION,
+                source: node_id,
+                session: session_id,
+                destination: header.source,
+                request_id: header.request_id,
+                message: Message::Response { response: error.into(), event: None },
+            };
+            if link.send(&outgoing).await.is_err() {
+                warn!("radio rejection failed");
+            }
+        }
+        Frame::Envelope(incoming) => {
+            let Message::Request {
+                request,
+                acknowledged_session,
+                acknowledged_event,
+            } = incoming.message
+            else {
+                return;
+            };
+            // A node answers a broadcast Describe unconditionally; the asking gateway's collection window absorbs
+            // a reply from a node it already knows.
+            let broadcast = incoming.destination == NodeId::BROADCAST && matches!(request, Request::Node(wire_node::Request::Describe(_)));
+            if !incoming.source.is_device() || (incoming.destination != node_id && !broadcast) {
+                return;
+            }
+            if broadcast {
+                // Every node hears the same broadcast at the same instant; wait a decorrelated slot before
+                // answering so a batch powered together doesn't transmit its replies on top of each other.
+                Timer::after(broadcast_reply_delay(node_id, session_id, incoming.request_id)).await;
+            }
+            node.submit(Submission {
+                origin: Origin::Lora {
+                    peer: incoming.source,
+                    session: incoming.session,
+                    acknowledged_session,
+                    acknowledged_event,
+                    broadcast,
+                },
+                version: incoming.version,
+                request_id: incoming.request_id,
+                destination: incoming.destination,
+                request,
+            })
+            .await;
+            // The runtime answers radio requests one at a time, in order.
+            let reply = ports.replies.receive().await;
+            let mut outgoing = Envelope {
+                version: PROTOCOL_VERSION,
+                source: node_id,
+                session: session_id,
+                destination: incoming.source,
+                request_id: reply.request_id,
+                message: Message::Response {
+                    response: reply.response,
+                    event: reply.event,
+                },
+            };
+            shed_oversized_event(&mut outgoing);
+            if link.send(&outgoing).await.is_err() {
+                warn!("radio response failed");
+                return;
+            }
+            node.diagnostics().record(JournalEvent::MeshResponseSent {
+                peer: outgoing.destination,
+                request_id: outgoing.request_id,
+            });
+        }
+    }
 }
 
 const fn unreachable_error(registered: bool) -> Error {
@@ -612,7 +695,7 @@ fn observe_event(
 
 fn absorb_broadcast_response(
     core: &mut GatewayCore, reply: BroadcastReply, diagnostics: &Diagnostics, now_ms: u64,
-) -> Result<DiscoveryOutcome, self::core::Error> {
+) -> Result<DiscoveryOutcome, routes::Error> {
     let BroadcastReply {
         source,
         source_session,
@@ -699,6 +782,26 @@ fn observe_invocation_event(core: &mut GatewayCore, node: NodeId, event: &Event,
     }
 }
 
+fn broadcast_reply_delay(node_id: NodeId, session_id: SessionId, request_id: RequestId) -> Duration {
+    let mut mixed = u64::from(node_id.0).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ u64::from(session_id.0).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ u64::from(request_id.0).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^= mixed >> 33;
+    mixed = mixed.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    mixed ^= mixed >> 33;
+    Duration::from_millis(mixed % (BROADCAST_REPLY_JITTER_MS + 1))
+}
+
+fn shed_oversized_event(outgoing: &mut Envelope) {
+    let mut probe = [0; mesh::MAX_PACKET_SIZE];
+    if mesh::encode(outgoing, &mut probe).is_ok() {
+        return;
+    }
+    if let Message::Response { event, .. } = &mut outgoing.message {
+        *event = None;
+    }
+}
+
 fn advance(request_id: &mut RequestId) {
     request_id.0 = request_id.0.wrapping_add(1).max(1);
 }
@@ -710,6 +813,7 @@ mod tests {
     use helios_mesh_protocol::node::{FIRMWARE_VERSION, InvocationId, InvocationSnapshot, LaneId};
 
     use super::*;
+    use crate::link::manager::MAX_TRACKED_INVOCATIONS;
     use crate::testing::motion_request;
     use helios_mesh_protocol::{motion, node::LaneSet};
 
@@ -988,5 +1092,173 @@ mod tests {
 
         assert_eq!(response, Some(Error::Busy.into()), "a host must never be handed an invocation id the saturated cache could not track");
         assert!(core.invocations().status(node, new_invocation).is_none(), "the untracked invocation must not appear in the cache at all");
+    }
+}
+
+#[cfg(test)]
+mod responder_tests {
+    use super::*;
+
+    #[test]
+    fn fitting_event_unchanged() {
+        let mut outgoing = envelope_with_event(helios_mesh_protocol::motion::Timing::default());
+        shed_oversized_event(&mut outgoing);
+        let Message::Response { event, .. } = &outgoing.message else {
+            unreachable!();
+        };
+        assert!(event.is_some());
+    }
+
+    #[test]
+    fn oversized_pair_response() {
+        let wide = helios_mesh_protocol::motion::Timing {
+            duration_ms: u32::MAX,
+            steps: u32::MAX,
+            delayed_steps: u32::MAX,
+            maximum_lateness_us: u32::MAX,
+            delayed_100_to_250_us: u32::MAX,
+            delayed_250_to_500_us: u32::MAX,
+            delayed_500_to_1000_us: u32::MAX,
+            delayed_over_1000_us: u32::MAX,
+            maximum_consecutive_delayed_steps: u32::MAX,
+            schedule_rebases: u32::MAX,
+            maximum_output_queue_us: u32::MAX,
+            maximum_i2c_update_us: u32::MAX,
+        };
+        let mut outgoing = envelope_with_event(wide);
+        let mut probe = [0; mesh::MAX_PACKET_SIZE];
+        assert!(mesh::encode(&outgoing, &mut probe).is_err());
+        shed_oversized_event(&mut outgoing);
+        let Message::Response { event, .. } = &outgoing.message else {
+            unreachable!();
+        };
+        assert!(event.is_none());
+        assert!(mesh::encode(&outgoing, &mut probe).is_ok());
+    }
+
+    fn envelope_with_event(timing: helios_mesh_protocol::motion::Timing) -> Envelope {
+        use helios_mesh_protocol::contract::{NodeEvent, OPERATION_BASE};
+        use helios_mesh_protocol::motion::{Event as MotionEvent, Target};
+        use helios_mesh_protocol::node::{AuxGpioMode, EventId, FIRMWARE_VERSION, InvocationId, LaneId, NodeInfo, NodeStatus, RequestId};
+        use helios_mesh_protocol::wire::{Event, EventPayload, Response};
+        let status = NodeStatus {
+            info: NodeInfo {
+                identifier: helios_mesh_protocol::nodes::node_identifier(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
+                id: NodeId(566_114),
+                firmware: FIRMWARE_VERSION,
+            },
+            auxiliary_gpio: [AuxGpioMode::HighImpedance; 4],
+            auxiliary_gpio_access: [helios_mesh_protocol::node::AuxGpioAccess::NotAllocated; 4],
+        };
+        Envelope {
+            version: PROTOCOL_VERSION,
+            source: NodeId(566_114),
+            session: SessionId(273),
+            destination: NodeId(273_282),
+            request_id: RequestId(63),
+            message: Message::Response {
+                response: Response::Node(wire_node::Response::Status(status)),
+                event: Some(Event {
+                    id: EventId(63),
+                    payload: EventPayload::Node(
+                        NodeEvent::new(
+                            OPERATION_BASE,
+                            &MotionEvent::PositionReached {
+                                lane: LaneId(2),
+                                invocation: InvocationId(63),
+                                requested: Target::Rotational { microdegrees: -45_000_000 },
+                                actual: Target::Rotational { microdegrees: -45_000_000 },
+                                timing,
+                            },
+                        )
+                        .unwrap(),
+                    ),
+                }),
+            },
+        }
+    }
+
+    #[test]
+    fn delay_stays_window() {
+        for node in [0_u32, 1, 42, 566_114, u32::MAX] {
+            for session in [1_u16, 2, 42, u16::MAX] {
+                for request in [0_u32, 1, 42, u32::MAX] {
+                    let delay = broadcast_reply_delay(NodeId(node), SessionId(session), RequestId(request));
+                    assert!(delay <= Duration::from_millis(BROADCAST_REPLY_JITTER_MS));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn delay_deterministic_sweep() {
+        let node = NodeId(566_114);
+        let session = SessionId(273);
+        let request = RequestId(9);
+        assert_eq!(broadcast_reply_delay(node, session, request), broadcast_reply_delay(node, session, request));
+    }
+
+    #[test]
+    fn different_nodes_window() {
+        let session = SessionId(42);
+        let request = RequestId(7);
+        let first = broadcast_reply_delay(NodeId(100_001), session, request);
+        let differs =
+            [100_002_u32, 100_003, 100_004, 100_005].into_iter().any(|id| broadcast_reply_delay(NodeId(id), session, request) != first);
+        assert!(differs, "sequential node ids all landed in the same slot");
+    }
+
+    #[test]
+    fn reboot_changes_node() {
+        let node = NodeId(100_001);
+        let request = RequestId(3);
+        let first = broadcast_reply_delay(node, SessionId(1), request);
+        let differs = (2_u16..=9).any(|session| broadcast_reply_delay(node, SessionId(session), request) != first);
+        assert!(differs, "every boot session landed in the same slot");
+    }
+
+    #[test]
+    fn colliding_boot_sweeps() {
+        // A small LoRa frame's airtime at SF7/BW250 is roughly 23-31ms (see
+        // `mesh::coordinator::core::DISCOVERY_COLLECTION_WINDOW_MS`'s doc
+        // comment, coordinator/core.rs:44-45); two replies land on top of
+        // each other on the shared half-duplex link when their slots fall
+        // within that span.
+        const AIRTIME_MS: u64 = 31;
+        // Bench-observed pairing from the live collision incident. Session
+        // ids start at 1 -- `SessionId::UNKNOWN` (0) is a reserved sidecar
+        // no real boot ever draws (see `session_id()` in the board crate,
+        // which loops until it draws a nonzero value).
+        let node_a = NodeId(566_114);
+        let node_b = NodeId(471_810);
+        let session_a = SessionId(1);
+
+        // `RequestId(0)` is bit-identical to the pre-fix, two-input scheme:
+        // XOR-ing in a zero-valued mix term changes nothing. So searching at
+        // a fixed `RequestId(0)` is searching for a collision under the old
+        // scheme -- the exact bench failure mode, where node id and session
+        // id are both frozen for the boot and nothing else ever changes the
+        // slot.
+        let old_scheme = |node: NodeId, session: SessionId| broadcast_reply_delay(node, session, RequestId(0)).as_millis();
+        let slot_a = old_scheme(node_a, session_a);
+        let session_b = (1..=u16::MAX)
+            .map(SessionId)
+            .find(|&session_b| slot_a.abs_diff(old_scheme(node_b, session_b)) <= AIRTIME_MS)
+            .expect("no colliding session id found for node_b across the u16 space");
+
+        // Under the old scheme this pairing would collide on every single
+        // sweep, forever, exactly as it did on the bench. With the fix,
+        // consecutive sweeps re-roll from the request id, so the pairing
+        // must not stay collided across every one of a handful of sweeps.
+        let collides_every_sweep = (0_u32..8).all(|request| {
+            let slot_a = broadcast_reply_delay(node_a, session_a, RequestId(request)).as_millis();
+            let slot_b = broadcast_reply_delay(node_b, session_b, RequestId(request)).as_millis();
+            slot_a.abs_diff(slot_b) <= AIRTIME_MS
+        });
+        assert!(
+            !collides_every_sweep,
+            "boot pairing (session_a {session_a:?}, session_b {session_b:?}) stayed collided \
+             across every sweep"
+        );
     }
 }

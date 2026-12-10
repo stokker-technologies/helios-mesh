@@ -215,10 +215,18 @@ The ID survives firmware updates without provisioning. The onboard NeoPixel
 uses slow blue breathing for ready, a brief dim cyan tick for protocol traffic,
 and three magenta pulses for identification.
 
-The proof-of-concept RFM95 link uses 869.525 MHz, spreading factor 7, 250 kHz
-bandwidth, coding rate 4/5, and 10 dBm output power. This configuration assumes
-operation in Liechtenstein; deployment elsewhere requires checking local
-spectrum rules. Attach suitable antennas before powering radio firmware.
+The RFM95 link defaults to the EU868 sub-band 869.40–869.65 MHz
+(`Band::EU868_869_4`, ERC/REC 70-03 Annex 1 band h1.6: 500 mW e.r.p., 10% duty
+cycle per hour), centered at 869.525 MHz with spreading factor 7, 250 kHz
+bandwidth, coding rate 4/5, and 10 dBm output power. `LoraConfig` selects
+another band or power; it is checked at compile time against the band's width
+and e.r.p. limit and the RFM95's continuous PA_BOOST maximum of 17 dBm (its
+20 dBm mode is rated for 1% duty cycle only). The duty cycle is a property of
+the band: `LoraLink` meters its own time on air with a token bucket (a short
+burst, then a steady rate that keeps any hour within the allowance) and waits
+before a transmission that would exceed it. Deployment outside Europe requires
+choosing a band that matches local spectrum rules. Attach suitable antennas
+before powering radio firmware.
 
 ## Firmware Packages And Flashing
 
@@ -464,7 +472,8 @@ runner; a node cannot replace the shared dispatcher by serving operations.
 4. Record transport activity and apply the lease: a write may take it, which runs
    `Node::initialize`, or take it over, which ends the old lease first.
 5. Resolve duplicate radio requests through the replay cache.
-6. Route by destination. Forward remote requests through the gateway coordinator.
+6. Answer `NotFound` for another node's request; a routing link manager sends
+   those over the radio before they reach the runtime.
 7. Answer shared entry points, or dispatch to the node's `Handle<O>` for the resolved operation.
 8. Persist any staged configuration before returning its response.
 9. Invoke `Node::after_response`, update diagnostics, and publish the correlated response.
@@ -492,13 +501,13 @@ Node operations, GPIO included, are served by the node. The runtime resolves an
 operation call's identifier through `Node::CATALOG`, checks its fingerprint
 check byte and admission, decodes the request, calls the node's `Handle<O>`,
 and encodes the response. An identifier the node does not serve answers
-`UnknownOperation`. Gateway brokerage requires a composed coordinator.
+`UnknownOperation`. Gateway brokerage requires a routing link manager.
 
 ### Origin Restrictions
 
 Gateway roster requests are direct-USB-only. Runtime and node operation
 requests can arrive over USB or radio as their operation rules allow. Version and origin refusals do not trust event
-acknowledgment claims. Transport origin is supplied by the reader/responder,
+acknowledgment claims. Transport origin is supplied by the link manager,
 not accepted from the caller's payload.
 
 ### Leases And Lifecycle
@@ -579,23 +588,34 @@ nothing.
 
 ### Core 0
 
-- The USB reader frames incoming requests; the independent writer sends correlated
-  responses with a timeout. A stalled host cannot stop node dispatch.
+- The link manager owns every link: the USB host link and, when the board has
+  one, the radio. It reads requests from both, hands the runtime only requests
+  addressed to this node (tagged with their origin link and caller), and
+  delivers every response and event the runtime hands back. These are the only
+  two paths between them, both one-way typed channels.
+- On a routing node (a gateway is just a node with more than one link and
+  routing turned on) the link manager also owns the routing state: the peer
+  roster, discovery, the outbound priority queue of requests for other nodes,
+  exchanges, retries, and remote invocation tracking. A USB request for another
+  node goes out over the radio and its answer comes straight back to USB.
+- Its USB writer sends correlated responses with a one-second timeout and drops
+  the oldest of eight queued responses while the host is not reading. A stalled
+  host cannot stop node dispatch. A missing radio leaves USB service available.
 - One node runner owns request ordering and the runtime's managers: the
-  operation manager (lease, replay cache, pending forwards), the event manager
-  (per-caller event queues, nearby peers), and configuration storage.
-- One radio owner runs a responder on leaf nodes or the coordinator on Gateway.
-  A missing radio leaves USB service available.
-- The USB reader reports a disconnect to the runner, which ends a USB-held lease.
+  operation manager (lease, replay cache), the event manager (per-caller event
+  queues, nearby peers), and configuration storage.
+- The link manager reports a USB disconnect to the runner, which ends a
+  USB-held lease.
 - Display residents run only after their declared wing boots successfully.
 - The runner's four workers run admitted calls; a call holds its lanes, and
   the node's own locks, through execution and cleanup.
 
 ```mermaid
 flowchart LR
-    USB[USB Reader] --> Runtime[Shared Runtime]
-    Radio[Radio Resident] <--> Runtime
-    Runtime --> Writer[USB Writer]
+    USB[USB Link] <--> Links[Link Manager]
+    Radio[LoRa Link] <--> Links
+    Links -- requests --> Runtime[Shared Runtime]
+    Runtime -- responses, events --> Links
     Runtime --> Queue[Invocation Queue]
     Queue --> WA[Worker: call on lane A]
     Queue --> WB[Worker: call on lane B]
@@ -639,17 +659,22 @@ starts.
 
 ### Adapters
 
-The runtime reaches hardware through two adapter traits, so the mesh and the
-runtime do not depend on a particular radio or flash part:
+The runtime reaches hardware through two adapter traits, so the link manager
+and the runtime do not depend on a particular radio or flash part:
 
-- `mesh::link::Link` carries frames. It declares `CAPABILITIES` (MTU, duplex,
-  broadcast, reliability, duty cycle) and implements `send` and
-  `receive(buffer, timeout)`. The mesh's `Transceiver` encodes envelopes,
-  applies the half-duplex turnaround, and listens again until its own
+- `link::Link` carries radio frames. It declares `CAPABILITIES` (MTU, duplex,
+  broadcast, reliability) and implements `send`, `receive(buffer, timeout)`,
+  and `ready_in(length)`. The adapter owns its medium's rules: airtime and
+  duty-cycle accounting, half-duplex turnaround, and any listen-before-talk or
+  backoff. `ready_in` tells the link manager how long until a frame may be
+  sent, so a routing node listens instead of scheduling while the medium is
+  closed. The `Transceiver` encodes envelopes and listens again until its own
   deadline when a link returns early. `LoraLink` drives the RFM95 through
-  `lora-phy`; `mesh::simulated::SimulatedLink` (feature `std`) is a scripted,
-  deterministic link for tests. `Coordinator<L>` and `Responder<L, N>` take any
-  link.
+  `lora-phy`; `link::simulated::SimulatedLink` (feature `std`) is a scripted,
+  deterministic link for tests. `link::usb::UsbLink` is the full-duplex,
+  reliable USB host link over any `FrameRead`/`FrameWrite` pair.
+  `LinkManager::new(usb, radio)` takes any radio link; `.routing(routes)` turns
+  on routing with a `&'static mut Routes`.
 - `node::storage::Storage` persists the configuration document with
   synchronous `load` and `store`; `FlashStorage` adapts NOR flash, keeping two
   checksummed, generation-numbered slots in the last two sectors.
@@ -756,11 +781,11 @@ else:
 
 **Stalled-USB-host wedge.** A host that opens a node's CDC port but never
 reads from it used to be able to wedge the node's dispatcher. Fixed: the
-USB writer resident (`transport::run_usb_writer`) holds a one-second write
+link manager's USB writer holds a one-second write
 timeout and drops the oldest queued response on stall rather than backing
 up, so a non-draining host can wedge its own view of the node but never the
-node's dispatcher, mesh service, or motion. See [Runtime Topology](#runtime-topology) for why the reader and writer are always
-two separate tasks.
+node's dispatcher, mesh service, or motion. See [Runtime Topology](#runtime-topology): the USB reader and writer are
+separate loops of the link manager, so a blocked write never stops reading.
 
 **Windows exclusive-open handle leak on implicit connect.** Probing every
 attached port to find the sole Helios Mesh device used to leave every _losing_
@@ -787,7 +812,7 @@ colliding on every sweep for a boot's lifetime.
 
 A 10-minute hardware soak (`rotator_sweep.py --angle 10 --dwell 0.2`,
 continuously reversing both axes) is the mandatory validation for any
-change touching mesh or coordinator behavior before it lands. Code review
+change touching mesh or routing behavior before it lands. Code review
 and unit tests catch a real class of defects; they have not caught every
 mesh timing defect this project has hit on real hardware, including the
 broadcast-collision signature above, which was invisible to every test that

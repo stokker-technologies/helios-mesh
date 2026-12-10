@@ -30,7 +30,7 @@ use static_cell::StaticCell;
 use crate::{maintenance::BootloaderTouch, restart::Requests};
 use helios_mesh_core::{
     identity,
-    transport::{FrameRead, FrameWrite},
+    link::usb::{FrameRead, FrameWrite},
 };
 use helios_mesh_protocol::{
     node::NodeId,

@@ -16,14 +16,13 @@
 /* === Imports === */
 
 // Standard Library Imports
-use core::future::Future;
 use std::{boxed::Box, cell::RefCell, collections::VecDeque, rc::Rc, vec, vec::Vec};
 
 // Third Party Imports
 use embassy_time::{Duration, Instant, Timer};
 
 // Local Imports
-use super::link::{Link, LinkCapabilities, LinkError};
+use super::{Link, LinkCapabilities, LinkError, turnaround};
 use helios_mesh_protocol::wire::mesh::{self, Envelope, MAX_PACKET_SIZE};
 
 /* === Constants === */
@@ -112,17 +111,18 @@ impl Link for SimulatedLink {
         full_duplex: false,
         broadcast: true,
         reliable: false,
-        duty_cycle_permille: 1_000,
     };
 
-    fn send(&mut self, frame: &[u8]) -> impl Future<Output = Result<(), LinkError>> {
-        core::future::ready(mesh::decode(frame).map_err(|_| LinkError::Failed).map(|packet| {
+    async fn send(&mut self, frame: &[u8]) -> Result<(), LinkError> {
+        // Half duplex, like the radio it stands in for.
+        turnaround().await;
+        mesh::decode(frame).map_err(|_| LinkError::Failed).map(|packet| {
             let mut air = self.air.borrow_mut();
             air.sent.push((Instant::now(), packet.clone()));
             let Air { script, arrivals, .. } = &mut *air;
             script(&packet, arrivals);
             arrivals.make_contiguous().sort_by_key(|arrival| arrival.at);
-        }))
+        })
     }
 
     async fn receive(&mut self, buffer: &mut [u8], timeout: Duration) -> Result<usize, LinkError> {

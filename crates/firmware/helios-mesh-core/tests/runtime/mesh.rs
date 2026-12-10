@@ -37,13 +37,14 @@ use embassy_time::{Duration, Instant, MockDriver, Timer};
 use helios_mesh_core::{
     boot::BootReport,
     identity::Identity,
-    mesh::{
-        Coordinator,
-        retry::INTERACTIVE,
+    link::{
+        LinkManager,
+        manager::{Routes, retry::INTERACTIVE},
         simulated::{Air, Arrival, SimulatedLink},
+        usb::{self, UsbLink, pipe::Host},
     },
     node::{
-        Node, Origin, Runtime, RuntimeHandle as Handle, Submission,
+        Node, Runtime,
         lease::{Admission as LeaseAdmission, Lease},
         services::replay::{Cache, Lookup},
         storage::{Document, Storage},
@@ -58,7 +59,7 @@ use helios_mesh_protocol::{
     node::{self, AuxGpioAccess, AuxGpioMode, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, RequestId, SessionId},
     nodes,
     wire::{
-        PROTOCOL_VERSION, Request, Response,
+        PROTOCOL_VERSION, Request, RequestEnvelope, Response,
         mesh::{Envelope, Message},
     },
 };
@@ -267,32 +268,34 @@ fn is_gpio_write(request: &Request) -> bool {
     matches!(request, Request::Operation(call) if call.operation == GPIO_CONFIGURE)
 }
 
-async fn usb(node: Handle<Gateway>, id: u32, destination: NodeId, request: Request) -> Response {
-    node.submit(Submission {
-        origin: Origin::Usb,
+fn usb_request(host: &Host, id: u32, destination: NodeId, request: Request) {
+    host.request(&RequestEnvelope {
         version: PROTOCOL_VERSION,
         request_id: RequestId(id),
         destination,
         request,
-    })
-    .await;
-    let reply = node.next_usb_response().await;
+    });
+}
+
+async fn usb(host: &Host, id: u32, destination: NodeId, request: Request) -> Response {
+    usb_request(host, id, destination, request);
+    let reply = host.response().await;
     assert_eq!(reply.request_id, RequestId(id));
     reply.response
 }
 
-fn gateway(link: SimulatedLink) -> (impl Future<Output = ()>, Handle<Gateway>) {
-    let coordinator = Box::leak(Box::new(Coordinator::new(link)));
-    let (radio, handle) = coordinator.split();
-    let runtime =
-        Runtime::compose(Identity { node: GATEWAY, session: SESSION }, NoStorage, Board, BootReport::default(), Gateway).forward_to(handle);
+/// A gateway: the runtime, and a routing link manager over a USB pipe and the simulated radio.
+fn gateway(link: SimulatedLink) -> (impl Future<Output = ()>, Host) {
+    let runtime = Runtime::compose(Identity { node: GATEWAY, session: SESSION }, NoStorage, Board, BootReport::default(), Gateway);
     let (node, handle) = Box::leak(Box::new(runtime)).split();
+    let (host, reader, writer) = usb::pipe();
+    let links = Box::leak(Box::new(LinkManager::new(UsbLink::new(reader, writer), Some(link)).routing(Box::leak(Box::new(Routes::new())))));
     (
         async move {
-            join(node.run(), radio.run(handle)).await;
+            join(node.run(), links.run(handle)).await;
             unreachable!()
         },
-        handle,
+        host,
     )
 }
 
@@ -318,12 +321,12 @@ fn exchange_survives_corruption() {
             }
         }),
     }));
-    let (background, handle) = gateway(SimulatedLink::new(air));
+    let (background, host) = gateway(SimulatedLink::new(air));
     drive(async {
         let workflow = async {
             Timer::after(Duration::from_millis(660)).await;
             for id in [NodeId(100_001), NodeId(100_002), NodeId(100_003)] {
-                let response = usb(handle, 1, id, node::Describe.into()).await;
+                let response = usb(&host, 1, id, node::Describe.into()).await;
                 assert!(matches!(response, Response::Node(node::Response::Description(description)) if description.info.id == id));
             }
         };
@@ -348,26 +351,18 @@ fn mesh_backpressure() {
             }
         }),
     }));
-    let (background, handle) = gateway(SimulatedLink::new(air));
+    let (background, host) = gateway(SimulatedLink::new(air));
     drive(async {
         let workflow = async {
             Timer::after(Duration::from_millis(660)).await;
-            // The Firmware Has Eight Shared Forward Slots, With No Per-Node Credits.
+            // Routed requests queue in the link manager's priority queue, with no per-node credits.
             for index in 0..9 {
-                handle
-                    .submit(Submission {
-                        origin: Origin::Usb,
-                        version: PROTOCOL_VERSION,
-                        request_id: RequestId(100 + index),
-                        destination: NodeId(100_001 + index % 3),
-                        request: node::Describe.into(),
-                    })
-                    .await;
+                usb_request(&host, 100 + index, NodeId(100_001 + index % 3), node::Describe.into());
             }
             let mut completed = Vec::new();
             let mut busy = Vec::new();
             for _ in 0..9 {
-                let response = handle.next_usb_response().await;
+                let response = host.response().await;
                 match response.response {
                     Response::Error(Error::Busy) => busy.push(response.request_id),
                     Response::Node(node::Response::Description(description)) => {
@@ -378,9 +373,9 @@ fn mesh_backpressure() {
                 }
             }
             completed.sort_by_key(|id| id.0);
-            assert_eq!(completed, (100..108).map(RequestId).collect::<Vec<_>>());
-            assert_eq!(busy, [RequestId(108)]);
-            let response = usb(handle, 109, NodeId(100_003), node::Describe.into()).await;
+            assert_eq!(completed, (100..109).map(RequestId).collect::<Vec<_>>());
+            assert!(busy.is_empty(), "{busy:?}");
+            let response = usb(&host, 109, NodeId(100_003), node::Describe.into()).await;
             assert!(matches!(response, Response::Node(node::Response::Description(description)) if description.info.id == NodeId(100_003)));
         };
         assert!(matches!(select(background, workflow).await, Either::Second(())));
@@ -411,14 +406,14 @@ fn mesh_scales() {
             }),
         }));
         let link = SimulatedLink::new(air.clone());
-        let (background, handle) = gateway(link);
+        let (background, host) = gateway(link);
         drive(async {
             let workflow = async {
                 Timer::after(Duration::from_millis(660)).await;
                 let mut after = None;
                 let mut ids = Vec::new();
                 loop {
-                    let Response::Gateway(gateway::Response::Nodes(page)) = usb(handle, 1, GATEWAY, gateway::Nodes { after }.into()).await
+                    let Response::Gateway(gateway::Response::Nodes(page)) = usb(&host, 1, GATEWAY, gateway::Nodes { after }.into()).await
                     else {
                         panic!("roster failed")
                     };
@@ -430,13 +425,13 @@ fn mesh_scales() {
                 }
                 assert_eq!(ids, (0..=leaf_count).map(|id| NodeId(100_000 + id)).collect::<Vec<_>>());
                 for id in ids.into_iter().filter(|id| *id != GATEWAY) {
-                    let response = usb(handle, 2, id, node::Describe.into()).await;
+                    let response = usb(&host, 2, id, node::Describe.into()).await;
                     assert!(
                         matches!(&response, Response::Node(node::Response::Description(description)) if description.info.id == id),
                         "node {id:?}: {response:?}; air={:?}",
                         air.borrow().sent
                     );
-                    let response = usb(handle, 3, id, gpio_write()).await;
+                    let response = usb(&host, 3, id, gpio_write()).await;
                     assert!(matches!(response, Response::Operation(_)), "{response:?}");
                 }
             };
@@ -474,14 +469,14 @@ fn discovery_survives_corruption() {
                 }
             }),
         }));
-        let (background, handle) = gateway(SimulatedLink::new(air));
+        let (background, host) = gateway(SimulatedLink::new(air));
         drive(async {
             let workflow = async {
                 Timer::after(Duration::from_millis(660)).await;
                 let mut after = None;
                 let mut count = 0;
                 loop {
-                    let Response::Gateway(gateway::Response::Nodes(page)) = usb(handle, 1, GATEWAY, gateway::Nodes { after }.into()).await
+                    let Response::Gateway(gateway::Response::Nodes(page)) = usb(&host, 1, GATEWAY, gateway::Nodes { after }.into()).await
                     else {
                         panic!("roster failed")
                     };
@@ -525,11 +520,11 @@ fn exchange_deadline_authoritative() {
         }),
     }));
     let observed = air.clone();
-    let (background, handle) = gateway(SimulatedLink::new(air));
+    let (background, host) = gateway(SimulatedLink::new(air));
     drive(async {
         let workflow = async {
             Timer::after(Duration::from_millis(660)).await;
-            assert_eq!(usb(handle, 5, NodeId(100_001), node::Describe.into()).await, Error::Unavailable.into());
+            assert_eq!(usb(&host, 5, NodeId(100_001), node::Describe.into()).await, Error::Unavailable.into());
             let requests = observed
                 .borrow()
                 .sent
@@ -567,12 +562,12 @@ fn gateway_forwards_node_operations() {
         }),
     }));
     let observed = air.clone();
-    let (background, handle) = gateway(SimulatedLink::new(air));
+    let (background, host) = gateway(SimulatedLink::new(air));
     drive(async {
         let workflow = async {
             Timer::after(Duration::from_millis(660)).await;
             // The gateway serves no such operation, yet forwards it byte for byte and tracks what it started.
-            let response = usb(handle, 7, NodeId(100_001), relay_toggle()).await;
+            let response = usb(&host, 7, NodeId(100_001), relay_toggle()).await;
             assert_eq!(
                 response,
                 Response::from(node::InvocationSnapshot::active(node::InvocationId(42), RELAY_TOGGLE, node::LaneSet::one(node::LaneId(3))))
@@ -582,8 +577,77 @@ fn gateway_forwards_node_operations() {
                 Message::Request { request, .. } if *request == relay_toggle()
             )));
             // An operation addressed to the gateway itself names nothing in its catalog.
-            assert_eq!(usb(handle, 8, GATEWAY, relay_toggle()).await, Error::UnknownOperation.into());
+            assert_eq!(usb(&host, 8, GATEWAY, relay_toggle()).await, Error::UnknownOperation.into());
         };
         assert!(matches!(select(background, workflow).await, Either::Second(())));
     });
+}
+
+/// A request a peer sends to `destination` on the air, `delay_ms` from now.
+fn incoming_describe(destination: NodeId, request_id: u32, delay_ms: u64) -> Arrival {
+    Arrival::packet(
+        delay_ms,
+        &Envelope {
+            version: PROTOCOL_VERSION,
+            source: NodeId(100_077),
+            session: SessionId(3),
+            destination,
+            request_id: RequestId(request_id),
+            message: Message::Request {
+                request: node::Describe.into(),
+                acknowledged_session: SessionId::UNKNOWN,
+                acknowledged_event: node::EventId(0),
+            },
+        },
+    )
+}
+
+fn answered(air: &RefCell<Air>, request_id: u32) -> Option<NodeDescription> {
+    air.borrow().sent.iter().find_map(|(_, envelope)| match &envelope.message {
+        Message::Response {
+            response: Response::Node(node::Response::Description(description)),
+            ..
+        } if envelope.request_id == RequestId(request_id) && envelope.destination == NodeId(100_077) => Some(description.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn node_answers_radio_requests() {
+    // A node without routing only answers what is addressed to it.
+    const NODE: NodeId = NodeId(100_050);
+    let _clock = clock();
+    let air = Air::new(|_, _| {});
+    air.borrow_mut().arrivals.push_back(incoming_describe(NodeId(100_051), 1, 20));
+    air.borrow_mut().arrivals.push_back(incoming_describe(NODE, 2, 60));
+    let runtime = Runtime::compose(Identity { node: NODE, session: SESSION }, NoStorage, Board, BootReport::default(), Gateway);
+    let (node, handle) = Box::leak(Box::new(runtime)).split();
+    let (_host, reader, writer) = usb::pipe();
+    let links = Box::leak(Box::new(LinkManager::new(UsbLink::new(reader, writer), Some(SimulatedLink::new(air.clone())))));
+    drive(async {
+        let background = async {
+            join(node.run(), links.run(handle)).await;
+        };
+        let _ = select(background, Timer::after(Duration::from_millis(500))).await;
+    });
+    assert!(answered(&air, 1).is_none());
+    let description = answered(&air, 2).expect("the node answers its own request");
+    assert_eq!(description.info.id, NODE);
+    // Without routing, the node does not list `gateway.nodes`.
+    assert!(!description.operations.contains(<gateway::Nodes as helios_mesh_protocol::wire::operation::OperationRequest>::OPERATION));
+}
+
+#[test]
+fn gateway_is_a_node() {
+    // A routing node still answers radio requests addressed to it, between its own exchanges.
+    let _clock = clock();
+    let air = Air::new(|_, _| {});
+    air.borrow_mut().arrivals.push_back(incoming_describe(GATEWAY, 4, 1_000));
+    let (background, _host) = gateway(SimulatedLink::new(air.clone()));
+    drive(async {
+        let _ = select(background, Timer::after(Duration::from_millis(1_500))).await;
+    });
+    let description = answered(&air, 4).expect("the gateway answers its own request");
+    assert_eq!(description.info.id, GATEWAY);
+    assert!(description.operations.contains(<gateway::Nodes as helios_mesh_protocol::wire::operation::OperationRequest>::OPERATION));
 }

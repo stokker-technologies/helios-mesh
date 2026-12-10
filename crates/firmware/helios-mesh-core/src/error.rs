@@ -21,7 +21,7 @@ use core::{convert::Infallible, fmt::Debug};
 // Third Party Imports
 
 // Local Imports
-use crate::{boot::CatalogError, mesh, node::storage};
+use crate::{boot::CatalogError, link, node::storage};
 
 /* === Constants === */
 
@@ -44,10 +44,10 @@ pub enum Error<E: Debug + 'static = Infallible> {
     Storage(#[from] storage::Error<E>),
 
     #[error("mesh link failed: {0}")]
-    Mesh(#[from] mesh::link::Error),
+    Mesh(#[from] link::Error),
 
-    #[error("mesh coordinator failed: {0}")]
-    Coordinator(#[from] mesh::coordinator::CoordinatorError),
+    #[error("mesh routing failed: {0}")]
+    Routing(#[from] link::manager::RoutingError),
 }
 
 /* === Traits === */
