@@ -29,11 +29,9 @@ with dotted ids (`helios.motion`). Hosts call **operations** by dotted name
 (`helios.gateway`, `helios.rotator`, `helios.sidecar`). The Gateway is an
 opaque router.
 
-## Protocol
+## Firmware
 
-- Runtime operation ids (`0x00`-`0x3F`) are never reused or renumbered; module
-  operations take per-node slots from `0x40`.
-- Firmware updates are USB only (1200-baud touch into BOOTSEL); no OTA.
+Firmware updates are USB only (1200-baud touch into BOOTSEL); no OTA.
 
 ## Tasks
 
