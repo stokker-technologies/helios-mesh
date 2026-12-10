@@ -54,7 +54,7 @@ use crate::{
 };
 use helios_mesh_core::{
     identity::{self, Identity},
-    mesh::link::LoraLink,
+    link::LoraLink,
 };
 use helios_mesh_drivers::bus::{
     i2c::SharedI2c,

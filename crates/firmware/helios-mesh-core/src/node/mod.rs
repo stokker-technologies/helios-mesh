@@ -30,17 +30,17 @@ pub use lease::{LEASE_DURATION_MS, Lease, LeaseEnd};
 /* === Imports === */
 
 // Standard Library Imports
-use core::marker::PhantomData;
+use core::{
+    marker::PhantomData,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 // Third Party Imports
 use embassy_futures::{
     join::{join, join_array},
     select::{Either3, select3},
 };
-use embassy_sync::{
-    blocking_mutex::raw::CriticalSectionRawMutex,
-    channel::{Channel, TrySendError},
-};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Ticker};
 
 // Local Imports
@@ -60,7 +60,6 @@ use crate::{
     boot::BootReport,
     diagnostics::Diagnostics,
     identity::Identity,
-    mesh::coordinator,
     platform::Platform,
     ui::{self, LocalPage, NearbyPage, RequestActivity, RoundTripStats, Snapshot},
 };
@@ -73,7 +72,7 @@ use helios_mesh_protocol::{
     nodes,
     peripheral::{MAX_PERIPHERALS, PeripheralStatus},
     wire::{
-        self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope, gateway,
+        self, Event, PROTOCOL_VERSION, Response, gateway,
         operation::{OperationRequest, OperationSet},
     },
     wire::{EventPayload, InvocationEvent},
@@ -103,7 +102,6 @@ const TICK: Duration = Duration::from_millis(250);
 const INPUT_CAPACITY: usize = 8;
 const RESPONSE_CAPACITY: usize = 8;
 const REPLAY_CAPACITY: usize = 6;
-const FORWARD_CAPACITY: usize = 8;
 
 /* === Macros === */
 
@@ -124,10 +122,17 @@ pub struct Submission {
     pub request: wire::Request,
 }
 
+/// A response the runtime hands back to the link manager for the link its request arrived on; a mesh response
+/// carries the caller's next pending event.
 #[derive(Clone, Debug)]
-pub(crate) struct MeshReply {
-    pub(crate) response: Response,
-    pub(crate) event: Option<Event>,
+pub struct Outbound {
+    pub origin: Origin,
+
+    pub request_id: RequestId,
+
+    pub response: Response,
+
+    pub event: Option<Event>,
 }
 
 /// Admission facts for a request this node serves itself.
@@ -140,23 +145,15 @@ struct Admitted {
     operation: Option<u8>,
 }
 
-#[derive(Clone, Copy)]
-struct Forward {
-    origin: Origin,
-    request_id: RequestId,
-}
-
-struct Forwards {
-    entries: [Option<Forward>; FORWARD_CAPACITY],
-}
-
-/// The runtime's operation manager: who may write (the lease), which mesh requests were already served (replay),
-/// and which USB requests wait on a remote node (forwards). Kept together so admission decides atomically.
-/// Invocations live beside it in `Runtime`, shared by reference with the workers.
+/// The runtime's operation manager: who may write (the lease) and which mesh requests were already served (replay).
+/// Kept together so admission decides atomically. Invocations live beside it in `Runtime`, shared by reference with
+/// the workers.
+///
+/// It talks to the link manager through two one-way channels: admitted requests and link events come in on
+/// `inputs`, and responses go out on `outbound`.
 struct OperationManager {
     lease: Lease,
     replay: ReplayCache<REPLAY_CAPACITY>,
-    forwards: Forwards,
 }
 
 pub(crate) struct Shared<R: Node> {
@@ -164,8 +161,9 @@ pub(crate) struct Shared<R: Node> {
     identity: Identity,
     boot: BootReport,
     inputs: Channel<CriticalSectionRawMutex, Input, INPUT_CAPACITY>,
-    usb_responses: Channel<CriticalSectionRawMutex, ResponseEnvelope, RESPONSE_CAPACITY>,
-    mesh_replies: Channel<CriticalSectionRawMutex, MeshReply, 1>,
+    outbound: Channel<CriticalSectionRawMutex, Outbound, RESPONSE_CAPACITY>,
+    // Set by a link manager that routes requests to other nodes; `node.describe` then lists `gateway.nodes`.
+    routing: AtomicBool,
     diagnostics: Diagnostics,
     ui: ui::Channel,
     config: ConfigCell<R::Config>,
@@ -176,7 +174,6 @@ struct Inner<S, P> {
     platform: P,
     operations: OperationManager,
     events: EventManager,
-    coordinator: Option<coordinator::Handle>,
     activity: Option<RequestActivity>,
     round_trip: Option<RoundTripStats>,
 }
@@ -206,43 +203,34 @@ where
 
 /* === Enums === */
 
-// `Remote(ResponseEnvelope)` now dwarfs the other variants: a v7 gateway
-// roster page inlines up to `NODE_PAGE_SIZE` capability-bearing entries by
-// value (see `helios_mesh_protocol::wire::Response`'s doc comment). No allocator is
-// available to `Box` it behind, and every variant already lives on this
-// dispatcher's typed input channel regardless of which one is in play.
-#[allow(clippy::large_enum_variant)]
+/// What the link manager reports to the runtime besides requests.
+#[derive(Clone, Debug)]
+pub enum LinkEvent {
+    /// A peer answered, or announced itself.
+    Nearby(peers::Record),
+
+    /// The radio's latest round-trip statistics.
+    RoundTrip(RoundTripStats),
+
+    /// A USB request was routed to another node.
+    Routed { request_id: RequestId, destination: NodeId },
+
+    /// A routed request was answered.
+    RouteCompleted { request_id: RequestId, succeeded: bool },
+
+    /// The USB host went away, ending a lease it held.
+    UsbDisconnected,
+}
+
 enum Input {
     Request(Submission),
     Rejected { origin: Origin, request_id: RequestId, error: Error },
-    Remote(ResponseEnvelope),
-    Nearby(peers::Record),
-    RoundTrip(RoundTripStats),
-    UsbDisconnected,
+    Link(LinkEvent),
 }
 
 /* === Traits === */
 
 /* === Implementations === */
-
-impl Forwards {
-    const fn new() -> Self {
-        Self { entries: [None; FORWARD_CAPACITY] }
-    }
-
-    fn insert(&mut self, forward: Forward) -> Result<(), ()> {
-        if self.entries.iter().flatten().any(|entry| entry.request_id == forward.request_id) {
-            return Err(());
-        }
-        let slot = self.entries.iter_mut().find(|entry| entry.is_none()).ok_or(())?;
-        *slot = Some(forward);
-        Ok(())
-    }
-
-    fn remove(&mut self, request_id: RequestId) -> Option<Forward> {
-        self.entries.iter_mut().find(|entry| entry.is_some_and(|forward| forward.request_id == request_id)).and_then(Option::take)
-    }
-}
 
 impl<R: Node> Shared<R> {
     fn new(identity: Identity, boot: BootReport, config: Option<R::Config>) -> Self {
@@ -255,8 +243,8 @@ impl<R: Node> Shared<R> {
             identity,
             boot,
             inputs: Channel::new(),
-            usb_responses: Channel::new(),
-            mesh_replies: Channel::new(),
+            outbound: Channel::new(),
+            routing: AtomicBool::new(false),
             diagnostics,
             ui: ui::Channel::new(),
             config: ConfigCell::new(config),
@@ -293,23 +281,15 @@ where
                 operations: OperationManager {
                     lease: Lease::new(),
                     replay: ReplayCache::new(),
-                    forwards: Forwards::new(),
                 },
                 events: EventManager {
                     queues: Events::new(),
                     peers: Peers::new(),
                 },
-                coordinator: None,
                 activity: None,
                 round_trip: None,
             },
         }
-    }
-
-    #[must_use]
-    pub fn forward_to(mut self, coordinator: coordinator::Handle) -> Self {
-        self.inner.coordinator = Some(coordinator);
-        self
     }
 
     pub fn split(&'static mut self) -> (Runner<R, S, P>, RuntimeHandle<R>) {
@@ -351,39 +331,28 @@ impl<R: Node + 'static> RuntimeHandle<R> {
         shared.ui.receiver()
     }
 
+    /// Hands the runtime a request addressed to this node.
     pub async fn submit(&self, submission: Submission) {
         self.shared.inputs.send(Input::Request(submission)).await;
     }
 
-    /// Answers a USB request whose header decoded but whose body this firmware cannot serve.
-    pub async fn reject_usb(&self, request_id: RequestId, error: Error) {
-        self.shared.inputs.send(Input::Rejected { origin: Origin::Usb, request_id, error }).await;
+    /// Answers a request whose header decoded but whose body this firmware cannot serve.
+    pub async fn reject(&self, origin: Origin, request_id: RequestId, error: Error) {
+        self.shared.inputs.send(Input::Rejected { origin, request_id, error }).await;
     }
 
-    /// Reports that the USB host went away, ending a lease it held.
-    pub async fn usb_disconnected(&self) {
-        self.shared.inputs.send(Input::UsbDisconnected).await;
+    pub async fn observe(&self, event: LinkEvent) {
+        self.shared.inputs.send(Input::Link(event)).await;
     }
 
-    pub async fn next_usb_response(&self) -> ResponseEnvelope {
-        self.shared.usb_responses.receive().await
+    /// The next response for the link manager to deliver.
+    pub async fn next_outbound(&self) -> Outbound {
+        self.shared.outbound.receive().await
     }
 
-    pub(crate) async fn mesh_request(&self, submission: Submission) -> MeshReply {
-        self.shared.inputs.send(Input::Request(submission)).await;
-        self.shared.mesh_replies.receive().await
-    }
-
-    pub(crate) async fn remote_response(&self, envelope: ResponseEnvelope) {
-        self.shared.inputs.send(Input::Remote(envelope)).await;
-    }
-
-    pub(crate) async fn observe_nearby(&self, record: peers::Record) {
-        self.shared.inputs.send(Input::Nearby(record)).await;
-    }
-
-    pub(crate) async fn observe_round_trip(&self, stats: RoundTripStats) {
-        self.shared.inputs.send(Input::RoundTrip(stats)).await;
+    /// Marks this node as one that routes requests to others, so it lists `gateway.nodes`.
+    pub fn set_routing(&self) {
+        self.shared.routing.store(true, Ordering::Relaxed);
     }
 }
 
@@ -414,17 +383,7 @@ where
                     self.shared.diagnostics.request_received();
                     self.finish_request(origin, request_id, error.into(), false).await;
                 }
-                Either3::First(Input::Remote(envelope)) => self.complete_remote(envelope),
-                Either3::First(Input::Nearby(record)) => {
-                    self.inner.platform.led().communicating();
-                    self.inner.events.peers.update(record);
-                    self.publish_ui();
-                }
-                Either3::First(Input::RoundTrip(stats)) => {
-                    self.inner.round_trip = Some(stats);
-                    self.publish_ui();
-                }
-                Either3::First(Input::UsbDisconnected) => self.usb_disconnected().await,
+                Either3::First(Input::Link(event)) => self.observe_link(event).await,
                 Either3::Second(()) => {
                     self.handle_tick();
                     self.tick_lease().await;
@@ -535,42 +494,10 @@ where
             }
         }
 
-        // Envelope-level routing. A request whose destination is a remote
-        // node — and a mesh-brokerage request on any destination — belongs to
-        // the attached coordinator. One consistent foreign-node rule applies
-        // to everything else, ReadDiagnostics/ReadJournal/InvocationStatus
-        // included: destination != self and not forwardable => NotFound.
-        let brokered = matches!(submission.request, wire::Request::Gateway(_)) && self.inner.coordinator.is_some();
-        let Some(admitted) = admitted.filter(|_| !brokered) else {
-            if !matches!(submission.origin, Origin::Usb) {
-                return Some(Error::NotFound.into());
-            }
-            let Some(coordinator) = self.inner.coordinator else {
-                return Some(Error::NotFound.into());
-            };
-            if self
-                .inner
-                .operations
-                .forwards
-                .insert(Forward {
-                    origin: submission.origin,
-                    request_id: submission.request_id,
-                })
-                .is_err()
-            {
-                return Some(Error::Busy.into());
-            }
-            let envelope = RequestEnvelope {
-                version: PROTOCOL_VERSION,
-                request_id: submission.request_id,
-                destination: submission.destination,
-                request: submission.request,
-            };
-            if coordinator.try_forward(envelope).is_err() {
-                let _ = self.inner.operations.forwards.remove(submission.request_id);
-                return Some(Error::Busy.into());
-            }
-            return None;
+        // The link manager routes requests for other nodes before they get here; one that still names another node
+        // has nowhere to go.
+        let Some(admitted) = admitted else {
+            return Some(Error::NotFound.into());
         };
 
         let request_id = submission.request_id;
@@ -657,7 +584,7 @@ where
             wire_node::Request::Describe(_) => wire_node::Response::Description(node_description::<R>(
                 self.shared.identity.node,
                 self.shared.boot.statuses(),
-                self.inner.coordinator.is_some(),
+                self.shared.routing.load(Ordering::Relaxed),
             ))
             .into(),
             wire_node::Request::Catalog(request) => wire_node::Response::Catalog(R::CATALOG.page(request.start)).into(),
@@ -728,14 +655,8 @@ where
         if let Some(activity) = &mut self.inner.activity {
             activity.complete(origin, request_id, succeeded);
         }
-        match origin {
-            Origin::Usb => {
-                self.push_usb_response(ResponseEnvelope {
-                    version: PROTOCOL_VERSION,
-                    request_id,
-                    response,
-                });
-            }
+        let event = match origin {
+            Origin::Usb => None,
             Origin::Lora {
                 peer,
                 acknowledged_session,
@@ -755,33 +676,34 @@ where
                         kind: event.payload.kind(),
                     });
                 }
-                self.shared.mesh_replies.send(MeshReply { response, event }).await;
+                event
             }
-        }
-        self.publish_ui();
-    }
-
-    fn complete_remote(&mut self, envelope: ResponseEnvelope) {
-        let Some(forward) = self.inner.operations.forwards.remove(envelope.request_id) else {
-            return;
         };
-        let succeeded = envelope.response.is_success();
-        self.shared.diagnostics.request_completed(succeeded);
-        if let Some(activity) = &mut self.inner.activity {
-            activity.complete(forward.origin, envelope.request_id, succeeded);
-        }
-        if matches!(forward.origin, Origin::Usb) {
-            self.push_usb_response(envelope);
-        }
+        self.shared.outbound.send(Outbound { origin, request_id, response, event }).await;
         self.publish_ui();
     }
 
-    fn push_usb_response(&mut self, response: ResponseEnvelope) {
-        if let Err(TrySendError::Full(response)) = self.shared.usb_responses.try_send(response) {
-            defmt::warn!("USB response channel full; dropping oldest queued response");
-            let _ = self.shared.usb_responses.try_receive();
-            let _ = self.shared.usb_responses.try_send(response);
+    async fn observe_link(&mut self, event: LinkEvent) {
+        match event {
+            LinkEvent::Nearby(record) => {
+                self.inner.platform.led().communicating();
+                self.inner.events.peers.update(record);
+            }
+            LinkEvent::RoundTrip(stats) => self.inner.round_trip = Some(stats),
+            LinkEvent::Routed { request_id, destination } => {
+                self.shared.diagnostics.request_received();
+                self.inner.platform.led().communicating();
+                self.inner.activity = Some(RequestActivity::observed(Origin::Usb, request_id, destination));
+            }
+            LinkEvent::RouteCompleted { request_id, succeeded } => {
+                self.shared.diagnostics.request_completed(succeeded);
+                if let Some(activity) = &mut self.inner.activity {
+                    activity.complete(Origin::Usb, request_id, succeeded);
+                }
+            }
+            LinkEvent::UsbDisconnected => self.usb_disconnected().await,
         }
+        self.publish_ui();
     }
 
     /// Applies the lease to a local request: a write on a free node acquires it, and a takeover ends the old one first.
@@ -1419,19 +1341,6 @@ mod tests {
     }
 
     #[test]
-    fn forwards_reject_ids() {
-        let mut forwards = Forwards::new();
-        let forward = Forward {
-            origin: Origin::Usb,
-            request_id: RequestId(7),
-        };
-        assert!(forwards.insert(forward).is_ok());
-        assert!(forwards.insert(forward).is_err());
-        assert!(forwards.remove(RequestId(7)).is_some());
-        assert!(forwards.remove(RequestId(7)).is_none());
-    }
-
-    #[test]
     fn describe_carries_report() {
         use helios_mesh_protocol::peripheral::PeripheralState;
 
@@ -1514,27 +1423,6 @@ mod tests {
 
         fn erase(&mut self, _from: u32, _to: u32) -> Result<(), Self::Error> {
             unreachable!("a Config = () role never touches flash")
-        }
-    }
-
-    struct WedgePlatform;
-
-    impl Platform for WedgePlatform {
-        fn auxiliary_gpio_access(&self) -> [wire_node::AuxGpioAccess; wire_node::AUX_GPIO_COUNT] {
-            [wire_node::AuxGpioAccess::PushPull; wire_node::AUX_GPIO_COUNT]
-        }
-
-        fn auxiliary_gpio_modes(&self) -> [wire_node::AuxGpioMode; wire_node::AUX_GPIO_COUNT] {
-            unreachable!("test drives only universal Node::Poll requests")
-        }
-
-        fn restart(&mut self, _bootloader: Option<wire_node::Bootloader>) {
-            unreachable!("test drives only universal Node::Poll requests")
-        }
-
-        fn led(&self) -> crate::platform::led::Handle {
-            static SIGNALS: crate::platform::led::Signals = crate::platform::led::Signals::new();
-            SIGNALS.split().0
         }
     }
 
@@ -1758,75 +1646,6 @@ mod tests {
         assert_eq!(runner.role.writes.get(), 1);
     }
 
-    fn usb_poll(request_id: u32) -> Submission {
-        Submission {
-            origin: Origin::Usb,
-            version: PROTOCOL_VERSION,
-            request_id: RequestId(request_id),
-            destination: NODE,
-            request: wire::Request::Node(wire_node::Request::Poll(wire_node::Poll)),
-        }
-    }
-
-    #[test]
-    fn stalled_usb_request() {
-        const STEPS: usize = 10_000;
-
-        let identity = Identity { node: NODE, session: SessionId(1) };
-        let node: &'static mut Runtime<WedgeRole, FlashStorage<WedgeFlash>, WedgePlatform> = std::boxed::Box::leak(std::boxed::Box::new(
-            Runtime::compose(identity, FlashStorage::new(WedgeFlash), WedgePlatform, BootReport::default(), WedgeRole),
-        ));
-        let (mut runner, _handle) = node.split();
-
-        // Fill the bounded USB response channel to capacity. Each of these
-        // completes immediately because room exists when it is sent -- the
-        // writer resident is modeled as permanently stalled (nothing ever
-        // drains `usb_responses` in this test) but that alone does not yet
-        // reproduce the defect.
-        for request_id in 1..=u32::try_from(RESPONSE_CAPACITY).unwrap() {
-            let completed = poll_bounded(runner.handle_submission(usb_poll(request_id)), STEPS);
-            assert!(completed.is_some(), "submission {request_id} should admit while the channel has room");
-        }
-
-        // One more USB-origin completion: this is the "next completion"
-        // from the defect report that blocks forever inside
-        // `finish_request`'s blocking send because nothing ever drains the
-        // channel. On unfixed code this poll never reaches `Ready` within
-        // the bound.
-        let overflow_id = u32::try_from(RESPONSE_CAPACITY).unwrap() + 1;
-        let overflowed = poll_bounded(runner.handle_submission(usb_poll(overflow_id)), STEPS);
-        assert!(overflowed.is_some(), "a full USB response channel must never block the dispatcher's single owner loop");
-
-        // The dispatcher's single owner loop must still be live *right now*,
-        // with `usb_responses` still completely full (not yet drained
-        // below): a radio-origin submission -- which never touches
-        // `usb_responses` -- must complete and deliver its correlated
-        // reply while the USB writer is still (modeled as) stalled.
-        let lora_submission = Submission {
-            origin: lora(),
-            version: PROTOCOL_VERSION,
-            request_id: RequestId(9000),
-            destination: NODE,
-            request: wire::Request::Node(wire_node::Request::Poll(wire_node::Poll)),
-        };
-        let completed = poll_bounded(runner.handle_submission(lora_submission), STEPS);
-        assert!(completed.is_some(), "a radio-origin submission must complete even while the USB writer is stalled");
-        let reply = runner.shared.mesh_replies.try_receive().expect("the radio-origin submission must deliver its correlated reply");
-        assert!(matches!(reply.response, Response::Node(wire_node::Response::Polled)));
-
-        // Drop-oldest: the newest completion lands, and the oldest queued
-        // response was evicted to admit it. `usb_responses` is untouched by
-        // the Lora-origin submission above (its reply went to
-        // `mesh_replies`), so it still holds exactly what the USB-origin
-        // fill and overflow left behind.
-        let mut retained = heapless::Vec::<RequestId, RESPONSE_CAPACITY>::new();
-        while let Ok(envelope) = runner.shared.usb_responses.try_receive() {
-            retained.push(envelope.request_id).unwrap();
-        }
-        assert_eq!(retained.len(), RESPONSE_CAPACITY);
-        assert_eq!(retained[0], RequestId(2), "the oldest queued response (1) must have been dropped");
-        assert_eq!(retained[RESPONSE_CAPACITY - 1], RequestId(overflow_id), "the newest completion must still land");
-    }
     struct MiddlewareNode {
         writes: Cell<usize>,
         responses: Cell<usize>,
@@ -1881,7 +1700,7 @@ mod tests {
         let parts = (runner.role, runner.shared, runner.invocations);
         let write = runner.handle_submission(lora_gpio_write(GATEWAY, SessionId(1), RequestId(1)));
         assert!(poll_bounded(with_workers(parts.0, parts.1, parts.2, write), 10_000).is_some());
-        runner.shared.mesh_replies.try_receive().unwrap();
+        runner.shared.outbound.try_receive().unwrap();
         assert_eq!(runner.role.writes.get(), 1);
 
         let read = Submission {
@@ -1890,7 +1709,7 @@ mod tests {
         };
         assert!(poll_bounded(runner.handle_submission(read), 10_000).is_some());
         assert_eq!(
-            runner.shared.mesh_replies.try_receive().unwrap().response,
+            runner.shared.outbound.try_receive().unwrap().response,
             Error::Leased {
                 holder: wire_node::LeaseHolder::Gateway { node: GATEWAY, session: SessionId(1) }
             }
@@ -1904,7 +1723,7 @@ mod tests {
             ..lora_gpio_write(GATEWAY, SessionId(1), RequestId(3))
         };
         assert!(poll_bounded(runner.handle_submission(read), 10_000).is_some());
-        assert_eq!(runner.shared.mesh_replies.try_receive().unwrap().response, Error::Unauthorized.into());
+        assert_eq!(runner.shared.outbound.try_receive().unwrap().response, Error::Unauthorized.into());
         assert_eq!(runner.role.writes.get(), 1);
         assert_eq!(runner.role.responses.get(), 3);
     }

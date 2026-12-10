@@ -31,10 +31,9 @@ use static_cell::StaticCell;
 use helios_mesh_board_feather_rp2040::{self as board, peripherals};
 use helios_mesh_core::{
     boot::Boot,
-    mesh,
+    link::{LinkManager, usb::UsbLink},
     node::{self, Node as _},
     peripheral::{self, Optional, Required},
-    transport,
 };
 use helios_mesh_drivers::motor::{self, wing::StepperPort};
 use helios_mesh_nodes::{
@@ -54,6 +53,7 @@ const UNCONFIGURED: motor::Config = motor::Config {
     power: Power { moving: 0, holding: 0 },
 };
 static NODE: StaticCell<node::Runtime<Rotator, board::Storage, board::Platform>> = StaticCell::new();
+static LINKS: StaticCell<Links> = StaticCell::new();
 static WING: StaticCell<board::MotorWing> = StaticCell::new();
 static COMMANDS: [motor::Commands; LANES.len()] = [motor::Commands::new(), motor::Commands::new()];
 static COMPLETIONS: [motor::Completions; 2] = [motor::Completions::new(), motor::Completions::new()];
@@ -61,6 +61,8 @@ static COMPLETIONS: [motor::Completions; 2] = [motor::Completions::new(), motor:
 /* === Macros === */
 
 /* === Type Aliases === */
+
+type Links = LinkManager<board::UsbReader, board::UsbWriter, board::RadioLink>;
 
 // Rotator serves its own operations only with the motor wing up.
 type Peripherals = (Optional<peripherals::LoraRadio>, Required<peripherals::MotorFeatherWing>);
@@ -114,11 +116,7 @@ async fn main(spawner: Spawner) {
     }
 
     let (usb_reader, usb_writer) = board.usb;
-    spawner.spawn(defmt::unwrap!(usb_reader_task(usb_reader, handle)));
-    spawner.spawn(defmt::unwrap!(usb_writer_task(usb_writer, handle)));
-    if let Some(link) = radio {
-        spawner.spawn(defmt::unwrap!(mesh_task(link, handle)));
-    }
+    spawner.spawn(defmt::unwrap!(links_task(LINKS.init(LinkManager::new(UsbLink::new(usb_reader, usb_writer), radio)), handle)));
     spawner.spawn(defmt::unwrap!(node_task(node)));
     core::future::pending::<()>().await;
 }
@@ -126,21 +124,6 @@ async fn main(spawner: Spawner) {
 #[embassy_executor::task]
 async fn node_task(node: node::Runner<Rotator, board::Storage, board::Platform>) -> ! {
     node.run().await
-}
-
-#[embassy_executor::task]
-async fn usb_reader_task(reader: board::UsbReader, node: node::RuntimeHandle<Rotator>) -> ! {
-    transport::run_usb_reader(reader, node).await
-}
-
-#[embassy_executor::task]
-async fn usb_writer_task(writer: board::UsbWriter, node: node::RuntimeHandle<Rotator>) -> ! {
-    transport::run_usb_writer(writer, node).await
-}
-
-#[embassy_executor::task]
-async fn mesh_task(link: board::RadioLink, node: node::RuntimeHandle<Rotator>) -> ! {
-    mesh::Responder::new(link, node).run().await
 }
 
 #[embassy_executor::task(pool_size = 2)]
@@ -151,6 +134,11 @@ async fn stepper_task(mut stepper: motor::Stepper<StepperPort>) -> ! {
 #[embassy_executor::task]
 async fn wing_task(mut wing: board::MotorRunner) -> ! {
     wing.run().await
+}
+
+#[embassy_executor::task]
+async fn links_task(links: &'static mut Links, node: node::RuntimeHandle<Rotator>) -> ! {
+    links.run(node).await
 }
 
 /* === Tests === */

@@ -7,13 +7,26 @@
  * ***
  */
 
-// The `Link` adapter trait, and the transceiver that carries mesh envelopes over any link.
+// Links: the adapters a node talks through, and the manager that owns them.
+//
+// A link adapter owns its medium. It knows what the medium can do (`LinkCapabilities`), and it enforces the medium's
+// rules itself: a half-duplex radio pauses before every transmission so its peer is listening again, and a radio in a
+// regulated band spends airtime against its duty cycle. The `LinkManager` asks a link when it may next send
+// (`Link::ready_in`) before it schedules a transmission, and the link holds a transmission back until then anyway.
 
 /* === Modules === */
 
+pub mod airtime;
+mod lora;
+pub mod manager;
+#[cfg(feature = "std")]
+pub mod simulated;
+pub mod usb;
+
 /* === Re-Exports === */
 
-pub use super::lora::{FREQUENCY_HZ, LoraLink};
+pub use lora::{Band, LoraConfig, LoraLink, MAX_POWER_DBM};
+pub use manager::LinkManager;
 
 /* === Imports === */
 
@@ -51,9 +64,6 @@ pub struct LinkCapabilities {
 
     /// Whether the link itself guarantees delivery; replay protection stays either way.
     pub reliable: bool,
-
-    /// The share of time the link may transmit, in thousandths; 1000 for no limit.
-    pub duty_cycle_permille: u16,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -97,16 +107,22 @@ pub enum Error {
 
 /* === Traits === */
 
-/// A frame transport: `LoRa` today, simulated in tests, `WiFi` or `BLE` later.
+/// A packet link: `LoRa` today, simulated in tests, `WiFi` or `BLE` later. USB is the host link beside it.
 pub trait Link {
     const CAPABILITIES: LinkCapabilities;
 
-    /// Transmits one frame to every peer in range.
+    /// Transmits one frame to every peer in range, first waiting out the medium's rules: the half-duplex turnaround
+    /// and any duty-cycle wait.
     fn send(&mut self, frame: &[u8]) -> impl Future<Output = Result<(), LinkError>>;
 
     /// Receives one frame into `buffer`, returning its length, or `Timeout` once `timeout` passes. A link may
     /// return `Timeout` early; the transceiver listens again until its own deadline.
     fn receive(&mut self, buffer: &mut [u8], timeout: Duration) -> impl Future<Output = Result<usize, LinkError>>;
+
+    /// How long until the medium lets the link send a frame of `length` bytes; zero when it may send now.
+    fn ready_in(&self, _length: usize) -> Duration {
+        Duration::from_ticks(0)
+    }
 
     /// How long the last transmission took the hardware, when the link measures it.
     fn send_timing(&self) -> SendTiming {
@@ -132,16 +148,16 @@ impl<L: Link> Transceiver<L> {
     pub async fn send(&mut self, packet: &Envelope) -> Result<(), Error> {
         let mut buffer = [0_u8; MAX_PACKET_SIZE];
         let encoded = mesh::encode(packet, &mut buffer).map_err(|_| Error::Packet)?;
-        // A peer that just transmitted on a half-duplex link still needs time to re-enter receive mode. Apply the
-        // guard at the link boundary so replies, acknowledgements, and follow-up requests all obey it.
-        let started = Instant::now();
-        if !L::CAPABILITIES.full_duplex {
-            Timer::after(HALF_DUPLEX_TURNAROUND).await;
-        }
-        let turnaround_ms = elapsed_ms(started, Instant::now());
         self.link.send(encoded).await.map_err(|_| Error::Link)?;
-        self.last_send_timing = SendTiming { turnaround_ms, ..self.link.send_timing() };
+        self.last_send_timing = self.link.send_timing();
         Ok(())
+    }
+
+    /// How long until the link may send a packet of the largest size; the manager waits this out before it starts
+    /// an exchange.
+    #[must_use]
+    pub fn ready_in(&self) -> Duration {
+        self.link.ready_in(MAX_PACKET_SIZE)
     }
 
     #[must_use]
@@ -182,6 +198,13 @@ impl<L: Link> Transceiver<L> {
 }
 
 /* === Public Functions === */
+
+/// Waits out the half-duplex turnaround and returns how long that took; adapters call it before transmitting.
+pub async fn turnaround() -> u32 {
+    let started = Instant::now();
+    Timer::after(HALF_DUPLEX_TURNAROUND).await;
+    elapsed_ms(started, Instant::now())
+}
 
 /* === Private Functions === */
 
