@@ -55,28 +55,28 @@ pub fn typed(node: NodeHandle, kind: &str) -> crate::ConnectedNode {
     crate::ConnectedNode::from_verified(node, kind)
 }
 
-/// Answers `node.modules` with a catalog that composes `modules` in order from the first module slot.
+/// Answers `node.catalog` with a single page listing `operations` in order from the first operation identifier.
 #[must_use]
-pub fn modules(modules: &[&'static crate::ModuleDefinition]) -> Response {
-    helios_mesh_protocol::node::Response::Modules(crate::ModuleCatalog::compose(modules)).into()
+pub fn catalog(operations: &'static [crate::OperationDefinition]) -> Response {
+    let catalog = crate::Catalog { operations, events: &[] };
+    helios_mesh_protocol::node::Response::Catalog(catalog.page(0)).into()
 }
 
-/// Decodes `request` as operation `O` when it targets `O` in a catalog that holds only `O`'s module.
+/// Decodes `request` as a call to operation `O` when it targets `O` in a catalog listing `operations`.
 #[must_use]
-pub fn module_operation<O: crate::ModuleOperation>(request: &Request) -> Option<O> {
-    let Request::Module(request) = request else { return None };
-    let catalog = crate::ModuleCatalog::compose(&[<O::Module as crate::Module>::DEFINITION]);
-    let slot = catalog.find(<O::Module as crate::Module>::DEFINITION.key)?;
-    if request.operation != slot.base + O::ORDINAL || request.check != slot.fingerprint.check() {
+pub fn operation_call<O: crate::Operation>(request: &Request, operations: &'static [crate::OperationDefinition]) -> Option<O::Request> {
+    let Request::Operation(call) = request else { return None };
+    let (_, definition) = crate::Catalog { operations, events: &[] }.resolve(call.operation)?;
+    if definition.key != O::DEFINITION.key || call.check != definition.fingerprint.check() {
         return None;
     }
-    helios_mesh_protocol::module::decode_payload(&request.payload).ok()
+    helios_mesh_protocol::contract::decode_payload(&call.payload).ok()
 }
 
-/// A single-invocation acceptance, as module operations that start work answer.
+/// A single-invocation acceptance, as operations that start work answer.
 #[must_use]
 pub fn accepted(channel: helios_mesh_protocol::node::ChannelId, invocation: helios_mesh_protocol::node::InvocationId) -> Response {
-    helios_mesh_protocol::node::Accepted::one(channel, invocation).into()
+    Response::operation(&helios_mesh_protocol::node::Accepted::one(channel, invocation))
 }
 
 #[must_use]
@@ -147,7 +147,7 @@ pub fn status(node: NodeId) -> NodeStatus {
 #[must_use]
 pub fn info(node: NodeId) -> NodeInfo {
     NodeInfo {
-        kind: crate::kinds::node_kind(crate::kinds::SIDECAR).expect("valid kind"),
+        identifier: crate::kinds::node_identifier(crate::kinds::SIDECAR).expect("valid kind"),
         id: node,
         firmware: FIRMWARE_VERSION,
     }

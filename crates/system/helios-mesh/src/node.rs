@@ -22,7 +22,7 @@ pub use helios_mesh_protocol::node::{
 };
 pub use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteName, SatelliteReport, SatelliteState};
 
-pub use crate::modules::{ModuleReply, ModuleSlot};
+pub use crate::operations::NodeCatalog;
 
 /* === Imports === */
 
@@ -44,9 +44,8 @@ use crate::{
 };
 use helios_mesh_protocol::{
     call::{Call, CallError},
-    gateway,
-    module::{Fingerprint, Module, ModuleCatalog, ModuleKey, ModuleOperation, ModuleRequest, Payload},
-    node, wire,
+    contract::{Fingerprint, Key, Operation, OperationCall, Payload, decode_payload},
+    gateway, gpio, node, wire,
 };
 
 /* === Constants === */
@@ -69,8 +68,8 @@ pub struct NodeHandle {
     id: NodeId,
     remote: bool,
     timeout: Option<Duration>,
-    // The node's module catalog, shared by clones and refreshed when the node refuses a stale identifier.
-    catalog: Arc<Mutex<Option<ModuleCatalog>>>,
+    // The node's catalog, shared by clones and refreshed when the node refuses a stale identifier.
+    catalog: Arc<Mutex<Option<NodeCatalog>>>,
 }
 
 /// A prepared wire request whose raw response the caller decodes.
@@ -223,71 +222,96 @@ impl NodeHandle {
         self.request(node::Describe).await
     }
 
-    /// The modules this node composes, fetched afresh and cached for module calls.
-    pub async fn modules(&self) -> Result<ModuleCatalog> {
-        let catalog = self.request(node::Modules).await?;
+    /// The operations and events this node serves, fetched afresh page by page and cached for operation calls.
+    pub async fn catalog(&self) -> Result<NodeCatalog> {
+        let mut catalog = NodeCatalog::default();
+        let mut start = 0;
+        loop {
+            let page = self.request(node::Catalog { start }).await?;
+            if !catalog.extend(&page) {
+                return Err(Error::UnexpectedResponse);
+            }
+            match page.next() {
+                Some(next) => start = next,
+                None => break,
+            }
+        }
         *self.catalog.lock().unwrap_or_else(PoisonError::into_inner) = Some(catalog.clone());
         Ok(catalog)
     }
 
-    /// Calls a module operation with its typed body; the node's catalog resolves its identifier.
-    pub async fn call<O: ModuleOperation>(&self, operation: O) -> Result<ModuleReply<<O::Module as Module>::Response>> {
-        let definition = <O::Module as Module>::DEFINITION;
+    /// Calls operation `O` with its typed request; the node's catalog resolves its identifier.
+    ///
+    /// ```ignore
+    /// let accepted = node.call::<motion::Stop>(&motion::Stop { channel }).await?;
+    /// ```
+    pub async fn call<O: Operation>(&self, request: &O::Request) -> Result<O::Response> {
+        let definition = O::DEFINITION;
         let response = self
-            .send_module(definition.id, definition.key, definition.fingerprint, |slot| {
-                ModuleRequest::new(slot, &operation).map_err(Error::from)
+            .send_operation(definition.metadata.identifier, definition.key, definition.fingerprint, |operation| {
+                OperationCall::new::<O>(operation, request).map_err(Error::from)
             })
             .await?;
-        crate::modules::typed_reply::<O::Module>(response)
+        match response {
+            wire::Response::Operation(payload) => decode_payload(&payload).map_err(Error::from),
+            wire::Response::Error(error) => Err(error.into()),
+            _ => Err(Error::UnexpectedResponse),
+        }
     }
 
-    /// Calls a module operation by its qualified name, such as `acme.relay.toggle`, with a JSON body.
+    /// Calls an operation by its identifier, such as `acme.relay.toggle`, with a JSON body.
     ///
-    /// The module's descriptor must be registered (see [`crate::modules::register`]); `helios.motion` always is. The
-    /// reply is `{"accepted": [{"channel": .., "invocation": ..}]}` for operations that start invocations, otherwise
-    /// the module response as JSON.
-    pub async fn operation(&self, operation: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
-        let (descriptor, ordinal) = crate::modules::registry().read().unwrap_or_else(PoisonError::into_inner).resolve(operation)?;
-        let encoded = descriptor.encode(ordinal, body)?;
+    /// The operation's descriptor must be registered (see [`crate::operations::register`]); the `helios.motion` and
+    /// `helios.gpio` operations always are. The reply is the operation's response as JSON; an operation that starts
+    /// invocations answers `{"invocations": [{"channel": .., "invocation": ..}]}`.
+    pub async fn operation(&self, identifier: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+        let descriptor = crate::operations::registry().read().unwrap_or_else(PoisonError::into_inner).resolve(identifier)?;
+        let encoded = descriptor.encode(body)?;
         let payload = Payload::from_slice(&encoded).map_err(|_| Error::InvalidArgument("the operation body exceeds one packet"))?;
-        let admission = descriptor.operations[usize::from(ordinal)].admission();
         let fingerprint = descriptor.fingerprint();
         let response = self
-            .send_module(&descriptor.id, descriptor.key(), fingerprint, |slot| {
-                Ok(ModuleRequest {
-                    operation: slot.base + ordinal,
+            .send_operation(&descriptor.identifier, descriptor.key(), fingerprint, |operation| {
+                Ok(OperationCall {
+                    operation,
                     check: fingerprint.check(),
-                    admission,
+                    admission: descriptor.admission(),
                     payload: payload.clone(),
                 })
             })
             .await?;
-        crate::modules::json_reply(&descriptor, response)
+        match response {
+            wire::Response::Operation(payload) => descriptor.decode_response(&payload),
+            wire::Response::Error(error) => Err(error.into()),
+            _ => Err(Error::UnexpectedResponse),
+        }
     }
 
-    async fn send_module(
-        &self, module: &str, key: ModuleKey, fingerprint: Fingerprint, encode: impl Fn(&ModuleSlot) -> Result<ModuleRequest>,
+    async fn send_operation(
+        &self, identifier: &str, key: Key, fingerprint: Fingerprint, encode: impl Fn(u8) -> Result<OperationCall>,
     ) -> Result<wire::Response> {
-        // One retry with a fresh catalog: the node may have been reflashed with other modules since it was cached.
+        // One retry with a fresh catalog: the node may have been reflashed with other operations since it was cached.
         for refreshed in [false, true] {
             let cached = if refreshed { None } else { self.catalog.lock().unwrap_or_else(PoisonError::into_inner).clone() };
             let catalog = match cached {
                 Some(catalog) => catalog,
-                None => self.modules().await?,
+                None => self.catalog().await?,
             };
-            let slot = catalog.find(key).copied().ok_or_else(|| Error::ModuleMissing { node: self.id, module: module.to_owned() })?;
-            if slot.fingerprint != fingerprint {
+            let (operation, device) = catalog.operation(key).ok_or_else(|| Error::OperationMissing {
+                node: self.id,
+                operation: identifier.to_owned(),
+            })?;
+            if device != fingerprint {
                 if refreshed {
-                    return Err(Error::ModuleMismatch {
+                    return Err(Error::OperationMismatch {
                         node: self.id,
-                        module: module.to_owned(),
+                        operation: identifier.to_owned(),
                         host: fingerprint,
-                        device: slot.fingerprint,
+                        device,
                     });
                 }
                 continue;
             }
-            let response = self.call_extended(Raw(encode(&slot)?.into()), false).await?;
+            let response = self.call_extended(Raw(encode(operation)?.into()), false).await?;
             if !refreshed && response == wire::Response::Error(helios_mesh_protocol::error::Error::UnknownOperation) {
                 continue;
             }
@@ -334,7 +358,7 @@ impl NodeHandle {
         if !gpio.is_valid() {
             return Err(Error::AuxGpio { gpio, reason: AuxGpioError::InvalidId });
         }
-        self.request(node::ConfigureAuxGpio { gpio, mode }).await
+        self.call::<gpio::Configure>(&gpio::Configure { gpio, mode }).await.map(drop)
     }
 
     pub(crate) async fn pulse_aux_gpio(&self, gpio: AuxGpioId, duration: Duration) -> Result<Invocation> {
@@ -351,8 +375,8 @@ impl NodeHandle {
                 reason: AuxGpioError::InvalidDuration,
             });
         }
-        let id = self.request(node::PulseAuxGpio { gpio, duration_ms }).await?;
-        Ok(self.invocation(id))
+        let accepted = self.call::<gpio::Pulse>(&gpio::Pulse { gpio, duration_ms }).await?;
+        Ok(self.invocation(accepted.invocation().ok_or(Error::UnexpectedResponse)?))
     }
 
     pub async fn restart(&self, bootloader: Option<Bootloader>) -> Result<()> {
@@ -408,14 +432,14 @@ impl NodeHandle {
 
     pub(crate) async fn configure(&self, steppers: &[StepperConfig]) -> Result<()> {
         let configuration = motion::build_configuration(steppers)?;
-        self.call(helios_mesh_protocol::motion::Configure { configuration }).await?.response()?;
+        self.call::<helios_mesh_protocol::motion::Configure>(&helios_mesh_protocol::motion::Configure { configuration }).await?;
         Ok(())
     }
 
     pub(crate) async fn gateway(&self) -> Result<GatewayNode> {
         let info = self.describe().await?.info;
-        if info.kind != crate::kinds::GATEWAY {
-            tracing::warn!(node = self.id.0, actual = %info.kind, expected = crate::kinds::GATEWAY, "gateway connection selected another node kind");
+        if info.identifier != crate::kinds::GATEWAY {
+            tracing::warn!(node = self.id.0, actual = %info.identifier, expected = crate::kinds::GATEWAY, "gateway connection selected another node");
             return Err(Error::Unsupported);
         }
         Ok(GatewayNode::new(self.clone()))
@@ -542,7 +566,7 @@ fn select_coordinator(devices: &[UsbDevice], probes: &[Option<NodeDescription>])
         .zip(probes)
         .filter_map(|(device, probe)| {
             let description = probe.as_ref()?;
-            (description.info.kind == crate::kinds::GATEWAY).then_some(device)
+            (description.info.identifier == crate::kinds::GATEWAY).then_some(device)
         })
         .collect();
     match coordinators.len() {
@@ -570,7 +594,7 @@ mod tests {
 
     fn description(coordinator: bool) -> NodeDescription {
         let mut info = testing::info(NodeId(0));
-        info.kind = crate::kinds::node_kind(if coordinator { crate::kinds::GATEWAY } else { crate::kinds::SIDECAR }).unwrap();
+        info.identifier = crate::kinds::node_identifier(if coordinator { crate::kinds::GATEWAY } else { crate::kinds::SIDECAR }).unwrap();
         NodeDescription {
             info,
             satellites: heapless::Vec::new(),

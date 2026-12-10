@@ -47,7 +47,7 @@ async fn connected_enum_identity() {
         let (connection, device) = testing::connected();
         let server = testing::respond(device, move |_| {
             let mut info = testing::info(NodeId(123_456));
-            info.kind = helios_mesh::kinds::node_kind(kind).unwrap();
+            info.identifier = helios_mesh::kinds::node_identifier(kind).unwrap();
             helios_mesh_protocol::node::Response::Description(helios_mesh_protocol::node::NodeDescription {
                 info,
                 satellites: heapless::Vec::new(),
@@ -57,7 +57,7 @@ async fn connected_enum_identity() {
         });
         let handle = testing::node(connection, NodeId(123_456), false);
         let description = handle.describe().await.unwrap();
-        let typed = testing::typed(handle.clone(), description.info.kind());
+        let typed = testing::typed(handle.clone(), description.info.identifier());
         assert_eq!(matches!(typed, ConnectedNode::Generic(_)), kind == "acme.lamp");
         assert_eq!(typed.node().id(), NodeId(123_456));
         assert_eq!(SidecarNode::from_handle(handle.clone()).await.is_ok(), kind == helios_mesh::kinds::SIDECAR);

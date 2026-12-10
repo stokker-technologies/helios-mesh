@@ -104,9 +104,9 @@ create_exception!(helios_mesh, DuplicateRequestError, HeliosMeshError, "A reques
 
 create_exception!(
     helios_mesh,
-    ModuleError,
+    OperationError,
     HeliosMeshError,
-    "The node lacks the module, runs a different version of it, or the host does not know the module."
+    "The node lacks the operation, runs a different version of it, or the host has no descriptor for it."
 );
 
 create_exception!(
@@ -164,7 +164,7 @@ pub(crate) fn map_error(error: &helios_mesh::Error) -> PyErr {
         Error::BoundElsewhere { .. } => BoundElsewhereError::new_err(message),
         Error::Unavailable => UnavailableError::new_err(message),
         Error::DuplicateRequest => DuplicateRequestError::new_err(message),
-        Error::ModuleMissing { .. } | Error::ModuleMismatch { .. } | Error::UnknownModule(_) => ModuleError::new_err(message),
+        Error::OperationMissing { .. } | Error::OperationMismatch { .. } | Error::UnknownOperation(_) => OperationError::new_err(message),
     }
 }
 
@@ -191,7 +191,7 @@ pub(crate) fn register(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult
         ("BoundElsewhereError", py.get_type::<BoundElsewhereError>()),
         ("UnavailableError", py.get_type::<UnavailableError>()),
         ("DuplicateRequestError", py.get_type::<DuplicateRequestError>()),
-        ("ModuleError", py.get_type::<ModuleError>()),
+        ("OperationError", py.get_type::<OperationError>()),
     ];
     for (name, exception) in exceptions {
         module.add(name, exception)?;

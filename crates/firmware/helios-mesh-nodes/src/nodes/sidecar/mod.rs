@@ -7,11 +7,12 @@
  * ***
  */
 
-// Sidecar routes and complete pulse jobs over two independently owned pins.
+// The sidecar: the `helios.gpio` operations over two independently owned pins.
 
 /* === Modules === */
 
 pub mod jobs;
+mod operations;
 
 /* === Re-Exports === */
 
@@ -23,11 +24,8 @@ pub mod jobs;
 use embassy_executor::Spawner;
 
 // Local Imports
-use helios_mesh::{
-    AuxGpioConfigured, AuxGpioId, AuxGpioPulseScheduled, AuxiliaryPin, Board, Channel, ConfigureAuxGpio, Context, Node, PulseAuxGpio,
-    RequestError,
-};
-use jobs::{Jobs, Pulse};
+use helios_mesh::{AuxGpioId, AuxiliaryPin, Board, Channel, ChannelRef, Metadata, Node, RequestError, gpio};
+use jobs::Jobs;
 
 /* === Constants === */
 
@@ -63,36 +61,17 @@ impl Sidecar {
     }
 }
 
-#[helios_mesh::node]
 impl Node for Sidecar {
     type Config = ();
 
-    const KIND: &'static str = helios_mesh::kinds::SIDECAR;
+    type Operations = (gpio::Configure, gpio::Pulse);
 
-    #[helios_mesh::route]
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Node route signatures are asynchronous by the helios_mesh::node contract."
-    )]
-    async fn set_gpio(&mut self, _cx: &mut Context<'_, Self>, request: ConfigureAuxGpio) -> Result<AuxGpioConfigured, RequestError> {
-        self.channel(request.gpio)?.try_resources()?.set(request.mode)?;
-        Ok(AuxGpioConfigured { gpio: request.gpio, mode: request.mode })
-    }
+    type Events = ();
 
-    #[helios_mesh::route]
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Node route signatures are asynchronous by the helios_mesh::node contract."
-    )]
-    async fn pulse_gpio(&mut self, _cx: &mut Context<'_, Self>, request: PulseAuxGpio) -> Result<AuxGpioPulseScheduled, RequestError> {
-        let invocation = self.channel(request.gpio)?.submit(Pulse::new(request.duration_ms)?)?;
-        Ok(AuxGpioPulseScheduled {
-            gpio: request.gpio,
-            duration_ms: request.duration_ms,
-            invocation: invocation.id(),
-        })
+    const METADATA: Metadata = Metadata::new(helios_mesh::kinds::SIDECAR, "Sidecar").description("Two auxiliary GPIOs.");
+
+    fn channels(&self) -> impl Iterator<Item = ChannelRef<'_>> {
+        self.__helios_mesh_channels()
     }
 }
 

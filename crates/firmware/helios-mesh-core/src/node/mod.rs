@@ -19,7 +19,7 @@ pub mod storage;
 /* === Re-Exports === */
 
 pub use ctx::{ConfigCtx, Ctx, InvalidDocument, Origin};
-pub use definition::{MAX_STATUS_ROWS, Node, Outcome, Routed, StatusRow, StatusRows, StatusValue, composes, with_route};
+pub use definition::{Handle, MAX_STATUS_ROWS, Node, Operations, StatusRow, StatusRows, StatusValue};
 
 /* === Imports === */
 
@@ -58,19 +58,18 @@ use crate::{
 use helios_mesh_protocol::{
     diagnostics::JournalEvent,
     error::Error,
-    module::ModuleCatalog,
     node::{self as wire_node, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary, RequestId, SessionId},
     nodes,
     satellite::{MAX_SATELLITES, SatelliteReport},
     wire::{
         self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope, gateway,
-        operation::{OperationRequest, OperationSet, Route},
+        operation::{OperationRequest, OperationSet},
     },
 };
 
 /* === Constants === */
 
-// Node Operations The Runtime Answers For Every Node; Auxiliary GPIO Operations Belong To The Node's Routes.
+// Runtime Operations The Runtime Answers For Every Node; The Node's Own Operations Are Listed By `node.catalog`.
 const RUNTIME_OPERATIONS: OperationSet = OperationSet::EMPTY
     .with(wire_node::Describe::OPERATION)
     .with(wire_node::Status::OPERATION)
@@ -81,7 +80,7 @@ const RUNTIME_OPERATIONS: OperationSet = OperationSet::EMPTY
     .with(wire_node::CancelInvocation::OPERATION)
     .with(wire_node::Restart::OPERATION)
     .with(wire_node::Poll::OPERATION)
-    .with(wire_node::Modules::OPERATION);
+    .with(wire_node::Catalog::OPERATION);
 
 const TICK: Duration = Duration::from_millis(250);
 const INPUT_CAPACITY: usize = 8;
@@ -120,7 +119,8 @@ struct Admitted {
     usb: bool,
     mesh: bool,
     write: bool,
-    route: Route,
+    /// The node operation's index in its catalog; `None` for a runtime operation.
+    operation: Option<u8>,
 }
 
 #[derive(Clone, Copy)]
@@ -137,7 +137,6 @@ pub(crate) struct Shared<R: Node> {
     role: PhantomData<R>,
     identity: Identity,
     boot: BootReport,
-    catalog: ModuleCatalog,
     inputs: Channel<CriticalSectionRawMutex, Input, INPUT_CAPACITY>,
     usb_responses: Channel<CriticalSectionRawMutex, ResponseEnvelope, RESPONSE_CAPACITY>,
     mesh_replies: Channel<CriticalSectionRawMutex, MeshReply, 1>,
@@ -164,7 +163,7 @@ pub struct Runtime<R: Node, F: NorFlash, P: Platform> {
     inner: Inner<R, F, P>,
 }
 
-pub struct Handle<R: Node + 'static> {
+pub struct RuntimeHandle<R: Node + 'static> {
     shared: &'static Shared<R>,
 }
 
@@ -227,7 +226,6 @@ impl<R: Node> Shared<R> {
             role: PhantomData,
             identity,
             boot,
-            catalog: ModuleCatalog::compose(R::MODULES),
             inputs: Channel::new(),
             usb_responses: Channel::new(),
             mesh_replies: Channel::new(),
@@ -282,22 +280,22 @@ where
         self
     }
 
-    pub fn split(&'static mut self) -> (Runner<R, F, P>, Handle<R>) {
+    pub fn split(&'static mut self) -> (Runner<R, F, P>, RuntimeHandle<R>) {
         let shared: &'static Shared<R> = &self.shared;
         let inner: &'static mut Inner<R, F, P> = &mut self.inner;
-        (Runner { shared, inner }, Handle { shared })
+        (Runner { shared, inner }, RuntimeHandle { shared })
     }
 }
 
-impl<R: Node + 'static> Clone for Handle<R> {
+impl<R: Node + 'static> Clone for RuntimeHandle<R> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<R: Node + 'static> Copy for Handle<R> {}
+impl<R: Node + 'static> Copy for RuntimeHandle<R> {}
 
-impl<R: Node + 'static> Handle<R> {
+impl<R: Node + 'static> RuntimeHandle<R> {
     #[must_use]
     pub const fn node_id(&self) -> NodeId {
         self.shared.identity.node
@@ -404,9 +402,9 @@ where
             return;
         }
         // A request for another node is forwarded unread: only its destination
-        // knows which module its identifier names.
+        // knows which operation its identifier names.
         let admitted = if self.is_local(submission.destination) {
-            match resolve::<R>(&self.shared.catalog, &submission.request) {
+            match resolve::<R>(&submission.request) {
                 Ok(admitted) => Some(admitted),
                 Err(error) => {
                     self.finish_request(origin, request_id, error.into(), false).await;
@@ -431,7 +429,7 @@ where
     #[cfg(test)]
     async fn admit_test(&mut self, submission: Submission, now_ms: u64) -> Option<Response> {
         let admitted = if self.is_local(submission.destination) {
-            match resolve::<R>(&self.shared.catalog, &submission.request) {
+            match resolve::<R>(&submission.request) {
                 Ok(admitted) => Some(admitted),
                 Err(error) => return Some(error.into()),
             }
@@ -516,22 +514,16 @@ where
 
         let request_id = submission.request_id;
         let replayable = replay_key.map(|_| submission.request.clone());
-        let response = self.execute(submission, admitted.route, now_ms).await;
+        let response = self.execute(submission, admitted.operation, now_ms).await;
         if let (Some((peer, session)), Some(request)) = (replay_key, replayable) {
             self.inner.replay.insert(peer, session, request_id, request, response.clone());
         }
         Some(response)
     }
 
-    async fn execute(&mut self, submission: Submission, route: Route, now_ms: u64) -> Response {
-        match submission.request {
-            wire::Request::Node(request)
-                if !matches!(request, wire_node::Request::ConfigureAuxGpio(_) | wire_node::Request::PulseAuxGpio(_)) =>
-            {
-                self.answer_node(request)
-            }
-            request => {
-                let request = Routed { request, route };
+    async fn execute(&mut self, submission: Submission, operation: Option<u8>, now_ms: u64) -> Response {
+        match (submission.request, operation) {
+            (wire::Request::Operation(call), Some(index)) => {
                 let inner = &mut *self.inner;
                 let mut cx = Ctx {
                     node: self.shared.identity.node,
@@ -542,14 +534,15 @@ where
                     diagnostics: &self.shared.diagnostics,
                     role: PhantomData,
                 };
-                let outcome = inner.role.handle_request(&mut cx, request).await;
-                let mut response = outcome.response;
+                let mut response = <R::Operations as Operations<R>>::dispatch(&mut inner.role, &mut cx, index, &call.payload).await;
                 // A staged config store completes before the response is sent.
                 if !self.persist_staged_config() {
                     response = Error::Unavailable.into();
                 }
                 response
             }
+            (wire::Request::Node(request), None) => self.answer_node(request),
+            _ => Error::UnknownOperation.into(),
         }
     }
 
@@ -561,7 +554,7 @@ where
                 self.inner.coordinator.is_some(),
             ))
             .into(),
-            wire_node::Request::Modules(_) => wire_node::Response::Modules(self.shared.catalog.clone()).into(),
+            wire_node::Request::Catalog(request) => wire_node::Response::Catalog(R::CATALOG.page(request.start)).into(),
             wire_node::Request::Status(_) => wire_node::Response::Status(NodeStatus {
                 info: node_info::<R>(self.shared.identity.node),
                 auxiliary_gpio: self.inner.platform.auxiliary_gpio_modes(),
@@ -596,7 +589,6 @@ where
                 .role
                 .invocation_status(request.invocation)
                 .map_or_else(|| Error::NotFound.into(), |snapshot| wire_node::Response::InvocationStatus(snapshot).into()),
-            wire_node::Request::ConfigureAuxGpio(_) | wire_node::Request::PulseAuxGpio(_) => Error::Unsupported.into(),
             wire_node::Request::Restart(request) => {
                 self.inner.platform.restart(request.bootloader);
                 wire_node::Response::RestartScheduled { bootloader: request.bootloader }.into()
@@ -702,7 +694,7 @@ where
 
     fn publish_ui(&mut self) {
         let inner = &mut *self.inner;
-        let mut local = LocalPage::new(self.shared.identity.node, R::KIND);
+        let mut local = LocalPage::new(self.shared.identity.node, R::METADATA.identifier);
 
         let nearby_count = inner.services.peers.iter().count();
         let mut rows = StatusRows::new();
@@ -730,7 +722,7 @@ where
 
 pub(crate) fn node_info<R: Node>(node: NodeId) -> NodeInfo {
     NodeInfo {
-        kind: nodes::node_kind(R::KIND).unwrap_or_default(),
+        identifier: nodes::node_identifier(R::METADATA.identifier).unwrap_or_default(),
         id: node,
         firmware: FIRMWARE_VERSION,
     }
@@ -746,32 +738,30 @@ pub(crate) fn node_summary<R: Node>(node: NodeId) -> NodeSummary {
 
 /* === Private Functions === */
 
-/// Resolves a request this node serves: a runtime operation by its table entry, a module operation through the
-/// catalog, refusing an identifier encoded for another build of the module.
-fn resolve<R: Node>(catalog: &ModuleCatalog, request: &wire::Request) -> Result<Admitted, Error> {
-    let wire::Request::Module(request) = request else {
+/// Resolves a request this node serves: a runtime operation by its table entry, a node operation through the catalog,
+/// refusing an identifier encoded for another build of the operation.
+fn resolve<R: Node>(request: &wire::Request) -> Result<Admitted, Error> {
+    let wire::Request::Operation(call) = request else {
         let operation = request.operation().ok_or(Error::UnknownOperation)?;
         return Ok(Admitted {
             usb: operation.usb,
             mesh: operation.mesh,
             write: operation.write,
-            route: Route::Core(operation.id),
+            operation: None,
         });
     };
-    let (index, ordinal) = catalog.resolve(request.operation).ok_or(Error::UnknownOperation)?;
-    let module = R::MODULES.get(index).ok_or(Error::UnknownOperation)?;
-    if request.check != module.fingerprint.check() {
+    let (index, operation) = R::CATALOG.resolve(call.operation).ok_or(Error::UnknownOperation)?;
+    if call.check != operation.fingerprint.check() {
         return Err(Error::UnknownOperation);
     }
-    let operation = module.operation(ordinal).ok_or(Error::UnknownOperation)?;
-    if request.admission != operation.admission() {
+    if call.admission != operation.admission() {
         return Err(Error::InvalidInput);
     }
     Ok(Admitted {
         usb: operation.usb,
         mesh: operation.mesh,
         write: operation.write,
-        route: Route::Module { key: module.key, ordinal },
+        operation: Some(index),
     })
 }
 
@@ -793,14 +783,13 @@ fn node_description<R: Node>(node: NodeId, satellites: heapless::Vec<SatelliteRe
     NodeDescription {
         info: node_info::<R>(node),
         satellites,
-        operations: node_operations::<R>(gateway),
+        operations: node_operations(gateway),
     }
 }
 
-fn node_operations<R: Node>(gateway: bool) -> OperationSet {
-    let operations = RUNTIME_OPERATIONS.union(R::ROUTES);
-    // An Attached Coordinator Answers Node Listings Ahead Of The Node's Own Routes.
-    if gateway { operations.with(gateway::Nodes::OPERATION) } else { operations }
+const fn node_operations(gateway: bool) -> OperationSet {
+    // An Attached Coordinator Answers Node Listings.
+    if gateway { RUNTIME_OPERATIONS.with(gateway::Nodes::OPERATION) } else { RUNTIME_OPERATIONS }
 }
 
 /* === Tests === */
@@ -808,13 +797,12 @@ fn node_operations<R: Node>(gateway: bool) -> OperationSet {
 #[cfg(test)]
 mod tests {
     use helios_mesh_protocol::{
-        module::{MODULE_BASE, Module, ModuleDefinition, ModuleOperation, ModuleRequest},
-        motion,
-        wire::operation::RouteRequest,
+        contract::{Admission, Metadata, OPERATION_BASE, Operation, OperationCall},
+        gpio, motion,
     };
     extern crate std;
 
-    use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode, EventId};
+    use helios_mesh_protocol::node::{Accepted, AuxGpioId, AuxGpioMode, ChannelId, EventId, InvocationId};
 
     use super::*;
 
@@ -836,11 +824,17 @@ mod tests {
         }
     }
 
+    // The GPIO Operations In Sidecar Order.
     fn gpio_write() -> wire::Request {
-        wire::Request::Node(wire_node::Request::ConfigureAuxGpio(wire_node::ConfigureAuxGpio {
+        let request = gpio::Configure {
             gpio: AuxGpioId(1),
             mode: AuxGpioMode::DriveHigh,
-        }))
+        };
+        OperationCall::new::<gpio::Configure>(OPERATION_BASE, &request).unwrap().into()
+    }
+
+    fn gpio_pulse() -> wire::Request {
+        OperationCall::new::<gpio::Pulse>(OPERATION_BASE + 1, &gpio::Pulse { gpio: AuxGpioId(1), duration_ms: 1 }).unwrap().into()
     }
 
     fn describe_read() -> wire::Request {
@@ -856,7 +850,7 @@ mod tests {
             wire::Request::Gateway(helios_mesh_protocol::gateway::Request::Nodes(helios_mesh_protocol::gateway::Nodes { after: None }));
         let describe = wire::Request::Node(wire_node::Request::Describe(wire_node::Describe));
 
-        let admitted = |request: &wire::Request| resolve::<WedgeRole>(&ModuleCatalog::default(), request).unwrap();
+        let admitted = |request: &wire::Request| resolve::<WedgeRole>(request).unwrap();
         assert!(origin_allows(Origin::Usb, admitted(&poll)));
         assert!(origin_allows(lora(), admitted(&poll)));
         assert!(origin_allows(lora(), admitted(&diagnostics)));
@@ -868,11 +862,11 @@ mod tests {
 
     #[test]
     fn describe_lists_operations() {
-        let sidecar = node_operations::<WedgeRole>(false);
+        let sidecar = node_operations(false);
         assert!(sidecar.contains(wire_node::Describe::OPERATION) && sidecar.contains(wire_node::CancelInvocation::OPERATION));
-        assert!(sidecar.contains(wire_node::Modules::OPERATION));
-        assert!(!sidecar.contains(wire_node::PulseAuxGpio::OPERATION) && !sidecar.contains(gateway::Nodes::OPERATION));
-        assert!(node_operations::<WedgeRole>(true).contains(gateway::Nodes::OPERATION));
+        assert!(sidecar.contains(wire_node::Catalog::OPERATION));
+        assert!(!sidecar.contains(gateway::Nodes::OPERATION));
+        assert!(node_operations(true).contains(gateway::Nodes::OPERATION));
     }
 
     struct MotionRole;
@@ -880,30 +874,35 @@ mod tests {
     impl Node for MotionRole {
         type Config = ();
 
-        const KIND: &'static str = nodes::ROTATOR;
+        type Operations = (motion::MoveTo, motion::MoveRelative, motion::MoveTogether, motion::Stop, motion::SetHome, motion::Configure);
 
-        const MODULES: &'static [&'static ModuleDefinition] = &[<motion::Motion as Module>::DEFINITION];
+        type Events = ();
 
-        fn handle_request(&mut self, _cx: &mut Ctx<'_, Self>, _request: Routed) -> impl core::future::Future<Output = Outcome> {
-            core::future::ready(Outcome::reply(Error::Unsupported))
+        const METADATA: Metadata = Metadata::new(nodes::ROTATOR, "Rotator");
+    }
+
+    impl<O: Operation> Handle<O> for MotionRole {
+        fn call(
+            &mut self, _cx: &mut Ctx<'_, Self>, _request: O::Request,
+        ) -> impl core::future::Future<Output = Result<O::Response, Error>> {
+            core::future::ready(Err(Error::Unsupported))
         }
     }
 
-    #[expect(clippy::needless_pass_by_value, reason = "Tests build operations inline.")]
-    fn motion_request<O: ModuleOperation>(operation: O) -> wire::Request {
-        wire::Request::Module(ModuleRequest::new(&motion::Motion::DEFINITION.slot(MODULE_BASE), &operation).unwrap())
+    fn motion_request<O: Operation>(request: &O::Request) -> wire::Request {
+        let index = motion::OPERATIONS.iter().position(|definition| definition.key == O::DEFINITION.key).unwrap();
+        OperationCall::new::<O>(OPERATION_BASE + u8::try_from(index).unwrap(), request).unwrap().into()
     }
 
     #[test]
     fn dispatcher_classifies_write() {
         let restart = wire::Request::Node(wire_node::Request::Restart(wire_node::Restart { bootloader: None }));
-        let configure = motion_request(motion::Configure {
+        let configure = motion_request::<motion::Configure>(&motion::Configure {
             configuration: motion::Configuration { steppers: heapless::Vec::new() },
         });
-        let catalog = ModuleCatalog::compose(MotionRole::MODULES);
-        let is_write = |request: &wire::Request| resolve::<MotionRole>(&catalog, request).unwrap().write;
+        let is_write = |request: &wire::Request| resolve::<MotionRole>(request).unwrap().write;
 
-        assert!(is_write(&gpio_write()));
+        assert!(resolve::<ReplayNode>(&gpio_write()).unwrap().write);
         assert!(is_write(&restart));
         assert!(is_write(&configure));
         assert!(!is_write(&describe_read()));
@@ -912,21 +911,20 @@ mod tests {
     }
 
     #[test]
-    fn modules_resolve_through_catalog() {
-        let catalog = ModuleCatalog::compose(MotionRole::MODULES);
-        let stop = motion_request(motion::Stop { channel: wire_node::ChannelId(1) });
-        let admitted = resolve::<MotionRole>(&catalog, &stop).unwrap();
+    fn operations_resolve_through_catalog() {
+        let stop = motion_request::<motion::Stop>(&motion::Stop { channel: ChannelId(1) });
+        let admitted = resolve::<MotionRole>(&stop).unwrap();
         assert!(admitted.write && admitted.mesh && admitted.usb);
-        assert_eq!(admitted.route, <motion::Stop as RouteRequest>::ROUTE);
+        assert_eq!(admitted.operation, Some(3));
 
-        // A Node Without The Module, A Stale Check Byte And A Forged Admission Byte Are All Refused.
-        assert_eq!(resolve::<WedgeRole>(&ModuleCatalog::default(), &stop).unwrap_err(), Error::UnknownOperation);
-        let wire::Request::Module(mut stale) = stop.clone() else { unreachable!() };
+        // A Node Without The Operation, A Stale Check Byte And A Forged Admission Are All Refused.
+        assert_eq!(resolve::<WedgeRole>(&stop).unwrap_err(), Error::UnknownOperation);
+        let wire::Request::Operation(mut stale) = stop.clone() else { unreachable!() };
         stale.check ^= 0xFF;
-        assert_eq!(resolve::<MotionRole>(&catalog, &wire::Request::Module(stale)).unwrap_err(), Error::UnknownOperation);
-        let wire::Request::Module(mut forged) = stop else { unreachable!() };
-        forged.admission = helios_mesh_protocol::module::Admission(0);
-        assert_eq!(resolve::<MotionRole>(&catalog, &wire::Request::Module(forged)).unwrap_err(), Error::InvalidInput);
+        assert_eq!(resolve::<MotionRole>(&wire::Request::Operation(stale)).unwrap_err(), Error::UnknownOperation);
+        let wire::Request::Operation(mut forged) = stop else { unreachable!() };
+        forged.admission = Admission::default();
+        assert_eq!(resolve::<MotionRole>(&wire::Request::Operation(forged)).unwrap_err(), Error::InvalidInput);
     }
 
     #[test]
@@ -1000,11 +998,11 @@ mod tests {
         impl Node for TestRole {
             type Config = ();
 
-            const KIND: &'static str = nodes::SIDECAR;
+            type Operations = ();
 
-            fn handle_request(&mut self, _cx: &mut Ctx<'_, Self>, _request: Routed) -> impl core::future::Future<Output = Outcome> {
-                core::future::ready(Outcome::reply(Error::Unsupported))
-            }
+            type Events = ();
+
+            const METADATA: Metadata = Metadata::new(nodes::SIDECAR, "Sidecar");
         }
 
         let mut satellites = heapless::Vec::new();
@@ -1039,11 +1037,11 @@ mod tests {
     impl Node for WedgeRole {
         type Config = ();
 
-        const KIND: &'static str = nodes::SIDECAR;
+        type Operations = ();
 
-        fn handle_request(&mut self, _cx: &mut Ctx<'_, Self>, _request: Routed) -> impl core::future::Future<Output = Outcome> {
-            core::future::ready(Outcome::reply(Error::Unsupported))
-        }
+        type Events = ();
+
+        const METADATA: Metadata = Metadata::new(nodes::SIDECAR, "Sidecar");
     }
 
     struct WedgeFlash;
@@ -1107,25 +1105,35 @@ mod tests {
 
     impl Node for ReplayNode {
         type Config = ();
-        const KIND: &'static str = WedgeRole::KIND;
-        fn handle_request(&mut self, _cx: &mut Ctx<'_, Self>, request: Routed) -> impl core::future::Future<Output = Outcome> {
+
+        type Operations = (gpio::Configure, gpio::Pulse);
+
+        type Events = ();
+
+        const METADATA: Metadata = WedgeRole::METADATA;
+    }
+
+    impl Handle<gpio::Configure> for ReplayNode {
+        fn call(
+            &mut self, _cx: &mut Ctx<'_, Self>, request: gpio::Configure,
+        ) -> impl core::future::Future<Output = Result<gpio::Configure, Error>> {
+            core::future::ready(self.refuse().map(|()| request))
+        }
+    }
+
+    impl Handle<gpio::Pulse> for ReplayNode {
+        fn call(&mut self, _cx: &mut Ctx<'_, Self>, _request: gpio::Pulse) -> impl core::future::Future<Output = Result<Accepted, Error>> {
+            core::future::ready(self.refuse().map(|()| Accepted::one(ChannelId(1), InvocationId(1))))
+        }
+    }
+
+    impl ReplayNode {
+        fn refuse(&mut self) -> Result<(), Error> {
             if let Some(reason) = self.refusal {
-                return core::future::ready(Outcome::reply(Error::AuxGpio { gpio: AuxGpioId(1), reason }));
+                return Err(Error::AuxGpio { gpio: AuxGpioId(1), reason });
             }
             self.writes += 1;
-            core::future::ready(match request.request {
-                wire::Request::Node(wire_node::Request::ConfigureAuxGpio(request)) => {
-                    Outcome::reply(wire_node::Response::AuxGpioConfigured { gpio: request.gpio, mode: request.mode })
-                }
-                wire::Request::Node(wire_node::Request::PulseAuxGpio(request)) => {
-                    Outcome::reply(wire_node::Response::AuxGpioPulseScheduled {
-                        gpio: request.gpio,
-                        duration_ms: request.duration_ms,
-                        invocation: helios_mesh_protocol::node::InvocationId(1),
-                    })
-                }
-                _ => Outcome::reply(Error::Unsupported),
-            })
+            Ok(())
         }
     }
 
@@ -1158,7 +1166,7 @@ mod tests {
 
     fn lora_gpio_pulse(peer: NodeId, session: SessionId, request_id: RequestId) -> Submission {
         Submission {
-            request: wire_node::PulseAuxGpio { gpio: AuxGpioId(1), duration_ms: 1 }.into(),
+            request: gpio_pulse(),
             ..lora_gpio_write(peer, session, request_id)
         }
     }
@@ -1339,7 +1347,12 @@ mod tests {
 
     impl Node for MiddlewareNode {
         type Config = ();
-        const KIND: &'static str = WedgeRole::KIND;
+
+        type Operations = (gpio::Configure,);
+
+        type Events = ();
+
+        const METADATA: Metadata = WedgeRole::METADATA;
 
         fn before_request(&mut self, request: &mut wire::Request) -> Result<(), Error> {
             if matches!(request, wire::Request::Node(wire_node::Request::Poll(_))) {
@@ -1351,10 +1364,14 @@ mod tests {
         fn after_response(&mut self, _response: &mut Response) {
             self.responses += 1;
         }
+    }
 
-        fn handle_request(&mut self, _cx: &mut Ctx<'_, Self>, _request: Routed) -> impl core::future::Future<Output = Outcome> {
+    impl Handle<gpio::Configure> for MiddlewareNode {
+        fn call(
+            &mut self, _cx: &mut Ctx<'_, Self>, request: gpio::Configure,
+        ) -> impl core::future::Future<Output = Result<gpio::Configure, Error>> {
             self.writes += 1;
-            core::future::ready(Outcome::reply(wire_node::Response::Polled))
+            core::future::ready(Ok(request))
         }
     }
 

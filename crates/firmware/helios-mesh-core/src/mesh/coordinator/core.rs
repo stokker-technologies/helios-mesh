@@ -628,10 +628,10 @@ impl<const NODES: usize, const QUEUED: usize> GatewayCore<NODES, QUEUED> {
 
 /* === Private Functions === */
 
-/// The invocations a request may start: a module request declares it in its admission byte.
+/// The invocations a request may start: an operation call declares it in its admission.
 const fn admission_capacity(request: &Request) -> usize {
     match request {
-        Request::Module(request) => request.admission.invocations(),
+        Request::Operation(call) => call.admission.invocations(),
         _ => 0,
     }
 }
@@ -661,7 +661,7 @@ mod tests {
 
     fn info(id: u32) -> NodeInfo {
         NodeInfo {
-            kind: helios_mesh_protocol::nodes::node_kind(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
+            identifier: helios_mesh_protocol::nodes::node_identifier(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
             id: NodeId(id),
             firmware: FIRMWARE_VERSION,
         }
@@ -769,7 +769,7 @@ mod tests {
 
         let move_together = ScheduledRequest::new(
             node,
-            motion_request(motion::MoveTogether { moves: heapless::Vec::new() }),
+            motion_request::<motion::MoveTogether>(&motion::MoveTogether { moves: heapless::Vec::new() }),
             Priority::Interactive,
             0,
             100,
@@ -786,7 +786,7 @@ mod tests {
         // A single-invocation admission still fits in the one free slot.
         let move_to = ScheduledRequest::new(
             node,
-            motion_request(motion::MoveTo {
+            motion_request::<motion::MoveTo>(&motion::MoveTo {
                 channel: ChannelId(2),
                 target: motion::Target::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),

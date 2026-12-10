@@ -13,6 +13,7 @@
 
 pub mod config;
 pub mod jobs;
+mod operations;
 
 /* === Re-Exports === */
 
@@ -31,9 +32,9 @@ use {embassy_executor::Spawner, helios_mesh::BootReport, helios_mesh::SatelliteN
 // Local Imports
 use helios_mesh::Diagnostics;
 use helios_mesh::motor;
-use helios_mesh::{Accepted, Channel, Context, InvocationId, Node, RequestError as Error};
+use helios_mesh::{Accepted, Channel, ChannelRef, Context, InvocationId, Metadata, Node, RequestError as Error};
 use helios_mesh::{ChannelId, JournalEvent, motion};
-use jobs::{Home, Jobs, Stop, Turn};
+use jobs::{Jobs, Turn};
 
 /* === Constants === */
 
@@ -206,147 +207,18 @@ impl Rotator {
     }
 }
 
-#[helios_mesh::node]
 impl Node for Rotator {
     type Config = ();
-    const KIND: &'static str = helios_mesh::kinds::ROTATOR;
 
-    const MODULES: &'static [&'static helios_mesh::ModuleDefinition] = &[<helios_mesh::Motion as helios_mesh::Module>::DEFINITION];
+    type Operations = (motion::MoveTo, motion::MoveRelative, motion::MoveTogether, motion::Stop, motion::SetHome, motion::Configure);
 
-    #[helios_mesh::route]
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Node route signatures are asynchronous by the helios_mesh::node contract."
-    )]
-    async fn configure(&mut self, _cx: &mut Context<'_, Self>, request: motion::Configure) -> Result<motion::Response, Error> {
-        self.index(CHANNELS[0])?;
-        let config = Config::try_from(&request.configuration).map_err(|_| Error::InvalidInput)?;
-        if self.channels().any(|channel| !channel.is_idle()) {
-            return Err(Error::Busy);
-        }
-        let mut first = self.channel_1.try_resources()?;
-        let mut second = self.channel_2.try_resources()?;
-        if first.faulted || second.faulted {
-            return Err(Error::Unavailable);
-        }
-        // Both locks exclude other producers; the driver can only free space.
-        if !first.motor.can_accept() || !second.motor.can_accept() {
-            return Err(Error::Busy);
-        }
-        for (index, channel) in [&mut *first, &mut *second].into_iter().enumerate() {
-            channel.motor.try_reconfigure(config.motor(index)).map_err(|_| Error::Busy)?;
-            channel.configuration = Some(config.steppers[index]);
-            channel.homed = false;
-            channel.position = 0;
-        }
-        Ok(motion::Response::Configured)
-    }
+    type Events = ();
 
-    #[helios_mesh::route]
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Node route signatures are asynchronous by the helios_mesh::node contract."
-    )]
-    async fn turn_to(&mut self, cx: &mut Context<'_, Self>, request: motion::MoveTo) -> Result<Accepted, Error> {
-        let motion::Target::Rotational { microdegrees } = request.target else {
-            return Err(Error::Unsupported);
-        };
-        self.submit_turn(
-            cx,
-            request.channel,
-            Requested::Absolute(microdegrees),
-            request.settings,
-            Instant::now() + Duration::from_millis(20),
-        )
-    }
+    const METADATA: Metadata =
+        Metadata::new(helios_mesh::kinds::ROTATOR, "Rotator").description("Two rotational stepper channels on a motor wing.");
 
-    #[helios_mesh::route]
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Node route signatures are asynchronous by the helios_mesh::node contract."
-    )]
-    async fn turn_by(&mut self, cx: &mut Context<'_, Self>, request: motion::MoveRelative) -> Result<Accepted, Error> {
-        let motion::Delta::Rotational { microdegrees } = request.delta else {
-            return Err(Error::Unsupported);
-        };
-        self.submit_turn(
-            cx,
-            request.channel,
-            Requested::Relative(microdegrees),
-            request.settings,
-            Instant::now() + Duration::from_millis(20),
-        )
-    }
-
-    #[helios_mesh::route]
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Node route signatures are asynchronous by the helios_mesh::node contract."
-    )]
-    async fn home(&mut self, _cx: &mut Context<'_, Self>, request: motion::SetHome) -> Result<Accepted, Error> {
-        let index = self.index(request.channel)?;
-        if self.channel(index).try_resources()?.configuration.is_none() {
-            return Err(Error::Conflict);
-        }
-        let invocation = self.channel(index).submit(Home { active: false })?;
-        Ok(Accepted::one(request.channel, invocation.id()))
-    }
-
-    #[helios_mesh::route]
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Node route signatures are asynchronous by the helios_mesh::node contract."
-    )]
-    async fn stop(&mut self, _cx: &mut Context<'_, Self>, request: motion::Stop) -> Result<Accepted, Error> {
-        let index = self.index(request.channel)?;
-        self.channel(index).cancel_all();
-        let invocation = self.channel(index).submit(Stop { active: false })?;
-        Ok(Accepted::one(request.channel, invocation.id()))
-    }
-
-    #[helios_mesh::route]
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Node route signatures are asynchronous by the helios_mesh::node contract."
-    )]
-    async fn together(&mut self, cx: &mut Context<'_, Self>, request: motion::MoveTogether) -> Result<Accepted, Error> {
-        if request.moves.len() != 2 {
-            return Err(Error::InvalidInput);
-        }
-        let start = Instant::now() + Duration::from_millis(20);
-        for (index, movement) in request.moves.iter().enumerate() {
-            if self.index(movement.channel)? != index || !self.channel(index).is_idle() {
-                return Err(Error::Busy);
-            }
-            let motion::Target::Rotational { microdegrees } = movement.target else {
-                return Err(Error::Unsupported);
-            };
-            self.channel(index).try_resources()?.validate(Requested::Absolute(microdegrees), movement.settings)?;
-            self.channel(index).can_submit()?;
-        }
-        let mut accepted = Accepted::default();
-        for (index, movement) in request.moves.iter().enumerate() {
-            let motion::Target::Rotational { microdegrees } = movement.target else { unreachable!() };
-            let target = self.channel(index).try_resources()?.validate(Requested::Absolute(microdegrees), movement.settings)?;
-            let invocation = self.channel(index).submit(Turn {
-                requested: Requested::Absolute(microdegrees),
-                settings: movement.settings,
-                start,
-                active: None,
-            })?;
-            record_admission(cx, movement.channel, invocation.id(), target);
-            let _ = accepted.invocations.push(helios_mesh::InvocationRef {
-                channel: movement.channel,
-                invocation: invocation.id(),
-            });
-        }
-        Ok(accepted)
+    fn channels(&self) -> impl Iterator<Item = ChannelRef<'_>> {
+        self.__helios_mesh_channels()
     }
 }
 
@@ -393,14 +265,11 @@ mod tests {
     }
 
     #[test]
-    fn routes_list_motion() {
-        // Motion operations are module routes: they add no runtime bits, and the rotator composes the motion module.
-        assert_eq!(Rotator::ROUTES, helios_mesh::OperationSet::EMPTY);
-        assert_eq!(Rotator::KIND, "helios.rotator");
-        let catalog = helios_mesh::ModuleCatalog::compose(Rotator::MODULES);
-        assert_eq!(catalog.modules.len(), 1);
-        assert_eq!(catalog.modules[0].key, <helios_mesh::Motion as helios_mesh::Module>::DEFINITION.key);
-        assert_eq!(catalog.modules[0].operations, 6);
+    fn catalog_lists_motion() {
+        // The rotator serves the motion operations in their canonical order, so hosts and tests agree on identifiers.
+        assert_eq!(Rotator::METADATA.identifier, "helios.rotator");
+        assert_eq!(Rotator::CATALOG.operations, motion::OPERATIONS);
+        assert_eq!(Rotator::CATALOG.events, &[]);
     }
 
     #[test]
@@ -500,10 +369,18 @@ mod tests {
             count: Channel<SetCount, u32>,
         }
 
-        #[helios_mesh::node]
         impl Node for Mixed {
             type Config = ();
-            const KIND: &'static str = helios_mesh::kinds::SIDECAR;
+
+            type Operations = ();
+
+            type Events = ();
+
+            const METADATA: Metadata = Metadata::new(helios_mesh::kinds::SIDECAR, "Mixed");
+
+            fn channels(&self) -> impl Iterator<Item = ChannelRef<'_>> {
+                self.__helios_mesh_channels()
+            }
         }
 
         let flag = std::boxed::Box::leak(std::boxed::Box::new(ChannelStorage::<SetFlag, bool>::new(1, Some(false)))).channel();
@@ -551,7 +428,7 @@ mod tests {
             channel_2: channel(2),
         };
         for (index, channel) in node.motor_channels().into_iter().enumerate() {
-            let invocation = channel.submit(Jobs::Home(Home { active: false })).unwrap();
+            let invocation = channel.submit(Jobs::Home(jobs::Home { active: false })).unwrap();
             let snapshot = node.invocation_status(invocation.id()).unwrap();
             assert_eq!(snapshot.channel, CHANNELS[index]);
             node.cancel_invocation(invocation.id()).unwrap();

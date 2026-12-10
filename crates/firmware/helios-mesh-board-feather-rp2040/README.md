@@ -271,7 +271,7 @@ requiring `std`. The Python adapter translates host errors into its existing
 Native firmware tests use `defmt`'s byte-capture test runtime through development
 dependencies. RP2040 images use `defmt-rtt` through the normal firmware graph.
 
-A node implements `helios_mesh::Node`. Its typed routes submit ordinary job structs to
+A node implements `helios_mesh::Node`. Its operation handlers submit ordinary job structs to
 independent channels. The shared runtime owns the protocol entry points, transport
 rules, replay protection, and diagnostics. Firmware authors depend on `helios_mesh`
 with `default-features = false` and `features = ["firmware"]`.
@@ -291,8 +291,9 @@ pub struct Sidecar {
 `Channel<Jobs, Resources>` owns a bounded queue and its resource value. The job
 catalog's associated resource type must match the channel's resource type; Rust
 rejects a mismatch. Channels execute independently, with sequential jobs within
-each channel. `#[helios_mesh::node]` generates permanent storage, worker tasks, startup,
-and the Node::channels() enumeration. There are no authored statics, worker IDs, handles, or
+each channel. `#[helios_mesh::node]` on the struct generates permanent storage, worker tasks,
+startup, and a `__helios_mesh_channels()` enumeration that `Node::channels()` returns.
+This attribute goes when lanes replace channels. There are no authored statics, worker IDs, handles, or
 runners for this wiring.
 
 The generated constructor starts each worker once:
@@ -327,26 +328,28 @@ Sidecar, and starts the shared runtime residents.
 
 ### Node Identity And Channel Management
 
-Each implementation declares its kind and the modules it composes:
+Each implementation declares its metadata, the operations it serves, and the
+events it emits:
 
 ```rust
-#[helios_mesh::node]
 impl helios_mesh::Node for Rotator {
     type Config = ();
-    const KIND: &'static str = helios_mesh::kinds::ROTATOR;
-    const MODULES: &'static [&'static helios_mesh::ModuleDefinition] =
-        &[<helios_mesh::Motion as helios_mesh::Module>::DEFINITION];
+    type Operations = (motion::MoveTo, motion::MoveRelative, motion::MoveTogether, motion::Stop, motion::SetHome, motion::Configure);
+    type Events = ();
 
-    // Typed routes...
+    const METADATA: helios_mesh::Metadata = helios_mesh::Metadata::new(helios_mesh::kinds::ROTATOR, "Rotator");
 }
 ```
 
-`KIND` is a dotted label of at most 24 bytes; it names the build and implies no
-API. `MODULES` lists the modules the node serves, in slot order; `node.modules`
-reports them. The runtime owns the instance's distinct `NodeId`; two Sidecars
-share a kind but have different device identities. Handlers read their device ID through `Context::node_id()`.
-There is no separate `Profile` or duplicated status-row schema.
-Live status rows are supplied through `Node::status()`.
+`METADATA.identifier` is a dotted label of at most 24 bytes; it names the
+build and implies no API. `Operations` lists the operations the node serves:
+the tuple's order assigns their identifiers from `0x40`, and `node.catalog`
+reports them. `Node::CATALOG` is derived at compile time, so a malformed
+identifier or a duplicated operation fails the build. The runtime owns the
+instance's distinct `NodeId`; two Sidecars share an identifier but have
+different device identities. Handlers read their device ID through
+`Context::node_id()`. There is no separate `Profile` or duplicated status-row
+schema. Live status rows are supplied through `Node::status()`.
 
 `Node::channels()` returns borrowed `helios_mesh::ChannelRef` views in declaration order.
 It neither allocates storage nor starts tasks. A node without channels returns
@@ -445,7 +448,7 @@ pub struct CustomRotator {
 ```
 
 Each channel retains its whole resource bundle through execution and cleanup.
-A short route can call `channel.try_resources()?`; that returns `Busy` while a
+A short handler can call `channel.try_resources()?`; that returns `Busy` while a
 job owns the resources. The async mutex is internal, allowing this direct access
 without exposing synchronization generics. Distinct channels have distinct locks.
 
@@ -536,42 +539,34 @@ Sidecar's Pulse budget is its validated pulse duration plus one second of
 execution margin. This is a software execution bound, not a hardware pulse-width
 guarantee.
 
-### Typed Route Responses
+### Operation Handlers
 
-A route returns a concrete payload implementing `Into<helios_mesh::Response>`; the
-dispatcher performs the conversion:
+A node serves operation `O` by implementing `helios_mesh::Handle<O>`, one file
+per operation in the node's `operations/` module. The handler takes the
+operation's request type and returns its response type; the runtime decodes
+and encodes both:
 
 ```rust
-#[helios_mesh::route]
-async fn set_gpio(
-    &mut self,
-    _cx: &mut helios_mesh::Context<'_, Self>,
-    request: helios_mesh::ConfigureAuxGpio,
-) -> Result<helios_mesh::AuxGpioConfigured, helios_mesh::RequestError> {
-    self.channel(request.gpio)?.try_resources()?.set(request.mode)?;
-    Ok(helios_mesh::AuxGpioConfigured { gpio: request.gpio, mode: request.mode })
+impl Handle<gpio::Configure> for Sidecar {
+    fn call(&mut self, _cx: &mut Context<'_, Self>, request: gpio::Configure) -> impl Future<Output = Result<gpio::Configure, RequestError>> {
+        ready(self.channel(request.gpio).and_then(|channel| channel.try_resources()?.set(request.mode)).map(|()| request))
+    }
 }
 ```
 
-Sidecar returns `AuxGpioConfigured` and `AuxGpioPulseScheduled`. Rotator's
-motion routes take module operation types such as `helios_mesh::MoveTo` and
-return `helios_mesh::Accepted` (the invocations they started) or the module's
-`MotionResponse`. Routes returning the complete response enum remain
-supported.
+Sidecar serves `helios.gpio.configure` and `helios.gpio.pulse`; Rotator serves
+the `helios.motion` operations. Operations that start work, such as
+`helios.motion.move_to` or `helios.gpio.pulse`, declare `INVOCATIONS` and
+return `helios_mesh::Accepted` (the invocations they started).
 
 ### Guaranteed Entry Points And Middleware
 
-`#[helios_mesh::node]` builds dispatch from `#[helios_mesh::route]` methods and returns
-`Unsupported` when no route matches. Do not implement the generated
-`Request` type or `handle_request` manually in that impl.
-
 Describe, status, identify, diagnostics, journal, invocation status,
-cancellation, restart, and polling always enter through the runtime.
-Invocation status and cancellation use the default Node methods to search
-`Node::channels()`. Explicit custom hooks can override those defaults.
-GPIO and module operations require explicit node routes. A module operation
-routes only when the node lists its module in `MODULES` (a compile-time
-check); a request for a module the node lacks answers `UnknownOperation`.
+cancellation, restart, polling, and the catalog always enter through the
+runtime. Invocation status and cancellation use the default Node methods to
+search `Node::channels()`. Explicit custom hooks can override those defaults.
+Every other operation reaches the node only through its `Operations` tuple; a
+call for an operation the node does not list answers `UnknownOperation`.
 
 Optional `before_request(&mut Request)` and `after_response(&mut Response)`
 methods provide synchronous middleware. Request rewriting runs before origin,
@@ -579,23 +574,24 @@ write-binding, and replay checks, so those gates see the rewritten request.
 Use middleware for bounded inspection or transformation; put long work in jobs.
 See [Request Pipeline](#request-pipeline) for ordering.
 
-### Adding A Node Or Module In A Fork
+### Adding A Node Or Operation In A Fork
 
-1. Declare any new operations as a module with `helios_mesh::module!`: a
-   dotted id, typed request, response, and event payloads deriving
-   `Serialize`, `Deserialize`, and `Schema`, and one entry per operation with
-   its rules (`usb`, `mesh`, `write`, `urgent`, `invocations = n`). The macro
-   derives the module's key, fingerprint, and per-operation routing.
-2. Add the node implementation and its private job catalog under
-   `helios-mesh-nodes/src/nodes/`. Set `KIND` to a new dotted label, list its
-   modules in `MODULES`, and write one `#[helios_mesh::route]` per operation.
-   Write its resources as normal Rust types.
+1. Declare each new operation as a type implementing `helios_mesh::Operation`:
+   a `METADATA` with a dotted identifier, `type Request` and `type Response`
+   deriving `Serialize`, `Deserialize`, and `Schema`, and any rule constants
+   that differ from the defaults (`USB`, `MESH`, `WRITE`, `PRIORITY`,
+   `INVOCATIONS`). Its key and fingerprint derive at compile time.
+2. Add the node implementation, its `operations/` module with one
+   `Handle<O>` file per operation, and its private job catalog under
+   `helios-mesh-nodes/src/nodes/`. Set `METADATA` to a new dotted identifier
+   and list its operations in `Operations`. Write its resources as normal Rust
+   types.
 3. Add a composition root that declares the complete hardware assembly and
    takes each resource once. Register the firmware binary and its build artifact.
 4. Hosts need no rebuild to reach the node: it connects as
    `ConnectedNode::Generic`, and `NodeHandle::call` (Rust) or
-   `operation` with a registered descriptor (Rust, Python) drives its modules.
-   The Gateway forwards module operations without changes. A typed host
+   `operation` with a registered descriptor (Rust, Python) drives its
+   operations. The Gateway forwards operations without changes. A typed host
    wrapper in `helios_mesh` and Python is optional.
 
 The Rust catalogs contain registrations; behavior lives in added sibling files.
@@ -606,7 +602,7 @@ There are no TOML node, request, response, job, or wing data catalogs.
 `helios-mesh-core::node::Runtime<N, F, P>` owns one node definition, storage, replay,
 radio write binding, diagnostics, and transport response queues. Splitting it
 yields one runner and shareable transport handles. USB and mesh enter the same
-runner; a node cannot replace the shared dispatcher by defining routes.
+runner; a node cannot replace the shared dispatcher by serving operations.
 
 ### Request Order
 
@@ -616,36 +612,36 @@ runner; a node cannot replace the shared dispatcher by defining routes.
 4. Record transport activity and apply the radio write binding.
 5. Resolve duplicate radio requests through the replay cache.
 6. Route by destination. Forward remote requests through the gateway coordinator.
-7. Answer shared entry points, or invoke the node's generated typed route dispatch.
+7. Answer shared entry points, or dispatch to the node's `Handle<O>` for the resolved operation.
 8. Persist any staged configuration before returning its response.
 9. Invoke `Node::after_response`, update diagnostics, and publish the correlated response.
 
 Response middleware also sees rejections. Request middleware is synchronous and
 must remain bounded. It executes on retries before replay lookup, so it must not
 perform physical work or rely on exactly-once execution. Put physical effects in
-routes or jobs. A rewritten read cannot bypass write binding, and a rewritten
+operation handlers or jobs. A rewritten read cannot bypass write binding, and a rewritten
 mesh request cannot bypass USB-only restrictions; both are regression-tested.
 
 ### Shared Entry Points
 
 Describe, status, identify, diagnostics, journal, invocation status, cancellation,
-restart, and polling belong to the runtime on every node. Describe takes the kind
-from `Node::KIND` and the sealed boot report; `node.modules` reports the
-composed module catalog. Status includes board GPIO
+restart, polling, and the catalog belong to the runtime on every node. Describe
+takes the identifier from `Node::METADATA` and the sealed boot report;
+`node.catalog` reports the node's operations and events, one page at a time. Status includes board GPIO
 allocation separately from current modes. Job lookup and cancellation call the
-node's `invocation_status` and `cancel_invocation` hooks through these shared routes.
+node's `invocation_status` and `cancel_invocation` hooks through these shared entry points.
 Their default implementations enumerate `Node::channels()`, independent of each
 channel's concrete job catalog or resources.
 
-GPIO and module operations are explicit node requests. The runtime resolves a
-module request's identifier through the node's catalog, checks its fingerprint
-check byte and admission byte, and the macro decodes the payload for the
-matching route. Successful typed payloads are converted into the wire response
-at dispatch. If none matches, the response is `Unsupported`. Gateway brokerage requires a composed coordinator.
+Node operations, GPIO included, are served by the node. The runtime resolves an
+operation call's identifier through `Node::CATALOG`, checks its fingerprint
+check byte and admission, decodes the request, calls the node's `Handle<O>`,
+and encodes the response. An identifier the node does not serve answers
+`UnknownOperation`. Gateway brokerage requires a composed coordinator.
 
 ### Origin Restrictions
 
-Gateway roster requests are direct-USB-only. Universal, GPIO, and module
+Gateway roster requests are direct-USB-only. Runtime and node operation
 requests can arrive over USB or radio as their operation rules allow. Version and origin refusals do not trust event
 acknowledgment claims. Transport origin is supplied by the reader/responder,
 not accepted from the caller's payload.
@@ -670,9 +666,9 @@ a new request ID is new work, not a retry of the original admission.
 
 ### Jobs And Cancellation
 
-Routes validate input and call `Channel::submit`. This is immediate bounded
-admission: `Busy` means no work was queued. Submission returns a local `JobInvocation`; routes return its `id()` on the
-wire. Admission does not mean physical completion. The route then returns to the dispatcher
+Operation handlers validate input and call `Channel::submit`. This is immediate bounded
+admission: `Busy` means no work was queued. Submission returns a local `JobInvocation`; handlers return its `id()` in
+`Accepted`. Admission does not mean physical completion. The handler then returns to the dispatcher
 while the worker waits for its resource, validates initialization, runs, and
 cleans up. Invocation history belongs to the channel; no completion-event callback
 or second dispatcher invocation ring is needed.
@@ -730,7 +726,7 @@ resource access as well as complete jobs.
 - One radio owner runs a responder on leaf nodes or the coordinator on Gateway.
   A missing radio leaves USB service available.
 - Display residents run only after their declared wing boots successfully.
-- Sidecar and Rotator each spawn two job workers. Routes enqueue complete workflows;
+- Sidecar and Rotator each spawn two job workers. Operation handlers enqueue complete workflows;
   workers own resource locks through execution and cleanup.
 
 ```mermaid
@@ -760,7 +756,7 @@ Core 0 remains responsible for transport and job orchestration. Core affinity is
 explicit in `crates/firmware/helios-mesh-nodes/src/bin/rotator.rs`.
 
 A job waiting for a timer or driver completion yields to Embassy. Blocking work
-still blocks its executor and must be kept out of routes and workers. Interrupt
+still blocks its executor and must be kept out of operation handlers and workers. Interrupt
 handlers should signal a bounded driver channel or Embassy signal; the job awaits
 that driver result in its existing flow. This does not require a new node-level
 event catalog.

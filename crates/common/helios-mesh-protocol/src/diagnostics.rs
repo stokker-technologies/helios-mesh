@@ -96,7 +96,7 @@ pub enum JournalEvent {
         target: Target,
     },
 
-    /// An event queued for a peer: its identifier and its kind byte (`0x01` invocation, a module's base slot otherwise).
+    /// An event queued for a peer: its identifier and its kind byte (`0x01` invocation, the node's event kind otherwise).
     EventQueued {
         peer: NodeId,
         event: EventId,

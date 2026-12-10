@@ -127,7 +127,6 @@ __all__ = [
     "Mechanics",
     "Metadata",
     "Microsteps",
-    "ModuleError",
     "NodeDescription",
     "NodeDiagnostics",
     "NodeHandle",
@@ -139,6 +138,7 @@ __all__ = [
     "NodeSummary",
     "NodeUnreachableError",
     "NotFoundError",
+    "OperationError",
     "Power",
     "ProtocolMismatchError",
     "Record",
@@ -168,7 +168,7 @@ __all__ = [
     "motion",
     "node",
     "now_us",
-    "register_module",
+    "register_operation",
     "usb_devices",
 ]
 
@@ -250,7 +250,7 @@ class ConflictError(HeliosMeshError): ...
 class BoundElsewhereError(HeliosMeshError): ...
 class UnavailableError(HeliosMeshError): ...
 class DuplicateRequestError(HeliosMeshError): ...
-class ModuleError(HeliosMeshError): ...
+class OperationError(HeliosMeshError): ...
 
 @final
 class UsbDevice:
@@ -275,7 +275,7 @@ class _PendingProbe:
 # === Public Functions === #
 
 async def discover(kind: str | None = None) -> list[DiscoveredNode]: ...
-def register_module(descriptor: str) -> str: ...
+def register_operation(descriptor: str) -> str: ...
 def usb_devices() -> list[UsbDevice]: ...
 
 # === Private Functions === #

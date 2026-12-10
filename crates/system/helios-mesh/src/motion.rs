@@ -14,10 +14,10 @@
 /* === Re-Exports === */
 
 pub use helios_mesh_protocol::motion::{
-    Configuration, Configure, Limits, Mechanics, Microsteps, MoveRelative, MoveTo, MoveTogether, Power, Response, SetHome, Settings,
-    StepperConfiguration, Stop,
+    Configuration, Configure, Limits, Mechanics, Microsteps, MoveRelative, MoveTo, MoveTogether, OPERATIONS, Power, Response, SetHome,
+    Settings, StepperConfiguration, Stop,
 };
-pub use helios_mesh_protocol::motion::{Delta, Description, Kind, Target, Timing};
+pub use helios_mesh_protocol::motion::{Delta, Description, Event, Kind, STOP_PRIORITY, Target, Timing};
 
 /* === Imports === */
 
@@ -134,13 +134,14 @@ impl Axis {
         let delta = self.rotational_delta(degrees)?;
         let invocation = self
             .node
-            .call(motion::MoveRelative {
+            .call::<motion::MoveRelative>(&motion::MoveRelative {
                 channel: self.id(),
                 delta,
                 settings: wire::Settings { speed, acceleration },
             })
             .await?
-            .invocation()?;
+            .invocation()
+            .ok_or(Error::UnexpectedResponse)?;
         Ok(self.node.invocation(invocation))
     }
 
@@ -148,23 +149,30 @@ impl Axis {
         let target = self.rotational_target(degrees)?;
         let invocation = self
             .node
-            .call(motion::MoveTo {
+            .call::<motion::MoveTo>(&motion::MoveTo {
                 channel: self.id(),
                 target,
                 settings: wire::Settings { speed, acceleration },
             })
             .await?
-            .invocation()?;
+            .invocation()
+            .ok_or(Error::UnexpectedResponse)?;
         Ok(self.node.invocation(invocation))
     }
 
     pub async fn start_zero(&self) -> Result<Invocation> {
-        let invocation = self.node.call(motion::SetHome { channel: self.id() }).await?.invocation()?;
+        let invocation = self
+            .node
+            .call::<motion::SetHome>(&motion::SetHome { channel: self.id() })
+            .await?
+            .invocation()
+            .ok_or(Error::UnexpectedResponse)?;
         Ok(self.node.invocation(invocation))
     }
 
     pub async fn start_stop(&self) -> Result<Invocation> {
-        let invocation = self.node.call(motion::Stop { channel: self.id() }).await?.invocation()?;
+        let invocation =
+            self.node.call::<motion::Stop>(&motion::Stop { channel: self.id() }).await?.invocation().ok_or(Error::UnexpectedResponse)?;
         Ok(self.node.invocation(invocation))
     }
 
@@ -217,7 +225,7 @@ impl AxesGuard {
                 })
                 .map_err(|_| Error::InvalidArgument("more axes than motion channels"))?;
         }
-        let accepted = self.node.call(motion::MoveTogether { moves: wire_moves }).await?.accepted()?;
+        let accepted = self.node.call::<motion::MoveTogether>(&motion::MoveTogether { moves: wire_moves }).await?;
         Ok(accepted.invocations.iter().map(|started| self.node.invocation(started.invocation)).collect())
     }
 }

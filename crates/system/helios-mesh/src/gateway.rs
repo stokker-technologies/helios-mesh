@@ -111,7 +111,7 @@ impl GatewayNode {
 
     pub async fn scan_one(&self, kind: Option<&str>) -> Result<NodeSummary> {
         let matches: Vec<NodeSummary> =
-            self.scan().await?.into_iter().filter(|summary| kind.is_none_or(|kind| summary.info.kind() == kind)).collect();
+            self.scan().await?.into_iter().filter(|summary| kind.is_none_or(|kind| summary.info.identifier() == kind)).collect();
         match <[NodeSummary; 1]>::try_from(matches) {
             Ok([summary]) => Ok(summary),
             Err(matches) if matches.is_empty() => Err(Error::NotFound),
@@ -122,7 +122,7 @@ impl GatewayNode {
     pub async fn connect_node(&self, target: impl Into<NodeTarget>) -> Result<crate::ConnectedNode> {
         let id = match target.into() {
             NodeTarget::Summary(summary) => {
-                return Ok(crate::ConnectedNode::from_verified(self.remote(summary.info.id), summary.info.kind()));
+                return Ok(crate::ConnectedNode::from_verified(self.remote(summary.info.id), summary.info.identifier()));
             }
             NodeTarget::Id(id) => id,
         };
@@ -131,7 +131,7 @@ impl GatewayNode {
         if info.id != id {
             return Err(Error::UnexpectedResponse);
         }
-        Ok(crate::ConnectedNode::from_verified(node, info.kind()))
+        Ok(crate::ConnectedNode::from_verified(node, info.identifier()))
     }
 
     #[must_use]

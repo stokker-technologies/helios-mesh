@@ -7,12 +7,12 @@
  * ***
  */
 
-// Stable wire identifiers for runtime operations, responses, events and errors, and the slot range modules take.
+// Stable wire identifiers for runtime operations, responses, events and errors, and the range node operations take.
 //
-// Every value that crosses the wire starts with a one-byte identifier. Identifiers below `MODULE_BASE` belong to the node
-// runtime and are never reused; a schema change gives the operation a new identifier. Identifiers from `MODULE_BASE`
-// belong to whichever module a node's catalog placed there, and a receiver answers an identifier it does not serve
-// with `Error::UnknownOperation`.
+// Every value that crosses the wire starts with a one-byte identifier. Identifiers below `OPERATION_BASE` belong to the
+// node runtime and are never reused; a schema change gives the operation a new identifier. Identifiers from
+// `OPERATION_BASE` belong to whichever operation or event a node's catalog placed there, and a receiver answers an
+// identifier it does not serve with `Error::UnknownOperation`.
 
 /* === Modules === */
 
@@ -33,14 +33,13 @@ use serde::{
 // Local Imports
 use super::{EventPayload, InvocationEvent, Request, Response, gateway, node};
 use crate::{
+    contract::{NodeEvent, OPERATION_BASE, OPERATION_END, OPERATION_LAST, OperationCall, Payload},
     error::Error,
-    module::{MODULE_BASE, MODULE_END, MODULE_LAST, ModuleEvent, ModuleKey, ModuleRequest, Payload},
 };
 
 /* === Constants === */
 
-const RESPONSE_MODULE: u8 = 0x40;
-const RESPONSE_ACCEPTED: u8 = 0x41;
+const RESPONSE_OPERATION: u8 = 0x40;
 const RESPONSE_ERROR: u8 = 0xFF;
 const EVENT_INVOCATION: u8 = 0x01;
 
@@ -49,35 +48,27 @@ const EVENT_INVOCATION: u8 = 0x01;
 macro_rules! operations {
     ($($group:ident($module:ident)::$variant:ident = $id:literal, $name:literal, usb: $usb:literal, mesh: $mesh:literal, write: $write:literal;)*) => {
         /// Every runtime operation, in identifier order.
-        pub const OPERATIONS: &[Operation] = &[$(Operation { id: $id, name: $name, usb: $usb, mesh: $mesh, write: $write }),*];
+        pub const OPERATIONS: &[RuntimeOperation] = &[$(RuntimeOperation { id: $id, name: $name, usb: $usb, mesh: $mesh, write: $write }),*];
 
         $(
             impl OperationRequest for $module::$variant {
-                const OPERATION: &'static Operation = match Operation::find($id) {
+                const OPERATION: &'static RuntimeOperation = match RuntimeOperation::find($id) {
                     Some(operation) => operation,
                     None => panic!("every operation body has a table entry"),
                 };
             }
-
-            impl RouteRequest for $module::$variant {
-                const ROUTE: Route = Route::Core($id);
-
-                fn from_request(request: Request) -> Result<Self, Error> {
-                    Self::try_from(request).map_err(|_| Error::InvalidInput)
-                }
-            }
         )*
 
         impl Request {
-            /// The runtime operation this request addresses; `None` for a module operation.
+            /// The runtime operation this request addresses; `None` for a node operation.
             #[must_use]
-            pub const fn operation(&self) -> Option<&'static Operation> {
+            pub const fn operation(&self) -> Option<&'static RuntimeOperation> {
                 // Exhaustive, so a request variant without an identifier fails to compile.
                 let id = match self {
                     $(Self::$group($module::Request::$variant(_)) => $id,)*
-                    Self::Module(_) => return None,
+                    Self::Operation(_) => return None,
                 };
-                Operation::find(id)
+                RuntimeOperation::find(id)
             }
 
             /// The one-byte identifier this request leads with.
@@ -85,7 +76,7 @@ macro_rules! operations {
             pub const fn id(&self) -> u8 {
                 match self {
                     $(Self::$group($module::Request::$variant(_)) => $id,)*
-                    Self::Module(request) => request.operation,
+                    Self::Operation(request) => request.operation,
                 }
             }
         }
@@ -94,16 +85,16 @@ macro_rules! operations {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 match self {
                     $(Self::$group($module::Request::$variant(body)) => tagged(serializer, $id, body),)*
-                    Self::Module(request) => tagged(serializer, request.operation, &(request.check, request.admission, &request.payload)),
+                    Self::Operation(request) => tagged(serializer, request.operation, &(request.check, request.admission, &request.payload)),
                 }
             }
         }
 
         tagged_deserialize!(Request, "a request operation", |id, seq| match id {
             $($id => Ok(Request::$group($module::Request::$variant(body(&mut seq)?))),)*
-            MODULE_BASE..=MODULE_LAST => {
+            OPERATION_BASE..=OPERATION_LAST => {
                 let (check, admission, payload) = body(&mut seq)?;
-                Ok(Request::Module(ModuleRequest { operation: id, check, admission, payload }))
+                Ok(Request::Operation(OperationCall { operation: id, check, admission, payload }))
             }
             _ => Err(de::Error::custom("unknown operation")),
         });
@@ -146,7 +137,7 @@ macro_rules! tagged_deserialize {
 
 /// A runtime operation: its frozen identifier, name and access rules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Operation {
+pub struct RuntimeOperation {
     pub id: u8,
 
     pub name: &'static str,
@@ -164,32 +155,16 @@ pub struct OperationSet([u8; 8]);
 
 /* === Enums === */
 
-/// What a route serves: a runtime operation by identifier, or a module operation by module key and ordinal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Route {
-    Core(u8),
-
-    Module { key: ModuleKey, ordinal: u8 },
-}
-
 /* === Traits === */
 
 /// A runtime request body addressed by exactly one operation.
 pub trait OperationRequest {
-    const OPERATION: &'static Operation;
-}
-
-/// A request body a node route can serve, runtime or module.
-pub trait RouteRequest: Sized {
-    const ROUTE: Route;
-
-    /// Decodes the body from a request the runtime already matched to [`RouteRequest::ROUTE`].
-    fn from_request(request: Request) -> Result<Self, Error>;
+    const OPERATION: &'static RuntimeOperation;
 }
 
 /* === Implementations === */
 
-impl Operation {
+impl RuntimeOperation {
     #[must_use]
     pub const fn find(id: u8) -> Option<&'static Self> {
         let mut index = 0;
@@ -206,26 +181,14 @@ impl Operation {
 impl OperationSet {
     pub const EMPTY: Self = Self([0; 8]);
 
-    /// Runtime identifiers stay below the module slot range.
-    pub const LIMIT: u8 = MODULE_BASE;
+    /// Runtime identifiers stay below the node operation range.
+    pub const LIMIT: u8 = OPERATION_BASE;
 
     #[must_use]
-    pub const fn with(mut self, operation: &Operation) -> Self {
+    pub const fn with(mut self, operation: &RuntimeOperation) -> Self {
         assert!(operation.id < Self::LIMIT, "runtime operation identifiers stay below OperationSet::LIMIT");
         self.0[(operation.id / 8) as usize] |= 1 << (operation.id % 8);
         self
-    }
-
-    /// Adds a route's runtime operation; module routes are listed by `node.modules` instead.
-    #[must_use]
-    pub const fn with_route(self, route: Route) -> Self {
-        match route {
-            Route::Core(id) => match Operation::find(id) {
-                Some(operation) => self.with(operation),
-                None => panic!("every runtime route has a table entry"),
-            },
-            Route::Module { .. } => self,
-        }
     }
 
     #[must_use]
@@ -239,24 +202,13 @@ impl OperationSet {
     }
 
     #[must_use]
-    pub const fn contains(&self, operation: &Operation) -> bool {
+    pub const fn contains(&self, operation: &RuntimeOperation) -> bool {
         operation.id < Self::LIMIT && self.0[(operation.id / 8) as usize] & (1 << (operation.id % 8)) != 0
     }
 
     /// The known operations in this set; identifiers this build does not define are skipped.
-    pub fn iter(&self) -> impl Iterator<Item = &'static Operation> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = &'static RuntimeOperation> + '_ {
         OPERATIONS.iter().filter(|operation| self.contains(operation))
-    }
-}
-
-impl Route {
-    #[must_use]
-    pub const fn matches(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::Core(left), Self::Core(right)) => left == right,
-            (Self::Module { key: left, ordinal: a }, Self::Module { key: right, ordinal: b }) => left.0 == right.0 && a == b,
-            _ => false,
-        }
     }
 }
 
@@ -268,11 +220,9 @@ operations! {
     Node(node)::ReadJournal = 0x05, "node.journal", usb: true, mesh: true, write: false;
     Node(node)::InvocationStatus = 0x06, "node.invocation_status", usb: true, mesh: true, write: false;
     Node(node)::CancelInvocation = 0x07, "node.cancel_invocation", usb: true, mesh: true, write: true;
-    Node(node)::ConfigureAuxGpio = 0x08, "aux_gpio.configure", usb: true, mesh: true, write: true;
-    Node(node)::PulseAuxGpio = 0x09, "aux_gpio.pulse", usb: true, mesh: true, write: true;
     Node(node)::Restart = 0x0A, "node.restart", usb: true, mesh: true, write: true;
     Node(node)::Poll = 0x0B, "node.poll", usb: true, mesh: true, write: false;
-    Node(node)::Modules = 0x0C, "node.modules", usb: true, mesh: true, write: false;
+    Node(node)::Catalog = 0x0D, "node.catalog", usb: true, mesh: true, write: false;
     Gateway(gateway)::Nodes = 0x20, "gateway.nodes", usb: true, mesh: false, write: false;
 }
 
@@ -287,16 +237,11 @@ impl Serialize for Response {
             Self::Node(N::Journal(body)) => tagged(serializer, 0x05, body),
             Self::Node(N::InvocationStatus(body)) => tagged(serializer, 0x06, body),
             Self::Node(N::InvocationCancelled(body)) => tagged(serializer, 0x07, body),
-            Self::Node(N::AuxGpioConfigured { gpio, mode }) => tagged(serializer, 0x08, &(gpio, mode)),
-            Self::Node(N::AuxGpioPulseScheduled { invocation, gpio, duration_ms }) => {
-                tagged(serializer, 0x09, &(invocation, gpio, duration_ms))
-            }
             Self::Node(N::RestartScheduled { bootloader }) => tagged(serializer, 0x0A, bootloader),
             Self::Node(N::Polled) => tagged(serializer, 0x0B, &()),
-            Self::Node(N::Modules(body)) => tagged(serializer, 0x0C, body),
+            Self::Node(N::Catalog(body)) => tagged(serializer, 0x0D, body),
             Self::Gateway(gateway::Response::Nodes(body)) => tagged(serializer, 0x20, body),
-            Self::Module(payload) => tagged(serializer, RESPONSE_MODULE, payload),
-            Self::Accepted(body) => tagged(serializer, RESPONSE_ACCEPTED, body),
+            Self::Operation(payload) => tagged(serializer, RESPONSE_OPERATION, payload),
             Self::Error(error) => tagged(serializer, RESPONSE_ERROR, error),
         }
     }
@@ -312,20 +257,11 @@ tagged_deserialize!(Response, "a response", |id, seq| {
         0x05 => N::Journal(body(&mut seq)?).into(),
         0x06 => N::InvocationStatus(body(&mut seq)?).into(),
         0x07 => N::InvocationCancelled(body(&mut seq)?).into(),
-        0x08 => {
-            let (gpio, mode) = body(&mut seq)?;
-            N::AuxGpioConfigured { gpio, mode }.into()
-        }
-        0x09 => {
-            let (invocation, gpio, duration_ms) = body(&mut seq)?;
-            N::AuxGpioPulseScheduled { invocation, gpio, duration_ms }.into()
-        }
         0x0A => N::RestartScheduled { bootloader: body(&mut seq)? }.into(),
         0x0B => N::Polled.into(),
-        0x0C => N::Modules(body(&mut seq)?).into(),
+        0x0D => N::Catalog(body(&mut seq)?).into(),
         0x20 => gateway::Response::Nodes(body(&mut seq)?).into(),
-        RESPONSE_MODULE => Response::Module(body(&mut seq)?),
-        RESPONSE_ACCEPTED => Response::Accepted(body(&mut seq)?),
+        RESPONSE_OPERATION => Response::Operation(body(&mut seq)?),
         RESPONSE_ERROR => Response::Error(body(&mut seq)?),
         _ => return Err(de::Error::custom("unknown response")),
     })
@@ -337,7 +273,7 @@ tagged_deserialize!(Response, "a response", |id, seq| {
 enum ReadableEvent {
     Invocation(InvocationEvent),
 
-    Module { module: u8, payload: Payload },
+    Node { kind: u8, payload: Payload },
 
     Unknown { kind: u8 },
 }
@@ -346,7 +282,7 @@ impl From<ReadableEvent> for EventPayload {
     fn from(event: ReadableEvent) -> Self {
         match event {
             ReadableEvent::Invocation(event) => Self::Invocation(event),
-            ReadableEvent::Module { module, payload } => Self::Module(ModuleEvent { module, payload }),
+            ReadableEvent::Node { kind, payload } => Self::Node(NodeEvent { kind, payload }),
             ReadableEvent::Unknown { kind } => Self::Unknown { kind },
         }
     }
@@ -357,8 +293,8 @@ impl Serialize for EventPayload {
         if serializer.is_human_readable() {
             return match self {
                 Self::Invocation(event) => ReadableEvent::Invocation(*event),
-                Self::Module(event) => ReadableEvent::Module {
-                    module: event.module,
+                Self::Node(event) => ReadableEvent::Node {
+                    kind: event.kind,
                     payload: event.payload.clone(),
                 },
                 Self::Unknown { kind } => ReadableEvent::Unknown { kind: *kind },
@@ -367,7 +303,7 @@ impl Serialize for EventPayload {
         }
         match self {
             Self::Invocation(event) => tagged(serializer, EVENT_INVOCATION, &(event.invocation, event.channel, event.state)),
-            Self::Module(event) => tagged(serializer, event.module, &event.payload),
+            Self::Node(event) => tagged(serializer, event.kind, &event.payload),
             Self::Unknown { kind } => tagged(serializer, *kind, &()),
         }
     }
@@ -379,8 +315,8 @@ tagged_deserialize!(EventPayload readable ReadableEvent, "an event", |kind, seq|
             let (invocation, channel, state) = body(&mut seq)?;
             EventPayload::Invocation(InvocationEvent { invocation, channel, state })
         }
-        MODULE_BASE..=MODULE_LAST => EventPayload::Module(ModuleEvent {
-            module: kind,
+        OPERATION_BASE..=OPERATION_LAST => EventPayload::Node(NodeEvent {
+            kind,
             payload: body(&mut seq)?,
         }),
         kind => EventPayload::Unknown { kind },
@@ -431,10 +367,10 @@ tagged_deserialize!(Error, "an error", |code, seq| {
 
 /* === Public Functions === */
 
-/// Whether a request frame body starting with this byte names a runtime operation or a module slot.
+/// Whether a request frame body starting with this byte names a runtime operation or a node operation.
 #[must_use]
 pub const fn is_known_operation(id: u8) -> bool {
-    Operation::find(id).is_some() || (id >= MODULE_BASE && id < MODULE_END)
+    RuntimeOperation::find(id).is_some() || (id >= OPERATION_BASE && id < OPERATION_END)
 }
 
 /* === Private Functions === */
@@ -462,7 +398,7 @@ mod tests {
     use crate::{
         codec::{RequestFrame, RequestHeader, decode_request_frame},
         motion,
-        node::{AuxGpioId, InvocationId, NodeId, RequestId},
+        node::{InvocationId, NodeId, RequestId},
         wire::{Event, PROTOCOL_VERSION, mesh},
     };
 
@@ -484,16 +420,14 @@ mod tests {
                 (0x05, "node.journal"),
                 (0x06, "node.invocation_status"),
                 (0x07, "node.cancel_invocation"),
-                (0x08, "aux_gpio.configure"),
-                (0x09, "aux_gpio.pulse"),
                 (0x0A, "node.restart"),
                 (0x0B, "node.poll"),
-                (0x0C, "node.modules"),
+                (0x0D, "node.catalog"),
                 (0x20, "gateway.nodes"),
             ]
         );
         assert_eq!(OPERATIONS.iter().map(|operation| operation.id).collect::<BTreeSet<_>>().len(), OPERATIONS.len());
-        assert!(OPERATIONS.iter().all(|operation| operation.id < MODULE_BASE));
+        assert!(OPERATIONS.iter().all(|operation| operation.id < OPERATION_BASE));
         // Names Follow The Harmos Operation Grammar: Dotted `[a-z][a-z0-9_]*` Segments.
         let segment = |part: &str| {
             part.starts_with(|c: char| c.is_ascii_lowercase())
@@ -514,21 +448,21 @@ mod tests {
     }
 
     #[test]
-    fn module_requests_opaque() {
-        let request = Request::Module(ModuleRequest {
+    fn operation_calls_opaque() {
+        let request = Request::Operation(OperationCall {
             operation: 0x53,
             check: 0xA5,
-            admission: crate::module::Admission(0x81),
+            admission: crate::contract::Admission { priority: 16, invocations: 1 },
             payload: Payload::from_slice(&[2]).unwrap(),
         });
-        // Identifier, check byte, admission byte, then the length-prefixed body.
-        assert_eq!(encode(&request), [0x53, 0xA5, 0x81, 0x01, 0x02]);
+        // Identifier, check byte, priority and invocation bytes, then the length-prefixed body.
+        assert_eq!(encode(&request), [0x53, 0xA5, 0x10, 0x01, 0x01, 0x02]);
         assert_eq!(postcard::from_bytes::<Request>(&encode(&request)).unwrap(), request);
         assert_eq!(request.operation(), None);
         assert_eq!(request.id(), 0x53);
         assert!(postcard::from_bytes::<Request>(&[0xFF, 0x00, 0x00, 0x00]).is_err());
-        let response = Response::module(&motion::Response::Configured);
-        assert_eq!(encode(&response), [RESPONSE_MODULE, 0x01, 0x00]);
+        let response = Response::operation(&motion::Response::Configured);
+        assert_eq!(encode(&response), [RESPONSE_OPERATION, 0x01, 0x00]);
         assert_eq!(postcard::from_bytes::<Response>(&encode(&response)).unwrap(), response);
     }
 
@@ -540,12 +474,12 @@ mod tests {
             state: node::InvocationState::Completed,
         });
         assert_eq!(encode(&invocation), [EVENT_INVOCATION, 0x07, 0x01, 0x01]);
-        let module = EventPayload::Module(ModuleEvent {
-            module: 0x46,
+        let node = EventPayload::Node(NodeEvent {
+            kind: 0x46,
             payload: Payload::from_slice(&[9, 9]).unwrap(),
         });
-        assert_eq!(encode(&module), [0x46, 0x02, 0x09, 0x09]);
-        for event in [invocation, module] {
+        assert_eq!(encode(&node), [0x46, 0x02, 0x09, 0x09]);
+        for event in [invocation, node] {
             assert_eq!(postcard::from_bytes::<EventPayload>(&encode(&event)).unwrap(), event);
             let json = serde_json::to_string(&event).unwrap();
             assert_eq!(serde_json::from_str::<EventPayload>(&json).unwrap(), event);
@@ -574,11 +508,11 @@ mod tests {
         };
         assert_eq!(decode_request_frame(&mut frame), Ok(RequestFrame::Rejected { header, error: Error::UnknownOperation }));
 
-        let mut malformed = cobs_frame(&[PROTOCOL_VERSION, 0x09, 0x00, 0x08]);
+        let mut malformed = cobs_frame(&[PROTOCOL_VERSION, 0x09, 0x00, 0x05]);
         assert_eq!(decode_request_frame(&mut malformed), Ok(RequestFrame::Rejected { header, error: Error::InvalidInput }));
 
-        let mut foreign = cobs_frame(&[15, 0x09, 0x00, 0x00, 0x00]);
-        let header = RequestHeader { version: 15, ..header };
+        let mut foreign = cobs_frame(&[16, 0x09, 0x00, 0x00, 0x00]);
+        let header = RequestHeader { version: 16, ..header };
         assert_eq!(decode_request_frame(&mut foreign), Ok(RequestFrame::Rejected { header, error: Error::UnsupportedVersion }));
     }
 
@@ -621,7 +555,7 @@ mod tests {
 
     #[test]
     fn responses_roundtrip() {
-        let responses: [Response; 5] = [
+        let responses: [Response; 4] = [
             node::Response::InvocationCancelled(node::InvocationSnapshot {
                 id: InvocationId(5),
                 channel: node::ChannelId(1),
@@ -630,15 +564,9 @@ mod tests {
                 cleanup_error: None,
             })
             .into(),
-            node::Response::AuxGpioPulseScheduled {
-                invocation: InvocationId(1),
-                gpio: AuxGpioId(2),
-                duration_ms: 3,
-            }
-            .into(),
             node::Response::RestartScheduled { bootloader: Some(node::Bootloader::Usb) }.into(),
-            node::Accepted::one(node::ChannelId(1), InvocationId(4)).into(),
-            motion::Response::Configured.into(),
+            Response::operation(&node::Accepted::one(node::ChannelId(1), InvocationId(4))),
+            Response::operation(&motion::Response::Configured),
         ];
         for response in responses {
             assert_eq!(postcard::from_bytes::<Response>(&encode(&response)).unwrap(), response);
@@ -647,8 +575,8 @@ mod tests {
 
     #[test]
     fn operation_set_frozen() {
-        let set = OperationSet::EMPTY.with(node::Describe::OPERATION).with(gateway::Nodes::OPERATION).with_route(motion::MoveTo::ROUTE);
-        // One Bit Per Identifier, Least Significant First, Always Eight Bytes; Module Routes Add No Bits.
+        let set = OperationSet::EMPTY.with(node::Describe::OPERATION).with(gateway::Nodes::OPERATION);
+        // One Bit Per Identifier, Least Significant First, Always Eight Bytes.
         let mut expected = [0; 8];
         expected[0] = 0b10;
         expected[4] = 0b1;

@@ -83,7 +83,7 @@ async fn main(spawner: Spawner) {
             )
     };
     let hardware = defmt::unwrap!(hardware.validate());
-    let mut board = board::Board::start(spawner, Sidecar::KIND, hardware).await;
+    let mut board = board::Board::start(spawner, Sidecar::METADATA.identifier, hardware).await;
     let node_id = board.identity.node;
     let mut boot = Boot::new();
     let radio = match board.radio.take() {
@@ -116,17 +116,17 @@ async fn node_task(node: node::Runner<Sidecar, board::Flash, board::Platform>) -
 }
 
 #[embassy_executor::task]
-async fn usb_reader_task(reader: board::UsbReader, node: node::Handle<Sidecar>) -> ! {
+async fn usb_reader_task(reader: board::UsbReader, node: node::RuntimeHandle<Sidecar>) -> ! {
     transport::run_usb_reader(reader, node).await
 }
 
 #[embassy_executor::task]
-async fn usb_writer_task(writer: board::UsbWriter, node: node::Handle<Sidecar>) -> ! {
+async fn usb_writer_task(writer: board::UsbWriter, node: node::RuntimeHandle<Sidecar>) -> ! {
     transport::run_usb_writer(writer, node).await
 }
 
 #[embassy_executor::task]
-async fn mesh_task(link: board::RadioLink, node: node::Handle<Sidecar>) -> ! {
+async fn mesh_task(link: board::RadioLink, node: node::RuntimeHandle<Sidecar>) -> ! {
     mesh::Responder::new(link, node).run().await
 }
 

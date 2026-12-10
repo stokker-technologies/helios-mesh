@@ -135,31 +135,35 @@ impl PyNodeHandle {
         awaitable(py, async move { node.poll().await })
     }
 
-    /// Reads the node's module catalog: one dict per module with its id (when registered), key, fingerprint, base and operation count.
-    fn modules<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    /// Reads the node's catalog: `{"operations": [...], "events": [...]}`, one dict per entry with its identifier (when
+    /// registered), key, fingerprint and the per-node identifier or kind it takes.
+    fn catalog<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let node = self.inner.clone();
         json_awaitable(py, async move {
-            let catalog = node.modules().await?;
-            let registry = helios_mesh::modules::registry().read().unwrap_or_else(std::sync::PoisonError::into_inner);
-            Ok(serde_json::Value::Array(
-                catalog
-                    .modules
+            let catalog = node.catalog().await?;
+            let registry = helios_mesh::operations::registry().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let entries = |entries: &[helios_mesh::CatalogEntry], identifier: &dyn Fn(helios_mesh::Key) -> Option<String>| {
+                entries
                     .iter()
-                    .map(|slot| {
+                    .zip(helios_mesh::operations::OPERATION_BASE..)
+                    .map(|(entry, id)| {
                         serde_json::json!({
-                            "id": registry.by_key(slot.key).map(|descriptor| descriptor.id.clone()),
-                            "key": slot.key.0,
-                            "fingerprint": slot.fingerprint.0,
-                            "base": slot.base,
-                            "operations": slot.operations,
+                            "identifier": identifier(entry.key),
+                            "key": entry.key.0,
+                            "fingerprint": entry.fingerprint.0,
+                            "id": id,
                         })
                     })
-                    .collect(),
-            ))
+                    .collect::<Vec<_>>()
+            };
+            Ok(serde_json::json!({
+                "operations": entries(&catalog.operations, &|key| registry.by_key(key).map(|descriptor| descriptor.identifier.clone())),
+                "events": entries(&catalog.events, &|key| registry.event_by_key(key).map(|descriptor| descriptor.identifier.clone())),
+            }))
         })
     }
 
-    /// Calls a module operation by qualified name, such as `helios.motion.stop`, with a JSON-compatible body.
+    /// Calls an operation by identifier, such as `helios.motion.stop`, with a JSON-compatible body.
     #[pyo3(signature = (operation, body = None))]
     fn operation<'py>(&self, py: Python<'py>, operation: String, body: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
         let body = match body {

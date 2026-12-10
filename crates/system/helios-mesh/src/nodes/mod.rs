@@ -69,16 +69,16 @@ pub enum ConnectedNode {
 impl DiscoveredNode {
     #[must_use]
     pub fn kind(&self) -> &str {
-        self.info.kind()
+        self.info.identifier()
     }
 
     pub async fn connect(&self) -> Result<ConnectedNode> {
         let node = NodeHandle::connect(DeviceSelector::Port(self.port.clone())).await?;
         let info = node.describe().await?.info;
-        if info.id != self.info.id || info.kind != self.info.kind {
+        if info.id != self.info.id || info.identifier != self.info.identifier {
             return Err(Error::InvalidArgument("the selected USB node changed"));
         }
-        Ok(ConnectedNode::from_verified(node, info.kind()))
+        Ok(ConnectedNode::from_verified(node, info.identifier()))
     }
 }
 
@@ -105,7 +105,7 @@ impl ConnectedNode {
 
 impl SidecarNode {
     pub async fn from_handle(node: NodeHandle) -> Result<Self> {
-        if node.describe().await?.info.kind() != kinds::SIDECAR {
+        if node.describe().await?.info.identifier() != kinds::SIDECAR {
             return Err(Error::Unsupported);
         }
         Ok(Self { inner: node })
@@ -145,7 +145,7 @@ impl RotatorNode {
     }
 
     pub async fn from_handle(node: NodeHandle) -> Result<Self> {
-        if node.describe().await?.info.kind() != kinds::ROTATOR {
+        if node.describe().await?.info.identifier() != kinds::ROTATOR {
             return Err(Error::Unsupported);
         }
         Ok(Self { inner: node })
@@ -215,8 +215,8 @@ async fn connect_kind(selector: DeviceSelector, kind: &str) -> Result<NodeHandle
     };
     let node = NodeHandle::connect(selector).await?;
     let info = node.describe().await?.info;
-    if info.kind() != kind {
-        tracing::warn!(node = node.id().0, actual = info.kind(), expected = kind, "typed connection selected another node kind");
+    if info.identifier() != kind {
+        tracing::warn!(node = node.id().0, actual = info.identifier(), expected = kind, "typed connection selected another node kind");
         return Err(Error::InvalidArgument("the selected node has a different kind"));
     }
     Ok(node)

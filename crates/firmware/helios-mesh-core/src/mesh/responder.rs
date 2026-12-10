@@ -24,7 +24,7 @@ use lora_phy::{DelayNs, mod_traits::RadioKind};
 
 // Local Imports
 use super::link::{Error as RadioError, Link};
-use crate::node::{Handle, Node, Origin, Submission};
+use crate::node::{Node, Origin, RuntimeHandle, Submission};
 use helios_mesh_protocol::{
     diagnostics::JournalEvent,
     node::{self as wire_node, NodeId, RequestId, SessionId},
@@ -52,7 +52,7 @@ where
     R: Node + 'static,
 {
     link: Link<RK, DLY>,
-    node: Handle<R>,
+    node: RuntimeHandle<R>,
 }
 
 /* === Enums === */
@@ -68,7 +68,7 @@ where
     R: Node + 'static,
 {
     #[must_use]
-    pub const fn new(link: Link<RK, DLY>, node: Handle<R>) -> Self {
+    pub const fn new(link: Link<RK, DLY>, node: RuntimeHandle<R>) -> Self {
         Self { link, node }
     }
 
@@ -239,15 +239,15 @@ mod tests {
     }
 
     fn envelope_with_event(timing: helios_mesh_protocol::motion::Timing) -> Envelope {
-        use helios_mesh_protocol::module::{MODULE_BASE, Module, ModuleEvent};
-        use helios_mesh_protocol::motion::{Event as MotionEvent, Motion, Target};
+        use helios_mesh_protocol::contract::{NodeEvent, OPERATION_BASE};
+        use helios_mesh_protocol::motion::{Event as MotionEvent, Target};
         use helios_mesh_protocol::node::{
             AuxGpioMode, ChannelId, EventId, FIRMWARE_VERSION, InvocationId, NodeInfo, NodeStatus, RequestId,
         };
         use helios_mesh_protocol::wire::{Event, EventPayload, Response};
         let status = NodeStatus {
             info: NodeInfo {
-                kind: helios_mesh_protocol::nodes::node_kind(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
+                identifier: helios_mesh_protocol::nodes::node_identifier(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
                 id: NodeId(566_114),
                 firmware: FIRMWARE_VERSION,
             },
@@ -264,9 +264,9 @@ mod tests {
                 response: Response::Node(wire_node::Response::Status(status)),
                 event: Some(Event {
                     id: EventId(63),
-                    payload: EventPayload::Module(
-                        ModuleEvent::new::<Motion>(
-                            &Motion::DEFINITION.slot(MODULE_BASE),
+                    payload: EventPayload::Node(
+                        NodeEvent::new(
+                            OPERATION_BASE,
                             &MotionEvent::PositionReached {
                                 channel: ChannelId(2),
                                 invocation: InvocationId(63),

@@ -24,9 +24,9 @@ use serde::{Deserialize, Serialize};
 
 // Local Imports
 use crate::{
+    contract::CatalogPage,
     diagnostics::{JournalPage, NodeDiagnostics},
-    module::ModuleCatalog,
-    nodes::NodeKind,
+    nodes::NodeIdentifier,
     satellite::{MAX_SATELLITES, SatelliteReport},
 };
 
@@ -50,11 +50,9 @@ wrap_requests!(
     ReadJournal,
     InvocationStatus,
     CancelInvocation,
-    ConfigureAuxGpio,
-    PulseAuxGpio,
     Restart,
     Poll,
-    Modules,
+    Catalog,
 );
 
 /* === Type Aliases === */
@@ -62,22 +60,6 @@ wrap_requests!(
 pub type NodeLabel = heapless::String<MAX_NODE_LABEL>;
 
 /* === Structs === */
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AuxGpioConfigured {
-    pub gpio: AuxGpioId,
-
-    pub mode: AuxGpioMode,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AuxGpioPulseScheduled {
-    pub invocation: InvocationId,
-
-    pub gpio: AuxGpioId,
-
-    pub duration_ms: u32,
-}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[repr(transparent)]
@@ -91,7 +73,7 @@ pub struct SessionId(pub u16);
 #[repr(transparent)]
 pub struct ChannelId(pub u8);
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, Schema)]
 #[repr(transparent)]
 pub struct AuxGpioId(pub u8);
 
@@ -118,8 +100,8 @@ pub struct FirmwareVersion {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NodeInfo {
-    /// A dotted label such as `helios.rotator`; capabilities come from operations and modules, never from the kind.
-    pub kind: NodeKind,
+    /// The node's dotted metadata identifier, such as `helios.rotator`; capabilities come from its catalog.
+    pub identifier: NodeIdentifier,
 
     pub id: NodeId,
 
@@ -139,20 +121,20 @@ pub struct NodeDescription {
 
     pub satellites: heapless::Vec<SatelliteReport, MAX_SATELLITES>,
 
-    /// The runtime operations this node serves; `node.modules` lists the modules it composes.
+    /// The runtime operations this node serves; `node.catalog` lists the node's own operations and events.
     pub operations: super::operation::OperationSet,
 }
 
 /// One invocation an operation started, named with the channel it runs on.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, Schema)]
 pub struct InvocationRef {
     pub channel: ChannelId,
 
     pub invocation: InvocationId,
 }
 
-/// The invocations a module operation started; gateways track them without decoding the module.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+/// The invocations an operation started; gateways track them for operations whose admission names invocations.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Accepted {
     pub invocations: heapless::Vec<InvocationRef, MAX_CHANNELS>,
 }
@@ -207,20 +189,6 @@ pub struct InvocationStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ConfigureAuxGpio {
-    pub gpio: AuxGpioId,
-
-    pub mode: AuxGpioMode,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PulseAuxGpio {
-    pub gpio: AuxGpioId,
-
-    pub duration_ms: u32,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Restart {
     pub bootloader: Option<Bootloader>,
 }
@@ -228,12 +196,15 @@ pub struct Restart {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Poll;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Modules;
+/// Reads one page of the node's catalog, starting at entry `start`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Catalog {
+    pub start: u8,
+}
 
 /* === Enums === */
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum AuxGpioMode {
     HighImpedance,
 
@@ -300,15 +271,11 @@ pub enum Request {
 
     CancelInvocation(CancelInvocation),
 
-    ConfigureAuxGpio(ConfigureAuxGpio),
-
-    PulseAuxGpio(PulseAuxGpio),
-
     Restart(Restart),
 
     Poll(Poll),
 
-    Modules(Modules),
+    Catalog(Catalog),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -328,50 +295,23 @@ pub enum Response {
     /// The invocation as cancellation left it: terminal, or still `Active` while its cleanup runs.
     InvocationCancelled(InvocationSnapshot),
 
-    AuxGpioConfigured {
-        gpio: AuxGpioId,
-        mode: AuxGpioMode,
-    },
-
-    AuxGpioPulseScheduled {
-        invocation: InvocationId,
-        gpio: AuxGpioId,
-        duration_ms: u32,
-    },
-
     RestartScheduled {
         bootloader: Option<Bootloader>,
     },
 
     Polled,
-    Modules(ModuleCatalog),
+
+    Catalog(CatalogPage),
 }
 
 /* === Traits === */
 
 /* === Implementations === */
 
-impl From<AuxGpioConfigured> for crate::wire::Response {
-    fn from(value: AuxGpioConfigured) -> Self {
-        Response::AuxGpioConfigured { gpio: value.gpio, mode: value.mode }.into()
-    }
-}
-
-impl From<AuxGpioPulseScheduled> for crate::wire::Response {
-    fn from(value: AuxGpioPulseScheduled) -> Self {
-        Response::AuxGpioPulseScheduled {
-            invocation: value.invocation,
-            gpio: value.gpio,
-            duration_ms: value.duration_ms,
-        }
-        .into()
-    }
-}
-
 impl NodeInfo {
     #[must_use]
-    pub fn kind(&self) -> &str {
-        &self.kind
+    pub fn identifier(&self) -> &str {
+        &self.identifier
     }
 }
 
@@ -390,12 +330,6 @@ impl Accepted {
             [single] => Some(single.invocation),
             _ => None,
         }
-    }
-}
-
-impl From<Accepted> for crate::wire::Response {
-    fn from(accepted: Accepted) -> Self {
-        Self::Accepted(accepted)
     }
 }
 
@@ -449,38 +383,6 @@ impl InvocationState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn typed_gpio_variants() {
-        let configured: crate::wire::Response = AuxGpioConfigured {
-            gpio: AuxGpioId(1),
-            mode: AuxGpioMode::DriveHigh,
-        }
-        .into();
-        assert_eq!(
-            configured,
-            Response::AuxGpioConfigured {
-                gpio: AuxGpioId(1),
-                mode: AuxGpioMode::DriveHigh
-            }
-            .into()
-        );
-        let scheduled: crate::wire::Response = AuxGpioPulseScheduled {
-            gpio: AuxGpioId(2),
-            duration_ms: 100,
-            invocation: InvocationId(514),
-        }
-        .into();
-        assert_eq!(
-            scheduled,
-            Response::AuxGpioPulseScheduled {
-                gpio: AuxGpioId(2),
-                duration_ms: 100,
-                invocation: InvocationId(514)
-            }
-            .into()
-        );
-    }
 
     #[test]
     fn firmware_version_display() {

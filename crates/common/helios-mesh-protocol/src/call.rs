@@ -22,10 +22,10 @@ use core::fmt;
 
 // Local Imports
 use crate::{
+    contract::CatalogPage,
     diagnostics::{JournalPage, NodeDiagnostics},
     error::Error,
     gateway::{self, NodePage},
-    module::ModuleCatalog,
     node::{self, InvocationSnapshot, NodeDescription, NodeStatus},
     wire,
 };
@@ -71,12 +71,6 @@ call!(node::CancelInvocation => InvocationSnapshot,
 call!(node::InvocationStatus => InvocationSnapshot,
     wire::Response::Node(node::Response::InvocationStatus(snapshot)) => snapshot);
 
-call!(node::ConfigureAuxGpio => (),
-    wire::Response::Node(node::Response::AuxGpioConfigured { .. }) => ());
-
-call!(node::PulseAuxGpio => node::InvocationId,
-    wire::Response::Node(node::Response::AuxGpioPulseScheduled { invocation, .. }) => invocation);
-
 call!(node::Restart => (),
     wire::Response::Node(node::Response::RestartScheduled { .. }) => ());
 
@@ -86,8 +80,8 @@ call!(node::Poll => (),
 call!(gateway::Nodes => NodePage,
     wire::Response::Gateway(gateway::Response::Nodes(page)) => page);
 
-call!(node::Modules => ModuleCatalog,
-    wire::Response::Node(node::Response::Modules(catalog)) => catalog);
+call!(node::Catalog => CatalogPage,
+    wire::Response::Node(node::Response::Catalog(page)) => page);
 
 /* === Type Aliases === */
 
@@ -134,20 +128,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pulse_decodes_invocation() {
-        let response = node::Response::AuxGpioPulseScheduled {
-            invocation: crate::node::InvocationId(1),
-            gpio: node::AuxGpioId(2),
-            duration_ms: 60_000,
-        }
-        .into();
-        assert_eq!(node::PulseAuxGpio::decode(response), Ok(node::InvocationId(1)));
-    }
-
-    #[test]
     fn decode_extracts_output() {
-        let response = wire::Response::Node(node::Response::Modules(ModuleCatalog::default()));
-        assert_eq!(node::Modules::decode(response), Ok(ModuleCatalog::default()));
+        let response = wire::Response::Node(node::Response::Catalog(CatalogPage::default()));
+        assert_eq!(node::Catalog::decode(response), Ok(CatalogPage::default()));
     }
 
     #[test]

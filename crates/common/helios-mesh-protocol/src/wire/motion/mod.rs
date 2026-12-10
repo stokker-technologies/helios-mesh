@@ -26,28 +26,21 @@ use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
 // Local Imports
-use crate::node::{ChannelId, InvocationId, MAX_CHANNELS};
+use crate::{
+    contract::{self, Metadata, Operation, OperationDefinition},
+    node::{Accepted, ChannelId, InvocationId, MAX_CHANNELS},
+};
 
 /* === Constants === */
 
-/* === Macros === */
+/// The motion operations in the order the rotator serves them.
+pub const OPERATIONS: &[OperationDefinition] =
+    &[MoveTo::DEFINITION, MoveRelative::DEFINITION, MoveTogether::DEFINITION, Stop::DEFINITION, SetHome::DEFINITION, Configure::DEFINITION];
 
-crate::module! {
-    /// Position-controlled motion: the `helios.motion` module.
-    pub struct Motion = "helios.motion" {
-        request: Request,
-        response: Response,
-        event: Event,
-        operations: {
-            MoveTo => "move_to" { usb, mesh, write, invocations = 1 },
-            MoveRelative => "move_relative" { usb, mesh, write, invocations = 1 },
-            MoveTogether => "move_together" { usb, mesh, write, invocations = 4 },
-            Stop => "stop" { usb, mesh, write, urgent, invocations = 1 },
-            SetHome => "set_home" { usb, mesh, write, invocations = 1 },
-            Configure => "configure" { usb, mesh, write },
-        },
-    }
-}
+/// Stop runs ahead of queued traffic.
+pub const STOP_PRIORITY: u8 = 16;
+
+/* === Macros === */
 
 /* === Type Aliases === */
 
@@ -165,21 +158,6 @@ pub enum Delta {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum Request {
-    MoveTo(MoveTo),
-
-    MoveRelative(MoveRelative),
-
-    MoveTogether(MoveTogether),
-
-    Stop(Stop),
-
-    SetHome(SetHome),
-
-    Configure(Configure),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Response {
     Configured,
 }
@@ -198,6 +176,84 @@ pub enum Event {
 /* === Traits === */
 
 /* === Implementations === */
+
+impl Operation for MoveTo {
+    type Request = Self;
+
+    type Response = Accepted;
+
+    const METADATA: Metadata = Metadata::new("helios.motion.move_to", "Move to").description("Moves one channel to an absolute target.");
+
+    const WRITE: bool = true;
+
+    const INVOCATIONS: u8 = 1;
+}
+
+impl Operation for MoveRelative {
+    type Request = Self;
+
+    type Response = Accepted;
+
+    const METADATA: Metadata = Metadata::new("helios.motion.move_relative", "Move relative").description("Moves one channel by a delta.");
+
+    const WRITE: bool = true;
+
+    const INVOCATIONS: u8 = 1;
+}
+
+impl Operation for MoveTogether {
+    type Request = Self;
+
+    type Response = Accepted;
+
+    const METADATA: Metadata =
+        Metadata::new("helios.motion.move_together", "Move together").description("Starts absolute moves on several channels at once.");
+
+    const WRITE: bool = true;
+
+    #[expect(clippy::cast_possible_truncation, reason = "MAX_CHANNELS is a small constant")]
+    const INVOCATIONS: u8 = MAX_CHANNELS as u8;
+}
+
+impl Operation for Stop {
+    type Request = Self;
+
+    type Response = Accepted;
+
+    const METADATA: Metadata = Metadata::new("helios.motion.stop", "Stop").description("Cancels a channel's motion and stops it.");
+
+    const WRITE: bool = true;
+
+    const PRIORITY: u8 = STOP_PRIORITY;
+
+    const INVOCATIONS: u8 = 1;
+}
+
+impl Operation for SetHome {
+    type Request = Self;
+
+    type Response = Accepted;
+
+    const METADATA: Metadata = Metadata::new("helios.motion.set_home", "Set home").description("Homes a channel at its current position.");
+
+    const WRITE: bool = true;
+
+    const INVOCATIONS: u8 = 1;
+}
+
+impl Operation for Configure {
+    type Request = Self;
+
+    type Response = Response;
+
+    const METADATA: Metadata = Metadata::new("helios.motion.configure", "Configure").description("Configures every stepper channel.");
+
+    const WRITE: bool = true;
+}
+
+impl contract::Event for Event {
+    const METADATA: Metadata = Metadata::new("helios.motion.event", "Motion event").description("A channel's motion settled.");
+}
 
 impl Settings {
     #[must_use]

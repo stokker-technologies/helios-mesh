@@ -52,7 +52,6 @@ from helios_mesh._native import InvocationFailedError as InvocationFailedError
 from helios_mesh._native import InvocationSnapshot as InvocationSnapshot
 from helios_mesh._native import InvocationState as InvocationState
 from helios_mesh._native import InvocationStoppedError as InvocationStoppedError
-from helios_mesh._native import ModuleError as ModuleError
 from helios_mesh._native import NodeDescription as NodeDescription
 from helios_mesh._native import NodeHandle as NodeHandle
 from helios_mesh._native import NodeId as NodeId
@@ -61,6 +60,7 @@ from helios_mesh._native import NodeKind as NodeKind
 from helios_mesh._native import NodeStatus as NodeStatus
 from helios_mesh._native import NodeUnreachableError as NodeUnreachableError
 from helios_mesh._native import NotFoundError as NotFoundError
+from helios_mesh._native import OperationError as OperationError
 from helios_mesh._native import ProtocolMismatchError as ProtocolMismatchError
 from helios_mesh._native import RotatorNode as RotatorNode
 from helios_mesh._native import SidecarNode as SidecarNode
@@ -73,7 +73,7 @@ from helios_mesh._native import UnexpectedResponseError as UnexpectedResponseErr
 from helios_mesh._native import UnsupportedError as UnsupportedError
 from helios_mesh._native import UsbDevice as UsbDevice
 from helios_mesh._native import discover as discover
-from helios_mesh._native import register_module as register_module
+from helios_mesh._native import register_operation as register_operation
 from helios_mesh._native import usb_devices as usb_devices
 
 # Type Checking Imports
@@ -102,7 +102,6 @@ __all__ = [
     "InvocationSnapshot",
     "InvocationState",
     "InvocationStoppedError",
-    "ModuleError",
     "NodeDescription",
     "NodeHandle",
     "NodeId",
@@ -111,6 +110,7 @@ __all__ = [
     "NodeStatus",
     "NodeUnreachableError",
     "NotFoundError",
+    "OperationError",
     "ProtocolMismatchError",
     "RotatorNode",
     "SidecarNode",
@@ -127,7 +127,7 @@ __all__ = [
     "journal",
     "motion",
     "node",
-    "register_module",
+    "register_operation",
     "usb_devices",
 ]
 

@@ -43,7 +43,7 @@ use helios_mesh_core::{
     identity::Identity,
     mesh::{Coordinator, link::Link, retry::INTERACTIVE},
     node::{
-        Ctx, Handle, Node, Origin, Outcome, Runtime, Submission,
+        Node, Origin, Runtime, RuntimeHandle as Handle, Submission,
         services::{
             binding::Binding,
             replay::{Cache, Lookup},
@@ -52,9 +52,9 @@ use helios_mesh_core::{
     platform::{Platform, led},
 };
 use helios_mesh_protocol::{
+    contract::{Admission, Metadata, OPERATION_BASE, OperationCall, decode_payload},
     error::Error,
-    gateway,
-    module::{Admission, ModuleRequest},
+    gateway, gpio,
     node::{self, AuxGpioAccess, AuxGpioMode, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, RequestId, SessionId},
     nodes,
     wire::{
@@ -104,7 +104,7 @@ impl Leaf {
 
     fn response(&mut self, packet: &Envelope) -> Envelope {
         let Message::Request { request, .. } = &packet.message else { unreachable!() };
-        let write = matches!(request, Request::Node(node::Request::ConfigureAuxGpio(_)));
+        let write = is_gpio_write(request);
         let response = if let Err(gateway) = self.binding.admit(packet.source, packet.session, write, Instant::now().as_millis()) {
             Error::BoundElsewhere { gateway }.into()
         } else if packet.destination != NodeId::BROADCAST {
@@ -134,7 +134,7 @@ impl Leaf {
         match request {
             Request::Node(node::Request::Describe(_)) => node::Response::Description(NodeDescription {
                 info: NodeInfo {
-                    kind: nodes::node_kind(nodes::SIDECAR).unwrap(),
+                    identifier: nodes::node_identifier(nodes::SIDECAR).unwrap(),
                     id: self.id,
                     firmware: FIRMWARE_VERSION,
                 },
@@ -144,7 +144,7 @@ impl Leaf {
             .into(),
             Request::Node(node::Request::Status(_)) => node::Response::Status(node::NodeStatus {
                 info: NodeInfo {
-                    kind: nodes::node_kind(nodes::SIDECAR).unwrap(),
+                    identifier: nodes::node_identifier(nodes::SIDECAR).unwrap(),
                     id: self.id,
                     firmware: FIRMWARE_VERSION,
                 },
@@ -152,13 +152,13 @@ impl Leaf {
                 auxiliary_gpio_access: [AuxGpioAccess::PushPull; 4],
             })
             .into(),
-            Request::Node(node::Request::ConfigureAuxGpio(query)) => {
+            Request::Operation(call) if call.operation == GPIO_CONFIGURE => {
                 self.writes += 1;
-                node::Response::AuxGpioConfigured { gpio: query.gpio, mode: query.mode }.into()
+                Response::operation(&decode_payload::<gpio::Configure>(&call.payload).unwrap())
             }
-            // A Module Only This Leaf Composes: The Gateway Has Never Heard Of It.
-            Request::Module(request) if request.operation == RELAY_TOGGLE => {
-                node::Accepted::one(node::ChannelId(3), node::InvocationId(42)).into()
+            // An Operation Only This Leaf Serves: The Gateway Has Never Heard Of It.
+            Request::Operation(call) if call.operation == RELAY_TOGGLE => {
+                Response::operation(&node::Accepted::one(node::ChannelId(3), node::InvocationId(42)))
             }
             _ => Error::Unsupported.into(),
         }
@@ -167,10 +167,9 @@ impl Leaf {
 
 impl Node for Gateway {
     type Config = ();
-    const KIND: &'static str = nodes::GATEWAY;
-    fn handle_request(&mut self, _: &mut Ctx<'_, Self>, _: helios_mesh_core::node::Routed) -> impl Future<Output = Outcome> {
-        core::future::ready(Outcome::reply(Error::Unsupported))
-    }
+    type Operations = ();
+    type Events = ();
+    const METADATA: Metadata = Metadata::new(nodes::GATEWAY, "Gateway");
 }
 
 impl ErrorType for Flash {
@@ -240,15 +239,28 @@ fn packet(source: NodeId, request_id: RequestId) -> Envelope {
     }
 }
 
+const GPIO_CONFIGURE: u8 = OPERATION_BASE;
 const RELAY_TOGGLE: u8 = 0x47;
 
 fn relay_toggle() -> Request {
-    Request::Module(ModuleRequest {
+    Request::Operation(OperationCall {
         operation: RELAY_TOGGLE,
         check: 0x5A,
-        admission: Admission(1),
+        admission: Admission { priority: 128, invocations: 1 },
         payload: heapless::Vec::from_slice(&[1, 2, 3]).unwrap(),
     })
+}
+
+fn gpio_write() -> Request {
+    let request = gpio::Configure {
+        gpio: node::AuxGpioId(1),
+        mode: AuxGpioMode::DriveLow,
+    };
+    OperationCall::new::<gpio::Configure>(GPIO_CONFIGURE, &request).unwrap().into()
+}
+
+fn is_gpio_write(request: &Request) -> bool {
+    matches!(request, Request::Operation(call) if call.operation == GPIO_CONFIGURE)
 }
 
 async fn usb(node: Handle<Gateway>, id: u32, destination: NodeId, request: Request) -> Response {
@@ -381,14 +393,8 @@ fn mesh_scales() {
                 for (index, leaf) in endpoints.borrow_mut().iter_mut().enumerate() {
                     if request.destination == leaf.id || request.destination == NodeId::BROADCAST {
                         let delay = if request.destination == NodeId::BROADCAST { 20 + u64::try_from(index).unwrap() * 25 } else { 10 };
-                        let drop_reply = leaf.writes == 0
-                            && matches!(
-                                request.message,
-                                Message::Request {
-                                    request: Request::Node(node::Request::ConfigureAuxGpio(_)),
-                                    ..
-                                }
-                            );
+                        let drop_reply =
+                            leaf.writes == 0 && matches!(&request.message, Message::Request { request, .. } if is_gpio_write(request));
                         let response = leaf.response(request);
                         if !drop_reply {
                             arrivals.push_back(Arrival::packet(delay, &response));
@@ -423,18 +429,8 @@ fn mesh_scales() {
                         "node {id:?}: {response:?}; air={:?}",
                         air.borrow().sent
                     );
-                    let response = usb(
-                        handle,
-                        3,
-                        id,
-                        node::ConfigureAuxGpio {
-                            gpio: node::AuxGpioId(1),
-                            mode: AuxGpioMode::DriveLow,
-                        }
-                        .into(),
-                    )
-                    .await;
-                    assert!(matches!(response, Response::Node(node::Response::AuxGpioConfigured { .. })));
+                    let response = usb(handle, 3, id, gpio_write()).await;
+                    assert!(matches!(response, Response::Operation(_)), "{response:?}");
                 }
             };
             assert!(matches!(select(background, workflow).await, Either::Second(())));
@@ -446,15 +442,7 @@ fn mesh_scales() {
             assert!(requests.windows(2).all(|pair| pair[1].request_id.0 > pair[0].request_id.0 || pair[1] == pair[0]));
             let writes = requests
                 .iter()
-                .filter(|packet| {
-                    matches!(
-                        packet.message,
-                        Message::Request {
-                            request: Request::Node(node::Request::ConfigureAuxGpio(_)),
-                            ..
-                        }
-                    )
-                })
+                .filter(|packet| matches!(&packet.message, Message::Request { request, .. } if is_gpio_write(request)))
                 .count();
             assert_eq!(writes, 2, "a lost reply must retry the original admission");
         }
@@ -558,7 +546,7 @@ fn exchange_deadline_authoritative() {
 }
 
 #[test]
-fn gateway_forwards_module_operations() {
+fn gateway_forwards_node_operations() {
     let mut leaf = Leaf::new(100_001);
     let air = Rc::new(RefCell::new(Air {
         sent: Vec::new(),
@@ -573,14 +561,14 @@ fn gateway_forwards_module_operations() {
     drive(async {
         let workflow = async {
             Timer::after(Duration::from_millis(660)).await;
-            // The gateway composes no modules, yet forwards the operation byte for byte and tracks what it started.
+            // The gateway serves no such operation, yet forwards it byte for byte and tracks what it started.
             let response = usb(handle, 7, NodeId(100_001), relay_toggle()).await;
-            assert_eq!(response, node::Accepted::one(node::ChannelId(3), node::InvocationId(42)).into());
+            assert_eq!(response, Response::operation(&node::Accepted::one(node::ChannelId(3), node::InvocationId(42))));
             assert!(observed.borrow().sent.iter().any(|(_, packet)| matches!(
                 &packet.message,
                 Message::Request { request, .. } if *request == relay_toggle()
             )));
-            // A module operation addressed to the gateway itself names no module it composes.
+            // An operation addressed to the gateway itself names nothing in its catalog.
             assert_eq!(usb(handle, 8, GATEWAY, relay_toggle()).await, Error::UnknownOperation.into());
         };
         assert!(matches!(select(background, workflow).await, Either::Second(())));
