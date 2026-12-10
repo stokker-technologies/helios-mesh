@@ -59,6 +59,8 @@ jobs:
     - run: mise run release:prepare
       env:
         RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        # Prepare Only Needs To Know The First-Publication Token Exists; The Token Itself Stays With Release / Tag.
+        CRATES_BOOTSTRAP_AVAILABLE: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
     - run: mise run ci:release-review
       env:
         RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
