@@ -70,7 +70,7 @@ target = "linux-x86_64"
 
 [version]
 files = ["Cargo.toml"]
-value = "0.1.5"
+value = "0.1.6"
 
 [conventions.testing.deadlines]
 unit = 60
