@@ -24,7 +24,7 @@ use std::fmt::Write;
 use crate::error::Result;
 use helios_mesh::{
     NodeHandle,
-    node::{AuxGpioId, AuxGpioMode, Bootloader, LaneId, NodeInfo, SatelliteName, SatelliteReport, SatelliteState},
+    node::{AuxGpioId, AuxGpioMode, Bootloader, LaneId, NodeInfo, PeripheralReport, PeripheralState},
 };
 
 /* === Constants === */
@@ -51,7 +51,7 @@ pub(crate) async fn describe(node: &NodeHandle) -> Result<()> {
     let description = node.describe().await?;
     print_info(&description.info);
 
-    println!("{}", satellite_line(&description.satellites));
+    println!("{}", peripheral_line(&node.peripherals().await?));
     Ok(())
 }
 
@@ -124,28 +124,21 @@ pub(crate) async fn move_to(node: &NodeHandle, lane: u8, degrees: f64, relative:
 
 /* === Private Functions === */
 
-fn satellite_line(satellites: &[SatelliteReport]) -> String {
-    let mut line = String::from("satellites:");
-    for satellite in satellites {
-        write!(line, " {}={}", satellite_name(satellite.name), satellite_state(satellite.state)).expect("writing to a String cannot fail");
+fn peripheral_line(peripherals: &[PeripheralReport]) -> String {
+    let mut line = String::from("peripherals:");
+    for peripheral in peripherals {
+        let required = if peripheral.required { "required" } else { "optional" };
+        write!(line, " {}={}({required})", peripheral.identifier, peripheral_state(peripheral.state))
+            .expect("writing to a String cannot fail");
     }
     line
 }
 
-const fn satellite_name(name: SatelliteName) -> &'static str {
-    match name {
-        SatelliteName::Radio => "radio",
-        SatelliteName::DisplayTft => "display-tft",
-        SatelliteName::DisplayOled => "display-oled",
-        SatelliteName::MotorWing => "motor-wing",
-    }
-}
-
-const fn satellite_state(state: SatelliteState) -> &'static str {
+const fn peripheral_state(state: PeripheralState) -> &'static str {
     match state {
-        SatelliteState::Ready => "ready",
-        SatelliteState::Absent => "absent",
-        SatelliteState::Faulted => "faulted",
+        PeripheralState::Ready => "ready",
+        PeripheralState::Absent => "absent",
+        PeripheralState::Faulted => "faulted",
     }
 }
 
@@ -156,22 +149,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn satellites_render_compactly() {
-        let satellites = [
-            SatelliteReport {
-                name: SatelliteName::Radio,
-                state: SatelliteState::Ready,
-            },
-            SatelliteReport {
-                name: SatelliteName::DisplayTft,
-                state: SatelliteState::Faulted,
-            },
-            SatelliteReport {
-                name: SatelliteName::MotorWing,
-                state: SatelliteState::Absent,
-            },
+    fn peripherals_render_compactly() {
+        let report = |index, identifier: &str, required, state| PeripheralReport {
+            index,
+            identifier: identifier.try_into().unwrap(),
+            required,
+            state,
+        };
+        let peripherals = [
+            report(0, "adafruit.rfm95", false, PeripheralState::Ready),
+            report(1, "adafruit.motor_featherwing", true, PeripheralState::Absent),
         ];
 
-        assert_eq!(satellite_line(&satellites), "satellites: radio=ready display-tft=faulted motor-wing=absent");
+        assert_eq!(
+            peripheral_line(&peripherals),
+            "peripherals: adafruit.rfm95=ready(optional) adafruit.motor_featherwing=absent(required)"
+        );
     }
 }

@@ -70,7 +70,7 @@ use helios_mesh_protocol::{
     error::Error,
     node::{self as wire_node, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary, RequestId, SessionId},
     nodes,
-    satellite::{MAX_SATELLITES, SatelliteReport},
+    peripheral::{MAX_PERIPHERALS, PeripheralStatus},
     wire::{
         self, Event, PROTOCOL_VERSION, RequestEnvelope, Response, ResponseEnvelope, gateway,
         operation::{OperationRequest, OperationSet},
@@ -91,7 +91,11 @@ const RUNTIME_OPERATIONS: OperationSet = OperationSet::EMPTY
     .with(wire_node::CancelInvocation::OPERATION)
     .with(wire_node::Restart::OPERATION)
     .with(wire_node::Poll::OPERATION)
-    .with(wire_node::Catalog::OPERATION);
+    .with(wire_node::Catalog::OPERATION)
+    .with(wire_node::ReadLease::OPERATION)
+    .with(wire_node::AcquireLease::OPERATION)
+    .with(wire_node::ReleaseLease::OPERATION)
+    .with(wire_node::ReadPeripheral::OPERATION);
 
 const TICK: Duration = Duration::from_millis(250);
 const INPUT_CAPACITY: usize = 8;
@@ -241,8 +245,8 @@ impl Forwards {
 impl<R: Node> Shared<R> {
     fn new(identity: Identity, boot: BootReport, config: Option<R::Config>) -> Self {
         let diagnostics = Diagnostics::new();
-        for report in boot.satellites() {
-            diagnostics.record(JournalEvent::SatelliteState { name: report.name, state: report.state });
+        for (index, entry) in (0_u8..).zip(boot.entries()) {
+            diagnostics.record(JournalEvent::PeripheralState { index, state: entry.status.state });
         }
         Self {
             role: PhantomData,
@@ -497,6 +501,12 @@ where
             self.inner.events.peers.observe(peer, now_ms);
         }
 
+        // A required peripheral that did not initialize leaves the node serving runtime operations only; refusing
+        // before the lease keeps a faulted node from taking one.
+        if admitted.is_some_and(|admitted| admitted.operation.is_some()) && self.shared.boot.faulted() {
+            return Some(Error::Unavailable.into());
+        }
+
         // The lease precedes replay: retrying any request from the holder is
         // still fresh traffic and must renew it, while the replay cache below
         // still prevents a repeated physical effect. Forwarded requests are
@@ -644,11 +654,15 @@ where
         match request {
             wire_node::Request::Describe(_) => wire_node::Response::Description(node_description::<R>(
                 self.shared.identity.node,
-                self.shared.boot.wire_reports(),
+                self.shared.boot.statuses(),
                 self.inner.coordinator.is_some(),
             ))
             .into(),
             wire_node::Request::Catalog(request) => wire_node::Response::Catalog(R::CATALOG.page(request.start)).into(),
+            wire_node::Request::ReadPeripheral(request) => match self.shared.boot.report(request.index) {
+                Some(report) => wire_node::Response::Peripheral(report).into(),
+                None => Error::NotFound.into(),
+            },
             wire_node::Request::Status(_) => wire_node::Response::Status(NodeStatus {
                 info: node_info::<R>(self.shared.identity.node),
                 auxiliary_gpio: self.inner.platform.auxiliary_gpio_modes(),
@@ -929,10 +943,12 @@ const fn origin_allows(origin: Origin, admitted: Admitted) -> bool {
     }
 }
 
-fn node_description<R: Node>(node: NodeId, satellites: heapless::Vec<SatelliteReport, MAX_SATELLITES>, gateway: bool) -> NodeDescription {
+fn node_description<R: Node>(
+    node: NodeId, peripherals: heapless::Vec<PeripheralStatus, MAX_PERIPHERALS>, gateway: bool,
+) -> NodeDescription {
     NodeDescription {
         info: node_info::<R>(node),
-        satellites,
+        peripherals,
         operations: node_operations(gateway),
     }
 }
@@ -1216,6 +1232,80 @@ mod tests {
     }
 
     #[test]
+    fn required_fault_serves_runtime_only() {
+        use crate::{
+            boot::{Boot, Outcome},
+            peripheral::{Claim, Optional, Peripheral, Required},
+        };
+        use helios_mesh_protocol::peripheral::PeripheralState;
+
+        struct Wing;
+
+        impl Peripheral for Wing {
+            const METADATA: Metadata = Metadata::new("test.wing", "Wing");
+            const CLAIMS: &'static [Claim] = &[Claim::I2c { address: 0x60 }];
+            type Resources = ();
+            type Ready = ();
+            type Fault = ();
+
+            fn initialize((): ()) -> impl core::future::Future<Output = Outcome<(), ()>> {
+                core::future::ready(Outcome::Faulted(()))
+            }
+        }
+
+        struct Display;
+
+        impl Peripheral for Display {
+            const METADATA: Metadata = Metadata::new("test.display", "Display");
+            const CLAIMS: &'static [Claim] = &[];
+            type Resources = ();
+            type Ready = ();
+            type Fault = ();
+
+            fn initialize((): ()) -> impl core::future::Future<Output = Outcome<(), ()>> {
+                core::future::ready(Outcome::Ready(()))
+            }
+        }
+
+        const STEPS: usize = 10_000;
+        let mut boot = Boot::new();
+        poll_bounded(boot.initialize::<Optional<Display>>(Some(())), STEPS).unwrap().unwrap();
+        poll_bounded(boot.initialize::<Required<Wing>>(Some(())), STEPS).unwrap().unwrap();
+        let node = std::boxed::Box::leak(std::boxed::Box::new(Runtime::compose(
+            Identity { node: NODE, session: SessionId(1) },
+            FlashStorage::new(WedgeFlash),
+            ReplayPlatform,
+            boot.seal(),
+            LeaseNode::default(),
+        )));
+        let (mut runner, _handle) = node.split();
+        let (role, shared, invocations) = (runner.role, runner.shared, runner.invocations);
+        let story = async {
+            // The node's own operations are refused before the lease, which stays free.
+            assert_eq!(runner.admit_test(hold(Origin::Usb, 1), 0).await, Some(Error::Unavailable.into()));
+            assert_eq!(runner.inner.operations.lease.holder(), None);
+            assert_eq!(role.initialized.get(), 0);
+
+            // Runtime operations still answer, and name each peripheral.
+            let describe = runner.admit_test(lease_request(Origin::Usb, 2, wire_node::Request::Describe(wire_node::Describe)), 0).await;
+            let Some(Response::Node(wire_node::Response::Description(description))) = describe else {
+                panic!("describe answers: {describe:?}")
+            };
+            assert_eq!(description.peripherals.len(), 2);
+            assert!(description.peripherals[1].faults_node());
+            let read = |index| {
+                lease_request(Origin::Usb, 3 + u32::from(index), wire_node::Request::ReadPeripheral(wire_node::ReadPeripheral { index }))
+            };
+            let Some(Response::Node(wire_node::Response::Peripheral(report))) = runner.admit_test(read(1), 0).await else {
+                panic!("the wing is reported")
+            };
+            assert_eq!((report.identifier.as_str(), report.required, report.state), ("test.wing", true, PeripheralState::Faulted));
+            assert_eq!(runner.admit_test(read(2), 0).await, Some(Error::NotFound.into()));
+        };
+        poll_bounded(with_workers(role, shared, invocations, story), STEPS).expect("the story should finish");
+    }
+
+    #[test]
     fn usb_disconnect_ends_lease() {
         const STEPS: usize = 10_000;
         let node = std::boxed::Box::leak(std::boxed::Box::new(Runtime::compose(
@@ -1298,7 +1388,7 @@ mod tests {
 
     #[test]
     fn describe_carries_report() {
-        use helios_mesh_protocol::satellite::{SatelliteName, SatelliteReport, SatelliteState};
+        use helios_mesh_protocol::peripheral::PeripheralState;
 
         struct TestRole;
 
@@ -1312,15 +1402,15 @@ mod tests {
             const METADATA: Metadata = Metadata::new(nodes::SIDECAR, "Sidecar");
         }
 
-        let mut satellites = heapless::Vec::new();
-        satellites
-            .push(SatelliteReport {
-                name: SatelliteName::MotorWing,
-                state: SatelliteState::Ready,
+        let mut peripherals = heapless::Vec::new();
+        peripherals
+            .push(PeripheralStatus {
+                required: true,
+                state: PeripheralState::Ready,
             })
             .unwrap();
-        let description = node_description::<TestRole>(NODE, satellites.clone(), false);
-        assert_eq!(description.satellites, satellites);
+        let description = node_description::<TestRole>(NODE, peripherals.clone(), false);
+        assert_eq!(description.peripherals, peripherals);
     }
 
     fn poll_bounded<F: core::future::Future>(future: F, steps: usize) -> Option<F::Output> {

@@ -347,7 +347,58 @@ fn claim(used: &mut [bool; 30], pin: u8) -> Result<(), HardwareError> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
+    use helios_mesh_core::peripheral::{Claim, Level};
+
+    /// The pad plan a wing reserves at run time is exactly what its build-time claims declare.
+    fn reservation_matches(reserve: impl FnOnce(&mut Reservation) -> Result<(), HardwareError>, claims: &[Claim]) {
+        use crate::peripherals::FeatherRp2040Rfm95;
+        let mut reserved = Reservation::new();
+        let fixed = reserved.used;
+        reserve(&mut reserved).unwrap();
+        let mut expected = Reservation::new();
+        for claim in claims {
+            match *claim {
+                Claim::Pin { role, safe, .. } => {
+                    let idle = match safe {
+                        Level::PullUp => Idle::PullUp,
+                        Level::PullDown => Idle::PullDown,
+                        Level::HighImpedance => Idle::HighImpedance,
+                        Level::Low | Level::High => panic!("wings do not drive their pins while idle"),
+                    };
+                    expected.pin(FeatherRp2040Rfm95::gpio(role).unwrap(), idle).unwrap();
+                }
+                Claim::I2c { address } => expected.i2c_address(address).unwrap(),
+                Claim::Spi => {}
+            }
+        }
+        assert_eq!(reserved.used, expected.used);
+        assert_eq!(reserved.idle, expected.idle);
+        assert_eq!(reserved.addresses, expected.addresses);
+        assert_ne!(reserved.used, fixed);
+    }
+
+    #[test]
+    fn wings_match_claims() {
+        use crate::peripherals::{MOTOR_CLAIMS, OLED_CLAIMS, TFT_CLAIMS};
+        reservation_matches(|reservation| TftV2::standard().reserve(reservation), TFT_CLAIMS);
+        reservation_matches(|reservation| Oled::standard().reserve(reservation), OLED_CLAIMS);
+        let mut motor = Reservation::new();
+        Motor::standard().reserve(&mut motor).unwrap();
+        let addresses: std::vec::Vec<u8> = (0..128).filter(|address| motor.addresses[usize::from(*address)]).collect();
+        assert_eq!(
+            addresses,
+            MOTOR_CLAIMS
+                .iter()
+                .filter_map(|claim| match claim {
+                    Claim::I2c { address } => Some(*address),
+                    _ => None,
+                })
+                .collect::<std::vec::Vec<_>>()
+        );
+    }
 
     fn output() -> Auxiliary {
         Auxiliary::PushPull {

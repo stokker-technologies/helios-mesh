@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     motion::{Target, Timing},
     node::{EventId, InvocationId, LaneId, NodeId, RequestId},
-    satellite::{SatelliteName, SatelliteState},
+    peripheral::PeripheralState,
 };
 
 /* === Constants === */
@@ -144,9 +144,10 @@ pub enum JournalEvent {
         node: NodeId,
     },
 
-    SatelliteState {
-        name: SatelliteName,
-        state: SatelliteState,
+    /// A peripheral finished initializing; `index` is its boot-order position, as `node.peripheral` reads it.
+    PeripheralState {
+        index: u8,
+        state: PeripheralState,
     },
 
     InvocationCacheSaturated {
@@ -193,7 +194,7 @@ impl JournalEvent {
             | Self::MeshResponseSent { peer, .. }
             | Self::MeshTransmit { peer, .. } => peer.0 == node.0,
             Self::NodeEvicted { node: evicted } | Self::InvocationCacheSaturated { node: evicted, .. } => evicted.0 == node.0,
-            Self::SatelliteState { .. } | Self::MotionStopped { .. } | Self::MotionCompleted { .. } | Self::I2cBaudApplied { .. } => false,
+            Self::PeripheralState { .. } | Self::MotionStopped { .. } | Self::MotionCompleted { .. } | Self::I2cBaudApplied { .. } => false,
         }
     }
 
@@ -209,7 +210,7 @@ impl JournalEvent {
             Self::MeshResponseSent { .. } => "helios_mesh.mesh.response-sent",
             Self::MeshTransmit { .. } => "helios_mesh.mesh.transmit",
             Self::NodeEvicted { .. } => "helios_mesh.node.evicted",
-            Self::SatelliteState { .. } => "helios_mesh.satellite.state",
+            Self::PeripheralState { .. } => "helios_mesh.peripheral.state",
             Self::InvocationCacheSaturated { .. } => "helios_mesh.invocation-cache.saturated",
             Self::MotionStopped { .. } => "helios_mesh.motion.stopped",
             Self::MotionCompleted { .. } => "helios_mesh.motion.completed",
@@ -229,7 +230,7 @@ impl JournalEvent {
             | Self::MeshResponseSent { peer, .. }
             | Self::MeshTransmit { peer, .. } => Some(*peer),
             Self::NodeEvicted { node } | Self::InvocationCacheSaturated { node, .. } => Some(*node),
-            Self::SatelliteState { .. } | Self::MotionStopped { .. } | Self::MotionCompleted { .. } | Self::I2cBaudApplied { .. } => None,
+            Self::PeripheralState { .. } | Self::MotionStopped { .. } | Self::MotionCompleted { .. } | Self::I2cBaudApplied { .. } => None,
         }
     }
 
@@ -245,7 +246,7 @@ impl JournalEvent {
             | Self::MeshTransmit { request_id, .. } => Some(*request_id),
             Self::EventQueued { .. }
             | Self::NodeEvicted { .. }
-            | Self::SatelliteState { .. }
+            | Self::PeripheralState { .. }
             | Self::InvocationCacheSaturated { .. }
             | Self::MotionStopped { .. }
             | Self::MotionCompleted { .. }
@@ -308,11 +309,8 @@ mod tests {
         assert_eq!(event.lane(), Some(LaneId(2)));
         assert_eq!(event.invocation(), Some(InvocationId(7)));
 
-        let event = JournalEvent::SatelliteState {
-            name: SatelliteName::Radio,
-            state: SatelliteState::Ready,
-        };
-        assert_eq!(event.name(), "helios_mesh.satellite.state");
+        let event = JournalEvent::PeripheralState { index: 0, state: PeripheralState::Ready };
+        assert_eq!(event.name(), "helios_mesh.peripheral.state");
         assert_eq!(event.peer(), None);
 
         let event = JournalEvent::I2cBaudApplied {

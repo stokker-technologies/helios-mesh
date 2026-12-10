@@ -20,6 +20,7 @@ pub mod identity;
 pub mod journal;
 pub mod mesh;
 pub mod node;
+pub mod peripheral;
 pub mod platform;
 pub mod transport;
 pub mod ui;

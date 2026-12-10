@@ -19,8 +19,8 @@ pub use crate::{
     JournalEvent, JournalPage, JournalSummary, Key, Lane, LaneId, LaneSet, LeaseHolder, LeaseStatus, Limits, Mechanics, Metadata,
     Microsteps, MotionConfiguration, MotionDelta, MotionDescription, MotionKind, MotionResponse, MotionSettings, MotionTarget,
     MotionTiming, MoveRelative, MoveTo, MoveTogether, NodeDescription, NodeDiagnostics, NodeId, NodeIdentifier, NodeInfo, NodeLabel,
-    NodeResponse, NodeStatus, NodeSummary, Operation, OperationDefinition, Poll, Power, ReadDiagnostics, ReadJournal, Request,
-    RequestDiagnostics, RequestError, RequestId, Response, Restart, Result, SatelliteName, SatelliteReport, SatelliteState, SessionId,
+    NodeResponse, NodeStatus, NodeSummary, Operation, OperationDefinition, PeripheralReport, PeripheralState, PeripheralStatus, Poll,
+    Power, ReadDiagnostics, ReadJournal, Request, RequestDiagnostics, RequestError, RequestId, Response, Restart, Result, SessionId,
     SetHome, Status, StepperConfiguration, Stop, gpio, kinds,
 };
 

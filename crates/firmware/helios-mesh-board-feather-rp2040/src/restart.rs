@@ -23,6 +23,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal}
 use embassy_time::Timer;
 
 // Local Imports
+use crate::hardware::ValidatedHardware;
 use helios_mesh_protocol::node::Bootloader;
 
 /* === Constants === */
@@ -58,9 +59,11 @@ impl Requests {
 /* === Public Functions === */
 
 #[embassy_executor::task]
-pub(crate) async fn run(watchdog: Peri<'static, WATCHDOG>, requests: &'static Requests) -> ! {
+pub(crate) async fn run(watchdog: Peri<'static, WATCHDOG>, requests: &'static Requests, plan: ValidatedHardware) -> ! {
     let bootloader = requests.requested.wait().await;
     Timer::after_millis(RESPONSE_GRACE_MS).await;
+    // The node's lease already finalized; every pad now returns to its declared safe level before the reset.
+    crate::pad_plan::park(&plan);
 
     match bootloader {
         Some(Bootloader::Usb) => embassy_rp::rom_data::reset_to_usb_boot(0, 0),

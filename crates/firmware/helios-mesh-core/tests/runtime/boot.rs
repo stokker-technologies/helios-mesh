@@ -21,8 +21,11 @@
 use embassy_futures::block_on;
 
 // Local Imports
-use helios_mesh_core::boot::{Boot, CatalogError, Outcome, Satellite};
-use helios_mesh_protocol::satellite::{SatelliteName, SatelliteState};
+use helios_mesh_core::{
+    boot::{Boot, CatalogError, Outcome},
+    peripheral::{Claim, Optional, Peripheral, Required},
+};
+use helios_mesh_protocol::{contract::Metadata, peripheral::PeripheralState};
 
 /* === Constants === */
 
@@ -44,35 +47,41 @@ struct MotorWing;
 
 /* === Implementations === */
 
-impl Satellite for Radio {
-    const NAME: SatelliteName = SatelliteName::Radio;
+impl Peripheral for Radio {
+    const METADATA: Metadata = Metadata::new("test.radio", "Radio");
+    const CLAIMS: &'static [Claim] = &[Claim::Spi];
 
+    type Resources = ();
     type Ready = u8;
     type Fault = ();
 
-    fn bring_up(self) -> impl core::future::Future<Output = Outcome<Self::Ready, Self::Fault>> {
+    fn initialize((): ()) -> impl core::future::Future<Output = Outcome<Self::Ready, Self::Fault>> {
         core::future::ready(Outcome::Ready(42))
     }
 }
 
-impl Satellite for Display {
-    const NAME: SatelliteName = SatelliteName::DisplayTft;
+impl Peripheral for Display {
+    const METADATA: Metadata = Metadata::new("test.display", "Display");
+    const CLAIMS: &'static [Claim] = &[Claim::I2c { address: 0x3C }];
 
+    type Resources = ();
     type Ready = ();
     type Fault = ();
 
-    fn bring_up(self) -> impl core::future::Future<Output = Outcome<Self::Ready, Self::Fault>> {
+    fn initialize((): ()) -> impl core::future::Future<Output = Outcome<Self::Ready, Self::Fault>> {
         core::future::ready(Outcome::Absent)
     }
 }
 
-impl Satellite for MotorWing {
-    const NAME: SatelliteName = SatelliteName::MotorWing;
+impl Peripheral for MotorWing {
+    const METADATA: Metadata = Metadata::new("test.motor_wing", "Motor wing");
+    const CLAIMS: &'static [Claim] = &[Claim::I2c { address: 0x60 }];
 
+    type Resources = ();
     type Ready = ();
     type Fault = u8;
 
-    fn bring_up(self) -> impl core::future::Future<Output = Outcome<Self::Ready, Self::Fault>> {
+    fn initialize((): ()) -> impl core::future::Future<Output = Outcome<Self::Ready, Self::Fault>> {
         core::future::ready(Outcome::Faulted(7))
     }
 }
@@ -87,24 +96,47 @@ impl Satellite for MotorWing {
 fn outcomes_seal_sequence() {
     let mut boot = Boot::new();
 
-    assert_eq!(block_on(boot.bring_up(Radio)).unwrap(), Some(42));
-    assert_eq!(block_on(boot.bring_up(Display)).unwrap(), None);
-    assert_eq!(block_on(boot.bring_up(MotorWing)).unwrap(), None);
+    assert_eq!(block_on(boot.initialize::<Optional<Radio>>(Some(()))).unwrap(), Some(42));
+    assert_eq!(block_on(boot.initialize::<Optional<Display>>(Some(()))).unwrap(), None);
+    assert_eq!(block_on(boot.initialize::<Optional<MotorWing>>(Some(()))).unwrap(), None);
 
     let report = boot.seal();
-    assert_eq!(report.state(SatelliteName::Radio), Some(SatelliteState::Ready));
-    assert_eq!(report.state(SatelliteName::DisplayTft), Some(SatelliteState::Absent));
-    assert_eq!(report.state(SatelliteName::MotorWing), Some(SatelliteState::Faulted));
-    assert_eq!(report.state(SatelliteName::DisplayOled), None);
-    assert!(report.is_ready(SatelliteName::Radio));
-    assert!(!report.is_ready(SatelliteName::MotorWing));
+    assert_eq!(report.state("test.radio"), Some(PeripheralState::Ready));
+    assert_eq!(report.state("test.display"), Some(PeripheralState::Absent));
+    assert_eq!(report.state("test.motor_wing"), Some(PeripheralState::Faulted));
+    assert_eq!(report.state("test.oled"), None);
+    assert!(report.is_ready_of::<Radio>());
+    assert!(!report.is_ready_of::<MotorWing>());
+    // Optional peripherals never fault the node.
+    assert!(!report.faulted());
+    let named = report.report(2).unwrap();
+    assert_eq!((named.index, named.identifier.as_str(), named.required), (2, "test.motor_wing", false));
+    assert!(report.report(3).is_none());
+    assert!(report.declares::<(Optional<Radio>, Optional<Display>, Optional<MotorWing>)>());
+    assert!(!report.declares::<(Optional<Radio>, Optional<Display>, Required<MotorWing>)>());
+    assert!(!report.declares::<(Optional<Radio>, Optional<Display>)>());
+}
+
+#[test]
+fn required_failure_faults_node() {
+    let mut boot = Boot::new();
+    assert_eq!(block_on(boot.initialize::<Required<Radio>>(Some(()))).unwrap(), Some(42));
+    assert!(!boot.clone().seal().faulted());
+    // A required peripheral the board had no resources for counts as absent.
+    assert_eq!(block_on(boot.initialize::<Required<MotorWing>>(None)).unwrap(), None);
+    let report = boot.seal();
+    assert_eq!(report.state("test.motor_wing"), Some(PeripheralState::Absent));
+    assert!(report.faulted());
 }
 
 #[test]
 fn duplicate_catalog_rejected() {
     let mut boot = Boot::new();
 
-    assert_eq!(block_on(boot.bring_up(Radio)).unwrap(), Some(42));
-    assert!(matches!(block_on(boot.bring_up(Radio)), Err(helios_mesh_core::Error::Catalog(CatalogError::Duplicate(SatelliteName::Radio)))));
-    assert_eq!(boot.seal().satellites().len(), 1);
+    assert_eq!(block_on(boot.initialize::<Optional<Radio>>(Some(()))).unwrap(), Some(42));
+    assert!(matches!(
+        block_on(boot.initialize::<Required<Radio>>(Some(()))),
+        Err(helios_mesh_core::Error::Catalog(CatalogError::Duplicate("test.radio")))
+    ));
+    assert_eq!(boot.seal().entries().len(), 1);
 }

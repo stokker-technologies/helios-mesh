@@ -21,7 +21,7 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use helios_mesh::node::{AuxGpioAccess, AuxGpioError, AuxGpioMode, Bootloader, InvocationState, SatelliteName, SatelliteState};
+use helios_mesh::node::{AuxGpioAccess, AuxGpioError, AuxGpioMode, Bootloader, InvocationState, PeripheralState};
 
 /* === Constants === */
 
@@ -76,16 +76,7 @@ unit_enum!(
 );
 
 unit_enum!(
-    PySatelliteName, SatelliteName, "SatelliteName", "helios_mesh.node" {
-        Radio => RADIO, "radio";
-        DisplayTft => DISPLAY_TFT, "display_tft";
-        DisplayOled => DISPLAY_OLED, "display_oled";
-        MotorWing => MOTOR_WING, "motor_wing";
-    }
-);
-
-unit_enum!(
-    PySatelliteState, SatelliteState, "SatelliteState", "helios_mesh.node" {
+    PyPeripheralState, PeripheralState, "PeripheralState", "helios_mesh.node" {
         Ready => READY, "ready";
         Absent => ABSENT, "absent";
         Faulted => FAULTED, "faulted";
@@ -126,16 +117,10 @@ pub(crate) struct PyInvocationState {
     pub(crate) inner: InvocationState,
 }
 
-#[pyclass(name = "SatelliteName", module = "helios_mesh.node", frozen, skip_from_py_object)]
+#[pyclass(name = "PeripheralState", module = "helios_mesh.node", frozen, skip_from_py_object)]
 #[derive(Clone)]
-pub(crate) struct PySatelliteName {
-    pub(crate) inner: SatelliteName,
-}
-
-#[pyclass(name = "SatelliteState", module = "helios_mesh.node", frozen, skip_from_py_object)]
-#[derive(Clone)]
-pub(crate) struct PySatelliteState {
-    pub(crate) inner: SatelliteState,
+pub(crate) struct PyPeripheralState {
+    pub(crate) inner: PeripheralState,
 }
 
 /* === Enums === */

@@ -30,7 +30,7 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, with_timeout};
 
 #[cfg(target_arch = "arm")]
-use helios_mesh::{BootReport, SatelliteName};
+use helios_mesh::BootReport;
 
 // Local Imports
 use helios_mesh::motor;
@@ -190,7 +190,7 @@ impl Rotator {
     #[cfg(target_arch = "arm")]
     #[must_use]
     pub fn initialize(boot: &BootReport, motors: [motor::Handle; 2], completions: [&'static motor::Completions; 2]) -> Self {
-        Self::new(boot.is_ready(SatelliteName::MotorWing), motors, completions)
+        Self::new(boot.is_ready(helios_mesh_board_feather_rp2040::peripherals::MOTOR_FEATHERWING.identifier), motors, completions)
     }
 
     #[cfg(any(target_arch = "arm", test))]

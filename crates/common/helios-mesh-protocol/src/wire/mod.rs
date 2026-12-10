@@ -38,7 +38,7 @@ use crate::{
 
 /* === Constants === */
 
-pub const PROTOCOL_VERSION: u8 = 19;
+pub const PROTOCOL_VERSION: u8 = 20;
 
 /* === Macros === */
 

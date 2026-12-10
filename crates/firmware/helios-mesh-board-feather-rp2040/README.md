@@ -7,6 +7,42 @@ constructs shared buses. Declaration is an assertion about actual wiring, not
 auto-detection. A successful I2C transaction cannot identify a complete wing
 stack or prove that its other pins are compatible.
 
+### Boards And Peripherals
+
+The board and every attached device are declared as Rust types, and the
+firmware does not build when they could conflict. `helios_mesh_core::peripheral`
+defines the contract; this crate implements it for the Feather:
+
+- `FeatherRp2040Rfm95` implements `Board`: each `FeatherWing` header role
+  (`D5`, `SDA`, `A0`, ...) with its GPIO and capabilities, the 3.3 V logic
+  supply, and a 500 mA current budget. The radio's select, reset and interrupt
+  lines are not on the header.
+- `LoraRadio`, `TftFeatherWing`, `OledFeatherWing` and `MotorFeatherWing`
+  implement `Peripheral`: `METADATA` (a dotted identifier such as
+  `adafruit.motor_featherwing`), `CLAIMS` (header pins with their safe level
+  and needed capabilities, I2C addresses, a share of SPI), `ELECTRICAL`
+  (tolerated logic voltage and current drawn), and `initialize`, which turns
+  the move-only resources the board hands out into the ready device, or
+  reports it absent or faulted.
+- Each binary lists its peripherals in boot order as a tuple of `Required<P>`
+  and `Optional<P>` and calls
+  `peripheral::verified::<FeatherRp2040Rfm95, Peripherals>()`. The build fails
+  on a pin claimed twice, two devices on one I2C address, a board-reserved or
+  missing pin, a pin lacking a needed capability, a voltage mismatch, or more
+  current than the board supplies. Boot then initializes exactly that list
+  (checked by `BootReport::declares`).
+- A required peripheral that does not initialize leaves the node serving only
+  runtime operations; its own operations answer `Unavailable`. An optional one
+  is skipped. Rotator requires its motor wing; the radio and displays are
+  optional everywhere.
+- Unclaimed pins stay high impedance, and claimed pins hold their safe level
+  whenever their peripheral is not driving them. Before a restart, after the
+  lease's `finalize`, the board returns every header pad to its safe level.
+
+The runtime `Hardware` declaration below still drives the pad plan and the
+auxiliary GPIO allocation; a test checks that each wing's reservations match
+its claims.
+
 ### Built-In Images
 
 | Image | Declared Hardware | Auxiliary Outputs | Drive | Pull | Idle Level | Pulse Polarity |
@@ -443,7 +479,8 @@ mesh request cannot bypass USB-only restrictions; both are regression-tested.
 
 Describe, status, identify, diagnostics, journal, invocation status, cancellation,
 restart, polling, the catalog, and the lease belong to the runtime on every node. Describe
-takes the identifier from `Node::METADATA` and the sealed boot report;
+takes the identifier from `Node::METADATA` and each peripheral's state from the sealed boot report;
+`node.peripheral` names one peripheral;
 `node.catalog` reports the node's operations and events, one page at a time. Status includes board GPIO
 allocation separately from current modes. Invocation status and cancellation
 read the runtime's invocation records, whatever operation started them.
@@ -640,7 +677,7 @@ answering normally is unaffected.
 
 Every node dispatcher owns a bounded, RAM-only journal (64 entries) of
 `MeshTransmit`/`MeshRoundTrip` timings, event delivery,
-satellite-state transitions, and driver-level events like an applied I2C
+peripheral states at boot (by boot-order index), and driver-level events like an applied I2C
 baud change. `mise run dev:cli -- events` (optionally `--node <id>` to reach a
 remote node over the mesh) reads it; `mise run dev:cli -- record journal.jsonl`
 follows it into a JSONL file using the versioned record schema in

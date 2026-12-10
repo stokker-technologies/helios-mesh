@@ -149,7 +149,7 @@ mod tests {
             Target, Timing,
         },
         node::{self, AuxGpioMode, FIRMWARE_VERSION, InvocationId, LaneId, NodeDescription, NodeInfo, NodeStatus, NodeSummary},
-        satellite::{self, SatelliteName, SatelliteReport, SatelliteState},
+        peripheral::{self, PeripheralState, PeripheralStatus},
         wire::EventPayload,
     };
 
@@ -203,26 +203,13 @@ mod tests {
         }
     }
 
-    fn current_rotator_satellites() -> heapless::Vec<SatelliteReport, { satellite::MAX_SATELLITES }> {
-        heapless::Vec::from_slice(&[
-            SatelliteReport {
-                name: SatelliteName::Radio,
-                state: SatelliteState::Ready,
-            },
-            SatelliteReport {
-                name: SatelliteName::DisplayTft,
-                state: SatelliteState::Ready,
-            },
-            SatelliteReport {
-                name: SatelliteName::DisplayOled,
-                state: SatelliteState::Absent,
-            },
-            SatelliteReport {
-                name: SatelliteName::MotorWing,
-                state: SatelliteState::Absent,
-            },
-        ])
-        .unwrap()
+    fn current_rotator_peripherals() -> heapless::Vec<PeripheralStatus, { peripheral::MAX_PERIPHERALS }> {
+        // Every slot filled is the worst case `node.describe` must still fit.
+        let status = PeripheralStatus {
+            required: true,
+            state: PeripheralState::Faulted,
+        };
+        heapless::Vec::from_slice(&[status; peripheral::MAX_PERIPHERALS]).unwrap()
     }
 
     fn worst_case_journal_entry() -> JournalEntry {
@@ -473,7 +460,7 @@ mod tests {
                 id: ROTATOR,
                 firmware: FIRMWARE_VERSION,
             },
-            satellites: current_rotator_satellites(),
+            peripherals: current_rotator_peripherals(),
             // Every operation, so the set's size is its worst case.
             operations: crate::wire::operation::OPERATIONS
                 .iter()
@@ -491,7 +478,7 @@ mod tests {
             },
         };
         let length = encoded_length(&envelope);
-        std::println!("describe_with_satellites_bytes={length} packet_budget_bytes={MAX_PACKET_SIZE}");
+        std::println!("describe_with_peripherals_bytes={length} packet_budget_bytes={MAX_PACKET_SIZE}");
         assert!(length <= MAX_PACKET_SIZE);
     }
 

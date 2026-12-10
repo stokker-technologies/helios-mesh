@@ -19,7 +19,6 @@ pub mod error;
 pub mod nodes;
 
 #[cfg(all(target_arch = "arm", target_os = "none"))]
-pub mod satellites;
 pub mod ui;
 
 /* === Re-Exports === */

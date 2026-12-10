@@ -20,7 +20,7 @@ pub use helios_mesh_protocol::node::{
     AUX_GPIO_COUNT, AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode, Bootloader, FirmwareVersion, InvocationId, InvocationSnapshot,
     InvocationState, LaneId, LeaseHolder, LeaseStatus, MAX_LANES, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
 };
-pub use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteName, SatelliteReport, SatelliteState};
+pub use helios_mesh_protocol::peripheral::{MAX_PERIPHERALS, PeripheralReport, PeripheralState, PeripheralStatus};
 
 pub use crate::operations::NodeCatalog;
 
@@ -452,6 +452,18 @@ impl NodeHandle {
         Ok(())
     }
 
+    /// Every peripheral the node declared, named, in boot order: one `node.peripheral` read per entry of
+    /// [`NodeDescription::peripherals`].
+    pub async fn peripherals(&self) -> Result<Vec<PeripheralReport>> {
+        let description = self.describe().await?;
+        let mut reports = Vec::with_capacity(description.peripherals.len());
+        for index in 0..description.peripherals.len() {
+            let index = u8::try_from(index).map_err(|_| Error::UnexpectedResponse)?;
+            reports.push(self.request(node::ReadPeripheral { index }).await?);
+        }
+        Ok(reports)
+    }
+
     /// Reads who holds the node's lease and how long it has left.
     pub async fn lease(&self) -> Result<LeaseStatus> {
         self.request(node::ReadLease).await
@@ -694,7 +706,7 @@ mod tests {
         info.identifier = crate::kinds::node_identifier(if coordinator { crate::kinds::GATEWAY } else { crate::kinds::SIDECAR }).unwrap();
         NodeDescription {
             info,
-            satellites: heapless::Vec::new(),
+            peripherals: heapless::Vec::new(),
             operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
         }
     }

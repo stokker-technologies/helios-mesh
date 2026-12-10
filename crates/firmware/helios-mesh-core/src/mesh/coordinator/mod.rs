@@ -731,7 +731,7 @@ mod tests {
                 firmware: FIRMWARE_VERSION,
             },
 
-            satellites: heapless::Vec::new(),
+            peripherals: heapless::Vec::new(),
 
             operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
         }
@@ -787,7 +787,7 @@ mod tests {
                 firmware: FIRMWARE_VERSION,
             },
 
-            satellites: heapless::Vec::new(),
+            peripherals: heapless::Vec::new(),
 
             operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
         };

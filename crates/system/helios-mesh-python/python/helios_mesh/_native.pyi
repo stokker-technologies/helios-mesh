@@ -45,7 +45,7 @@ from helios_mesh.motion.wire import StepperConfiguration as StepperConfiguration
 from helios_mesh.node import AUX_GPIO_COUNT as AUX_GPIO_COUNT
 from helios_mesh.node import JOURNAL_PAGE_SIZE as JOURNAL_PAGE_SIZE
 from helios_mesh.node import MAX_LANES as MAX_LANES
-from helios_mesh.node import MAX_SATELLITES as MAX_SATELLITES
+from helios_mesh.node import MAX_PERIPHERALS as MAX_PERIPHERALS
 from helios_mesh.node import AuxGpioAccess as AuxGpioAccess
 from helios_mesh.node import AuxGpioError as AuxGpioError
 from helios_mesh.node import AuxGpioId as AuxGpioId
@@ -70,10 +70,10 @@ from helios_mesh.node import NodeHandle as NodeHandle
 from helios_mesh.node import NodeId as NodeId
 from helios_mesh.node import NodeInfo as NodeInfo
 from helios_mesh.node import NodeStatus as NodeStatus
+from helios_mesh.node import PeripheralReport as PeripheralReport
+from helios_mesh.node import PeripheralState as PeripheralState
+from helios_mesh.node import PeripheralStatus as PeripheralStatus
 from helios_mesh.node import RequestDiagnostics as RequestDiagnostics
-from helios_mesh.node import SatelliteName as SatelliteName
-from helios_mesh.node import SatelliteReport as SatelliteReport
-from helios_mesh.node import SatelliteState as SatelliteState
 
 # Type Checking Imports
 
@@ -83,7 +83,7 @@ __all__ = [
     "AUX_GPIO_COUNT",
     "JOURNAL_PAGE_SIZE",
     "MAX_LANES",
-    "MAX_SATELLITES",
+    "MAX_PERIPHERALS",
     "NODE_PAGE_SIZE",
     "RECORD_VERSION",
     "SCHEMA_VERSION",
@@ -143,14 +143,14 @@ __all__ = [
     "NodeUnreachableError",
     "NotFoundError",
     "OperationError",
+    "PeripheralReport",
+    "PeripheralState",
+    "PeripheralStatus",
     "Power",
     "ProtocolMismatchError",
     "Record",
     "RequestDiagnostics",
     "RotatorNode",
-    "SatelliteName",
-    "SatelliteReport",
-    "SatelliteState",
     "Settings",
     "SidecarNode",
     "StepperConfig",

@@ -75,7 +75,7 @@ fn translational(lane: WireLaneId) -> Description {
 fn describe_response(_descriptions: &[Description]) -> Response {
     node::Response::Description(node::NodeDescription {
         info: testing::info(NODE),
-        satellites: heapless::Vec::new(),
+        peripherals: heapless::Vec::new(),
         operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
     })
     .into()

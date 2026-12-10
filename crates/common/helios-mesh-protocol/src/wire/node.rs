@@ -27,7 +27,7 @@ use crate::{
     contract::CatalogPage,
     diagnostics::{JournalPage, NodeDiagnostics},
     nodes::NodeIdentifier,
-    satellite::{MAX_SATELLITES, SatelliteReport},
+    peripheral::{MAX_PERIPHERALS, PeripheralReport, PeripheralStatus},
 };
 
 /* === Constants === */
@@ -57,6 +57,7 @@ wrap_requests!(
     ReadLease,
     AcquireLease,
     ReleaseLease,
+    ReadPeripheral,
 );
 
 /* === Type Aliases === */
@@ -123,7 +124,8 @@ pub struct NodeSummary {
 pub struct NodeDescription {
     pub info: NodeInfo,
 
-    pub satellites: heapless::Vec<SatelliteReport, MAX_SATELLITES>,
+    /// Every declared peripheral in boot order; `node.peripheral` names one.
+    pub peripherals: heapless::Vec<PeripheralStatus, MAX_PERIPHERALS>,
 
     /// The runtime operations this node serves; `node.catalog` lists the node's own operations and events.
     pub operations: super::operation::OperationSet,
@@ -197,6 +199,12 @@ pub struct Restart {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Poll;
+
+/// Reads one peripheral's identifier and state by its boot-order index.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReadPeripheral {
+    pub index: u8,
+}
 
 /// Reads who holds the node's lease.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -315,6 +323,8 @@ pub enum Request {
     AcquireLease(AcquireLease),
 
     ReleaseLease(ReleaseLease),
+
+    ReadPeripheral(ReadPeripheral),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -345,6 +355,8 @@ pub enum Response {
     Lease(LeaseStatus),
 
     LeaseReleased,
+
+    Peripheral(PeripheralReport),
 }
 
 /* === Traits === */

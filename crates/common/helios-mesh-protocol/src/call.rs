@@ -92,6 +92,9 @@ call!(node::AcquireLease => LeaseStatus,
 call!(node::ReleaseLease => (),
     wire::Response::Node(node::Response::LeaseReleased) => ());
 
+call!(node::ReadPeripheral => crate::peripheral::PeripheralReport,
+    wire::Response::Node(node::Response::Peripheral(report)) => report);
+
 /* === Type Aliases === */
 
 /* === Structs === */
