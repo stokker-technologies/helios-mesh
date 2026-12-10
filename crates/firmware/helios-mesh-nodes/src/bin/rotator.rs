@@ -38,7 +38,7 @@ use helios_mesh_core::{
 use helios_mesh_drivers::motor::{self, wing::StepperPort};
 use helios_mesh_nodes::{
     composition,
-    nodes::rotator::{CHANNELS, Rotator},
+    nodes::rotator::{LANES, Rotator},
     satellites::MotorWing,
 };
 use helios_mesh_protocol::motion::{Mechanics, Microsteps, Power};
@@ -55,7 +55,7 @@ const UNCONFIGURED: motor::Config = motor::Config {
 };
 static NODE: StaticCell<node::Runtime<Rotator, board::Flash, board::Platform>> = StaticCell::new();
 static WING: StaticCell<board::MotorWing> = StaticCell::new();
-static COMMANDS: [motor::Commands; CHANNELS.len()] = [motor::Commands::new(), motor::Commands::new()];
+static COMMANDS: [motor::Commands; LANES.len()] = [motor::Commands::new(), motor::Commands::new()];
 static COMPLETIONS: [motor::Completions; 2] = [motor::Completions::new(), motor::Completions::new()];
 
 /* === Macros === */
@@ -92,8 +92,7 @@ async fn main(spawner: Spawner) {
     };
     let boot = boot.seal();
     let motors = [motor::Handle::new(&COMMANDS[0]), motor::Handle::new(&COMMANDS[1])];
-    let role = Rotator::initialize(spawner, &boot, motors, [&COMPLETIONS[0], &COMPLETIONS[1]]);
-    let channels = role.motor_channels();
+    let role = Rotator::initialize(&boot, motors, [&COMPLETIONS[0], &COMPLETIONS[1]]);
     let (node, handle) = NODE.init(node::Runtime::compose(board.identity, board.flash, board.platform, boot, role)).split();
 
     info!("rotator ready id={}", node_id.0);
@@ -112,9 +111,6 @@ async fn main(spawner: Spawner) {
             motor_spawner.spawn(defmt::unwrap!(stepper_task(stepper_b)));
             motor_spawner.spawn(defmt::unwrap!(wing_task(wing_runner)));
         });
-        for channel in channels {
-            channel.try_resources().expect("workers have no admitted jobs").set_diagnostics(handle.diagnostics());
-        }
     }
 
     let (usb_reader, usb_writer) = board.usb;

@@ -7,7 +7,7 @@
  * ***
  */
 
-// `move`: move one advertised rotational channel, by absolute target or
+// `move`: move one advertised rotational axis, by absolute target or
 
 /* === Modules === */
 
@@ -34,7 +34,8 @@ use helios_mesh::NodeHandle;
 
 #[derive(Debug, ClapArgs)]
 pub(crate) struct Args {
-    channel: u8,
+    /// Zero-based lane of the axis, as the node advertises it.
+    lane: u8,
 
     #[arg(allow_hyphen_values = true)]
     degrees: f64,
@@ -52,7 +53,7 @@ pub(crate) struct Args {
 /* === Public Functions === */
 
 pub(crate) async fn run(node: &NodeHandle, args: Args) -> Result<()> {
-    node_action::move_to(node, args.channel, args.degrees, args.relative).await
+    node_action::move_to(node, args.lane, args.degrees, args.relative).await
 }
 
 /* === Private Functions === */

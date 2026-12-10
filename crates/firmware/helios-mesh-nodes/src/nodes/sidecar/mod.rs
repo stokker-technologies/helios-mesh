@@ -7,11 +7,10 @@
  * ***
  */
 
-// The sidecar: the `helios.gpio` operations over two independently owned pins.
+// The sidecar: the `helios.gpio` operations over two auxiliary pins, one lane each.
 
 /* === Modules === */
 
-pub mod jobs;
 mod operations;
 
 /* === Re-Exports === */
@@ -21,11 +20,10 @@ mod operations;
 // Standard Library Imports
 
 // Third Party Imports
-use embassy_executor::Spawner;
+use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
 
 // Local Imports
-use helios_mesh::{AuxGpioId, AuxiliaryPin, Board, Channel, ChannelRef, Metadata, Node, RequestError, gpio};
-use jobs::Jobs;
+use helios_mesh::{AuxGpioId, AuxiliaryPin, Board, Lane, LaneId, LaneSet, Metadata, Node, RequestError, gpio};
 
 /* === Constants === */
 
@@ -35,10 +33,8 @@ use jobs::Jobs;
 
 /* === Structs === */
 
-#[helios_mesh::node]
 pub struct Sidecar {
-    channel_1: Channel<Jobs, AuxiliaryPin>,
-    channel_2: Channel<Jobs, AuxiliaryPin>,
+    pins: [Mutex<NoopRawMutex, Option<AuxiliaryPin>>; 2],
 }
 
 /* === Enums === */
@@ -48,16 +44,23 @@ pub struct Sidecar {
 /* === Implementations === */
 
 impl Sidecar {
-    pub fn initialize(board: &mut Board, spawner: Spawner) -> Self {
-        Self::start(spawner, board.take_auxiliary(AuxGpioId(1)).ok(), board.take_auxiliary(AuxGpioId(2)).ok())
+    pub fn initialize(board: &mut Board) -> Self {
+        Self {
+            pins: [Mutex::new(board.take_auxiliary(AuxGpioId(1)).ok()), Mutex::new(board.take_auxiliary(AuxGpioId(2)).ok())],
+        }
     }
 
-    fn channel(&self, id: AuxGpioId) -> Result<&Channel<Jobs, AuxiliaryPin>, RequestError> {
+    /// GPIO `n` runs on lane `n - 1`.
+    fn lane(id: AuxGpioId) -> Result<LaneSet, RequestError> {
         match id.0 {
-            1 => Ok(&self.channel_1),
-            2 => Ok(&self.channel_2),
+            1 | 2 => Ok(LaneSet::one(LaneId(id.0 - 1))),
             _ => Err(RequestError::NotFound),
         }
+    }
+
+    fn pin(&self, id: AuxGpioId) -> Result<&Mutex<NoopRawMutex, Option<AuxiliaryPin>>, RequestError> {
+        Self::lane(id)?;
+        Ok(&self.pins[usize::from(id.0 - 1)])
     }
 }
 
@@ -70,9 +73,7 @@ impl Node for Sidecar {
 
     const METADATA: Metadata = Metadata::new(helios_mesh::kinds::SIDECAR, "Sidecar").description("Two auxiliary GPIOs.");
 
-    fn channels(&self) -> impl Iterator<Item = ChannelRef<'_>> {
-        self.__helios_mesh_channels()
-    }
+    const LANES: &'static [Lane] = &[Lane::new("helios.sidecar.gpio_1", "GPIO 1"), Lane::new("helios.sidecar.gpio_2", "GPIO 2")];
 }
 
 /* === Public Functions === */

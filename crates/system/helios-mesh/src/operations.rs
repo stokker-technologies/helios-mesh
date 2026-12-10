@@ -72,7 +72,9 @@ pub struct OperationDescriptor {
 
     pub priority: u8,
 
-    pub invocations: u8,
+    /// The runtime cancels an invocation that runs longer, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
 
     pub request: OwnedNamedType,
 
@@ -136,7 +138,7 @@ impl OperationDescriptor {
             mesh: definition.mesh,
             write: definition.write,
             priority: definition.priority,
-            invocations: definition.invocations,
+            timeout_ms: definition.timeout.map(|timeout| u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)),
             request: <O::Request as Schema>::SCHEMA.into(),
             response: <O::Response as Schema>::SCHEMA.into(),
         }
@@ -167,10 +169,7 @@ impl OperationDescriptor {
 
     #[must_use]
     pub const fn admission(&self) -> Admission {
-        Admission {
-            priority: self.priority,
-            invocations: self.invocations,
-        }
+        Admission { priority: self.priority }
     }
 
     /// Encodes a request body from JSON, following the request schema.
@@ -326,7 +325,7 @@ mod tests {
         let registry = OperationRegistry::builtin();
         let descriptor = registry.resolve("helios.motion.move_to").unwrap();
         let typed = motion::MoveTo {
-            channel: crate::ChannelId(2),
+            lane: crate::LaneId(1),
             target: motion::Target::Rotational { microdegrees: -45_000_000 },
             settings: motion::Settings { speed: Some(60), acceleration: None },
         };

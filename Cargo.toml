@@ -4,7 +4,6 @@
 resolver = "3"
 members = [
   "crates/common/helios-mesh-protocol",
-  "crates/system/helios-mesh-macros",
   "crates/system/helios-mesh",
   "crates/system/helios-mesh-cli",
   "crates/system/helios-mesh-python",
@@ -38,7 +37,6 @@ helios-mesh = { path = "crates/system/helios-mesh", default-features = false, ve
 helios-mesh-board-feather-rp2040 = { path = "crates/firmware/helios-mesh-board-feather-rp2040", version = "0.1.0" }
 helios-mesh-core = { path = "crates/firmware/helios-mesh-core", version = "0.1.0" }
 helios-mesh-drivers = { path = "crates/firmware/helios-mesh-drivers", version = "0.1.0" }
-helios-mesh-macros = { path = "crates/system/helios-mesh-macros", version = "0.1.0" }
 helios-mesh-protocol = { path = "crates/common/helios-mesh-protocol", version = "0.1.0" }
 
 # Git

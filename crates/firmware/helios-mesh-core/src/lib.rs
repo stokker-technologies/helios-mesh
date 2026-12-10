@@ -17,7 +17,6 @@ pub mod boot;
 pub mod diagnostics;
 pub mod error;
 pub mod identity;
-pub mod jobs;
 pub mod journal;
 pub mod mesh;
 pub mod node;

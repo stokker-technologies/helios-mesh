@@ -18,7 +18,7 @@
 **Control embedded nodes over USB and LoRa from Rust or Python.**
 
 Helios Mesh connects an engineering workstation to RP2040 boards that run
-motion and GPIO jobs. Connect a node directly over USB, or use a Gateway to
+motion and GPIO operations. Connect a node directly over USB, or use a Gateway to
 reach Rotator and Sidecar nodes over LoRa. The firmware owns timing, queued
 work, cancellation, and cleanup; your application uses typed handles.
 
@@ -43,15 +43,17 @@ work, cancellation, and cleanup; your application uses typed handles.
   the Gateway forwards operations unchanged, and hosts call them typed or by
   identifier with a JSON body.
 
-- **Firmware-Owned Jobs**
+- **Invocations On Lanes**
 
-  Submit bounded work to independent channels, await completion, or request
-  cancellation. Execution and cleanup failures remain distinct in invocation
-  results; host disconnection does not cancel admitted work.
+  Every call runs as an invocation on the node. Calls on different lanes run
+  in parallel, calls on the same lane queue by priority, and hosts await
+  completion or request cancellation. Execution and cleanup failures remain
+  distinct in invocation results; host disconnection does not cancel admitted
+  work.
 
 - **Motion And GPIO**
 
-  Configure two Rotator stepper channels with speed, acceleration, and duty
+  Configure two Rotator stepper axes, one lane each, with speed, acceleration, and duty
   limits. Sidecar provides two independent GPIOs with high-impedance, high,
   low, and firmware-timed pulse invocations. Motion is open loop and requires
   homing after each restart.
@@ -64,8 +66,8 @@ work, cancellation, and cleanup; your application uses typed handles.
 
 - **Firmware Authoring** [firmware]
 
-  Declare node types, typed routes, resources, jobs, and attached hardware in
-  Rust. The board validates pin reservations before starting shared buses.
+  Declare nodes, their operations, lanes, and attached hardware in Rust, with
+  plain traits and no macros. The board validates pin reservations before starting shared buses.
   See the [firmware guide](crates/firmware/helios-mesh-board-feather-rp2040/README.md#authoring-a-node)
   for a complete Sidecar implementation.
 
@@ -88,7 +90,7 @@ mise run dev:cli -- --node <sidecar-id> gpio-pulse 1 1000
 
 The Sidecar times an active-low pulse locally: it drives the pin low for the
 duration, then cleanup releases it to high impedance with a pulled-up high idle.
-Once admitted, the job continues if the host disconnects. GPIO 1 is D11 on
+Once admitted, the pulse continues if the host disconnects. GPIO 1 is D11 on
 the built-in Sidecar image; check the
 [hardware and GPIO limits](crates/firmware/helios-mesh-board-feather-rp2040/README.md#hardware-and-gpio-safety)
 before connecting a load.
@@ -139,7 +141,7 @@ exercise native exports, discovery errors, and asynchronous behavior without
 physical devices. This pulse example requires the matching board and firmware.
 
 The [Rotator sweep](crates/system/helios-mesh-python/examples/rotator_sweep.py)
-configures and homes both channels, then runs opposed relative moves. The
+configures and homes both axes, then runs opposed relative moves. The
 [motor tuning example](crates/system/helios-mesh-python/examples/motor_tuning.py)
 explores motion settings. Both control physical hardware; read the
 [motor setup](crates/firmware/helios-mesh-board-feather-rp2040/README.md#motor-setup)
@@ -178,7 +180,7 @@ Built-in images target Feather RP2040 boards with RFM95 radios:
 | Role | Attached Hardware | Purpose |
 | --- | --- | --- |
 | Gateway | TFT FeatherWing V2 | USB attachment and LoRa coordination |
-| Rotator | Motor FeatherWing | Two stepper channels |
+| Rotator | Motor FeatherWing | Two stepper axes |
 | Sidecar | OLED FeatherWing | Two independent GPIOs on D11 and D12 |
 
 #### Examples
@@ -261,7 +263,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, validation, and pull requests.
 Helios Mesh is developed by [Stokker Technologies](https://github.com/stokker-technologies).
 
 Helios Mesh is in active development before 1.0. Pin the revision you use and
-expect API changes before 1.0. The wire protocol is version **14** and requires
+expect API changes before 1.0. The wire protocol is version **18** and requires
 an exact match between host software and every participating board.
 
 Native Linux and Windows CI validates host behavior and wheel imports. Linux

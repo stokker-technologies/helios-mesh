@@ -44,14 +44,13 @@ from helios_mesh.motion.wire import Settings as Settings
 from helios_mesh.motion.wire import StepperConfiguration as StepperConfiguration
 from helios_mesh.node import AUX_GPIO_COUNT as AUX_GPIO_COUNT
 from helios_mesh.node import JOURNAL_PAGE_SIZE as JOURNAL_PAGE_SIZE
-from helios_mesh.node import MAX_CHANNELS as MAX_CHANNELS
+from helios_mesh.node import MAX_LANES as MAX_LANES
 from helios_mesh.node import MAX_SATELLITES as MAX_SATELLITES
 from helios_mesh.node import AuxGpioAccess as AuxGpioAccess
 from helios_mesh.node import AuxGpioError as AuxGpioError
 from helios_mesh.node import AuxGpioId as AuxGpioId
 from helios_mesh.node import AuxGpioMode as AuxGpioMode
 from helios_mesh.node import Bootloader as Bootloader
-from helios_mesh.node import ChannelId as ChannelId
 from helios_mesh.node import DeviceSelector as DeviceSelector
 from helios_mesh.node import FirmwareVersion as FirmwareVersion
 from helios_mesh.node import Invocation as Invocation
@@ -62,6 +61,7 @@ from helios_mesh.node import JournalEntry as JournalEntry
 from helios_mesh.node import JournalEvent as JournalEvent
 from helios_mesh.node import JournalPage as JournalPage
 from helios_mesh.node import JournalSummary as JournalSummary
+from helios_mesh.node import LaneId as LaneId
 from helios_mesh.node import NodeDescription as NodeDescription
 from helios_mesh.node import NodeDiagnostics as NodeDiagnostics
 from helios_mesh.node import NodeHandle as NodeHandle
@@ -80,7 +80,7 @@ from helios_mesh.node import SatelliteState as SatelliteState
 __all__ = [
     "AUX_GPIO_COUNT",
     "JOURNAL_PAGE_SIZE",
-    "MAX_CHANNELS",
+    "MAX_LANES",
     "MAX_SATELLITES",
     "NODE_PAGE_SIZE",
     "RECORD_VERSION",
@@ -96,7 +96,6 @@ __all__ = [
     "Bootloader",
     "BoundElsewhereError",
     "BusyError",
-    "ChannelId",
     "Configuration",
     "ConflictError",
     "Cursor",
@@ -123,6 +122,7 @@ __all__ = [
     "JournalPage",
     "JournalSummary",
     "Kind",
+    "LaneId",
     "Limits",
     "Mechanics",
     "Metadata",
@@ -215,7 +215,7 @@ class SidecarNode:
 
 @final
 class RotatorNode:
-    async def channels(self) -> list[Description]: ...
+    async def lanes(self) -> list[Description]: ...
     async def configure(self, *steppers: StepperConfig) -> None: ...
     @staticmethod
     async def connect(selector: DeviceSelector) -> RotatorNode: ...
@@ -223,7 +223,7 @@ class RotatorNode:
     def id(self) -> NodeId: ...
     @property
     def node(self) -> NodeHandle: ...
-    async def axes(self, channels: list[ChannelId] | None = None) -> AxesGuard: ...
+    async def axes(self, lanes: list[LaneId] | None = None) -> AxesGuard: ...
 
 class HeliosMeshError(Exception): ...
 class DeviceNotFoundError(HeliosMeshError): ...

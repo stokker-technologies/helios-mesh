@@ -22,7 +22,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 // Local Imports
-use helios_mesh::node::{AuxGpioId, ChannelId, InvocationId, NodeId};
+use helios_mesh::node::{AuxGpioId, InvocationId, LaneId, NodeId};
 
 /* === Constants === */
 
@@ -38,10 +38,10 @@ pub(crate) struct PyNodeId {
     pub(crate) inner: NodeId,
 }
 
-#[pyclass(name = "ChannelId", module = "helios_mesh.node", frozen, skip_from_py_object)]
+#[pyclass(name = "LaneId", module = "helios_mesh.node", frozen, skip_from_py_object)]
 #[derive(Clone)]
-pub(crate) struct PyChannelId {
-    pub(crate) inner: ChannelId,
+pub(crate) struct PyLaneId {
+    pub(crate) inner: LaneId,
 }
 
 #[pyclass(name = "InvocationId", module = "helios_mesh.node", frozen, skip_from_py_object)]
@@ -105,20 +105,20 @@ impl PyNodeId {
     }
 }
 
-impl PyChannelId {
-    pub(crate) const fn wrap(inner: ChannelId) -> Self {
+impl PyLaneId {
+    pub(crate) const fn wrap(inner: LaneId) -> Self {
         Self { inner }
     }
 }
 
 #[pymethods]
-impl PyChannelId {
+impl PyLaneId {
     #[new]
     fn new(value: u8) -> PyResult<Self> {
-        if value == 0 {
-            return Err(PyValueError::new_err("channel IDs are one-based"));
+        if usize::from(value) >= helios_mesh::MAX_LANES {
+            return Err(PyValueError::new_err("lane IDs are zero-based indexes below MAX_LANES"));
         }
-        Ok(Self::wrap(ChannelId(value)))
+        Ok(Self::wrap(LaneId(value)))
     }
 
     #[getter]
@@ -131,7 +131,7 @@ impl PyChannelId {
     }
 
     fn __repr__(&self) -> String {
-        format!("ChannelId({})", self.inner.0)
+        format!("LaneId({})", self.inner.0)
     }
 
     fn __eq__(&self, other: &Self) -> bool {

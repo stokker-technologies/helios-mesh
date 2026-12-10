@@ -148,7 +148,7 @@ mod tests {
             Configuration, Configure, Event as MotionEvent, Limits, Mechanics, Microsteps, MoveTo, Power, Settings, StepperConfiguration,
             Target, Timing,
         },
-        node::{self, AuxGpioMode, ChannelId, FIRMWARE_VERSION, InvocationId, NodeDescription, NodeInfo, NodeStatus, NodeSummary},
+        node::{self, AuxGpioMode, FIRMWARE_VERSION, InvocationId, LaneId, NodeDescription, NodeInfo, NodeStatus, NodeSummary},
         satellite::{self, SatelliteName, SatelliteReport, SatelliteState},
         wire::EventPayload,
     };
@@ -182,7 +182,7 @@ mod tests {
         Event {
             id: EventId(63),
             payload: motion_event(MotionEvent::PositionReached {
-                channel: ChannelId(2),
+                lane: LaneId(2),
                 invocation: InvocationId(63),
                 requested: Target::Rotational { microdegrees: -45_000_000 },
                 actual: Target::Rotational { microdegrees: -45_000_000 },
@@ -249,7 +249,7 @@ mod tests {
             request_id: RequestId(63),
             message: Message::Request {
                 request: MoveTo {
-                    channel: ChannelId(2),
+                    lane: LaneId(2),
                     target: Target::Rotational { microdegrees: -45_000_000 },
                     settings: Settings { speed: Some(60), acceleration: None },
                 }
@@ -329,7 +329,7 @@ mod tests {
         let event = Event {
             id: EventId(u32::MAX),
             payload: motion_event(MotionEvent::PositionReached {
-                channel: ChannelId(u8::MAX),
+                lane: LaneId(u8::MAX),
                 invocation: InvocationId(u32::MAX),
                 requested: Target::Rotational { microdegrees: i32::MIN },
                 actual: Target::Rotational { microdegrees: i32::MAX },
@@ -401,7 +401,7 @@ mod tests {
         let event = Event {
             id: EventId(5_000_000),
             payload: motion_event(MotionEvent::PositionReached {
-                channel: ChannelId(4),
+                lane: LaneId(4),
                 invocation: InvocationId(5_000_000),
                 requested: Target::Rotational { microdegrees: -180_000_000 },
                 actual: Target::Rotational { microdegrees: -179_999_640 },
@@ -549,7 +549,7 @@ mod tests {
             sequence: u32::MAX,
             timestamp_ms: (1_u64 << 42) - 1,
             event: JournalEvent::MotionCompleted {
-                channel: ChannelId(u8::MAX),
+                lane: LaneId(u8::MAX),
                 invocation: InvocationId(u32::MAX),
                 requested: Target::Rotational { microdegrees: i32::MIN },
                 actual: Target::Rotational { microdegrees: i32::MAX },
@@ -584,7 +584,7 @@ mod tests {
             sequence: 5_000_000,
             timestamp_ms: 3_600_000,
             event: JournalEvent::MotionCompleted {
-                channel: ChannelId(2),
+                lane: LaneId(2),
                 invocation: InvocationId(5_000_000),
                 requested: Target::Rotational { microdegrees: 10_000_000 },
                 actual: Target::Rotational { microdegrees: 9_999_640 },

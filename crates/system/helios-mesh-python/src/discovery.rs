@@ -21,13 +21,13 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use crate::node::PyChannelId;
+use crate::node::PyLaneId;
 use crate::{
     error::map_error,
     node::{PyAuxGpioId, PyAuxGpioMode, PyDeviceSelector, PyNodeHandle, PyNodeId, PyNodeInfo},
     runtime::awaitable,
 };
-use helios_mesh::ChannelId;
+use helios_mesh::LaneId;
 
 /* === Constants === */
 
@@ -125,17 +125,17 @@ impl PySidecarNode {
 
 #[pymethods]
 impl PyRotatorNode {
-    fn channels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    fn lanes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let node = self.inner.clone();
         awaitable(py, async move {
-            node.channels().await.map(|channels| channels.into_iter().map(crate::motion::PyDescription::wrap).collect::<Vec<_>>())
+            node.lanes().await.map(|lanes| lanes.into_iter().map(crate::motion::PyDescription::wrap).collect::<Vec<_>>())
         })
     }
-    #[pyo3(signature = (channels = None))]
-    fn axes<'py>(&self, py: Python<'py>, channels: Option<Vec<Py<PyChannelId>>>) -> PyResult<Bound<'py, PyAny>> {
+    #[pyo3(signature = (lanes = None))]
+    fn axes<'py>(&self, py: Python<'py>, lanes: Option<Vec<Py<PyLaneId>>>) -> PyResult<Bound<'py, PyAny>> {
         let node = self.inner.clone();
-        let channels: Option<Vec<ChannelId>> = channels.map(|ids| ids.iter().map(|id| id.borrow(py).inner).collect());
-        awaitable(py, async move { node.axes(channels.as_deref()).await.map(crate::motion::PyAxesGuard::wrap) })
+        let lanes: Option<Vec<LaneId>> = lanes.map(|ids| ids.iter().map(|id| id.borrow(py).inner).collect());
+        awaitable(py, async move { node.axes(lanes.as_deref()).await.map(crate::motion::PyAxesGuard::wrap) })
     }
     #[pyo3(signature = (*steppers))]
     fn configure<'py>(&self, py: Python<'py>, steppers: Vec<Py<crate::motion::PyStepperConfig>>) -> PyResult<Bound<'py, PyAny>> {

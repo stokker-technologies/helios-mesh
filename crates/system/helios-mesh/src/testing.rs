@@ -73,10 +73,38 @@ pub fn operation_call<O: crate::Operation>(request: &Request, operations: &'stat
     helios_mesh_protocol::contract::decode_payload(&call.payload).ok()
 }
 
-/// A single-invocation acceptance, as operations that start work answer.
+/// An invocation in `state`; a completed one carries the empty response of an operation that answers `()`.
 #[must_use]
-pub fn accepted(channel: helios_mesh_protocol::node::ChannelId, invocation: helios_mesh_protocol::node::InvocationId) -> Response {
-    Response::operation(&helios_mesh_protocol::node::Accepted::one(channel, invocation))
+pub fn snapshot(invocation: helios_mesh_protocol::node::InvocationId, state: crate::InvocationState) -> crate::InvocationSnapshot {
+    let mut snapshot = helios_mesh_protocol::node::InvocationSnapshot::active(
+        invocation,
+        helios_mesh_protocol::contract::OPERATION_BASE,
+        crate::LaneSet::EMPTY,
+    );
+    snapshot.state = state;
+    if state == crate::InvocationState::Completed {
+        snapshot.response = Some(helios_mesh_protocol::contract::Payload::new());
+    }
+    snapshot
+}
+
+/// The answer to a call whose invocation is still running.
+#[must_use]
+pub fn running(invocation: helios_mesh_protocol::node::InvocationId) -> Response {
+    helios_mesh_protocol::node::InvocationSnapshot::active(
+        invocation,
+        helios_mesh_protocol::contract::OPERATION_BASE,
+        crate::LaneSet::EMPTY,
+    )
+    .into()
+}
+
+/// The answer to a call that completed on its first poll with `response`.
+#[must_use]
+pub fn completed<T: serde::Serialize>(invocation: helios_mesh_protocol::node::InvocationId, response: &T) -> Response {
+    helios_mesh_protocol::node::InvocationSnapshot::completed(invocation, helios_mesh_protocol::contract::OPERATION_BASE, response)
+        .unwrap()
+        .into()
 }
 
 #[must_use]
@@ -97,8 +125,8 @@ pub fn rotator(node: NodeHandle) -> crate::RotatorNode {
 }
 
 #[must_use]
-pub fn axes_bundle(node: &NodeHandle, channels: Vec<crate::motion::Description>) -> crate::AxesGuard {
-    crate::motion::axes_bundle(node, channels)
+pub fn axes_bundle(node: &NodeHandle, lanes: Vec<crate::motion::Description>) -> crate::AxesGuard {
+    crate::motion::axes_bundle(node, lanes)
 }
 
 #[must_use]

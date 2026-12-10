@@ -28,7 +28,7 @@ pub use helios_mesh_protocol::motion::{Delta, Description, Event, Kind, STOP_PRI
 // Local Imports
 use crate::{
     Error, Result,
-    node::{ChannelId, Invocation, JournalEvent, MAX_CHANNELS, NodeHandle},
+    node::{Invocation, JournalEvent, LaneId, MAX_LANES, NodeHandle},
 };
 use helios_mesh_protocol::{motion, node};
 
@@ -105,8 +105,8 @@ impl Axis {
     }
 
     #[must_use]
-    pub const fn id(&self) -> ChannelId {
-        self.description.channel
+    pub const fn id(&self) -> LaneId {
+        self.description.lane
     }
 
     #[must_use]
@@ -132,48 +132,32 @@ impl Axis {
 
     pub async fn start_turn(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<Invocation> {
         let delta = self.rotational_delta(degrees)?;
-        let invocation = self
-            .node
-            .call::<motion::MoveRelative>(&motion::MoveRelative {
-                channel: self.id(),
+        self.node
+            .start::<motion::MoveRelative>(&motion::MoveRelative {
+                lane: self.id(),
                 delta,
                 settings: wire::Settings { speed, acceleration },
             })
-            .await?
-            .invocation()
-            .ok_or(Error::UnexpectedResponse)?;
-        Ok(self.node.invocation(invocation))
+            .await
     }
 
     pub async fn start_move_to(&self, degrees: f64, speed: Option<u16>, acceleration: Option<u16>) -> Result<Invocation> {
         let target = self.rotational_target(degrees)?;
-        let invocation = self
-            .node
-            .call::<motion::MoveTo>(&motion::MoveTo {
-                channel: self.id(),
+        self.node
+            .start::<motion::MoveTo>(&motion::MoveTo {
+                lane: self.id(),
                 target,
                 settings: wire::Settings { speed, acceleration },
             })
-            .await?
-            .invocation()
-            .ok_or(Error::UnexpectedResponse)?;
-        Ok(self.node.invocation(invocation))
+            .await
     }
 
     pub async fn start_zero(&self) -> Result<Invocation> {
-        let invocation = self
-            .node
-            .call::<motion::SetHome>(&motion::SetHome { channel: self.id() })
-            .await?
-            .invocation()
-            .ok_or(Error::UnexpectedResponse)?;
-        Ok(self.node.invocation(invocation))
+        self.node.start::<motion::SetHome>(&motion::SetHome { lane: self.id() }).await
     }
 
     pub async fn start_stop(&self) -> Result<Invocation> {
-        let invocation =
-            self.node.call::<motion::Stop>(&motion::Stop { channel: self.id() }).await?.invocation().ok_or(Error::UnexpectedResponse)?;
-        Ok(self.node.invocation(invocation))
+        self.node.start::<motion::Stop>(&motion::Stop { lane: self.id() }).await
     }
 
     fn rotational_delta(&self, degrees: f64) -> Result<motion::Delta> {
@@ -201,40 +185,35 @@ impl AxesGuard {
         &self.axes
     }
 
-    pub async fn turn_together(&self, degrees: &[f64]) -> Result<Vec<node::InvocationSnapshot>> {
-        let invocations = self.start_turn_together(degrees).await?;
-        let mut snapshots = Vec::with_capacity(invocations.len());
-        for invocation in invocations {
-            snapshots.push(invocation.completed().await?);
-        }
-        Ok(snapshots)
+    pub async fn turn_together(&self, degrees: &[f64]) -> Result<node::InvocationSnapshot> {
+        self.start_turn_together(degrees).await?.completed().await
     }
 
-    pub async fn start_turn_together(&self, degrees: &[f64]) -> Result<Vec<Invocation>> {
+    /// Starts absolute moves on every selected axis at one instant, as one invocation holding all their lanes.
+    pub async fn start_turn_together(&self, degrees: &[f64]) -> Result<Invocation> {
         if degrees.len() != self.axes.len() {
             return Err(Error::InvalidArgument("turn_together needs exactly one degrees value per selected axis"));
         }
-        let mut wire_moves = heapless::Vec::<motion::MoveTo, MAX_CHANNELS>::new();
+        let mut wire_moves = heapless::Vec::<motion::MoveTo, MAX_LANES>::new();
         for (axis, &value) in self.axes.iter().zip(degrees) {
             let target = axis.rotational_target(value)?;
             wire_moves
                 .push(motion::MoveTo {
-                    channel: axis.id(),
+                    lane: axis.id(),
                     target,
                     settings: wire::Settings::default(),
                 })
-                .map_err(|_| Error::InvalidArgument("more axes than motion channels"))?;
+                .map_err(|_| Error::InvalidArgument("more axes than motion lanes"))?;
         }
-        let accepted = self.node.call::<motion::MoveTogether>(&motion::MoveTogether { moves: wire_moves }).await?;
-        Ok(accepted.invocations.iter().map(|started| self.node.invocation(started.invocation)).collect())
+        self.node.start::<motion::MoveTogether>(&motion::MoveTogether { moves: wire_moves }).await
     }
 }
 
 /* === Public Functions === */
 
-pub(crate) fn axes_bundle(node: &NodeHandle, channels: Vec<Description>) -> AxesGuard {
-    let mut ordered = channels;
-    ordered.sort_by_key(|description| description.channel.0);
+pub(crate) fn axes_bundle(node: &NodeHandle, lanes: Vec<Description>) -> AxesGuard {
+    let mut ordered = lanes;
+    ordered.sort_by_key(|description| description.lane.0);
     let axes = ordered.into_iter().map(|description| Axis::new(node.clone(), description)).collect();
     AxesGuard::new(node.clone(), axes)
 }
@@ -245,16 +224,16 @@ pub fn timing_of(event: &JournalEvent) -> Option<Timing> {
 }
 
 pub(crate) fn build_configuration(steppers: &[StepperConfig]) -> Result<wire::Configuration> {
-    if steppers.len() > MAX_CHANNELS {
-        return Err(Error::InvalidArgument("more stepper configs than motion channels"));
+    if steppers.len() > MAX_LANES {
+        return Err(Error::InvalidArgument("more stepper configs than motion lanes"));
     }
-    let mut wire_steppers = heapless::Vec::<wire::StepperConfiguration, MAX_CHANNELS>::new();
+    let mut wire_steppers = heapless::Vec::<wire::StepperConfiguration, MAX_LANES>::new();
     for &config in steppers {
         let converted = config.to_wire()?;
         if !converted.is_valid() {
             return Err(Error::InvalidArgument("stepper configuration is unsafe or internally inconsistent"));
         }
-        wire_steppers.push(converted).map_err(|_| Error::InvalidArgument("more stepper configs than motion channels"))?;
+        wire_steppers.push(converted).map_err(|_| Error::InvalidArgument("more stepper configs than motion lanes"))?;
     }
     let configuration = wire::Configuration { steppers: wire_steppers };
     if !configuration.is_valid() {
@@ -333,11 +312,11 @@ pub mod wire {
 
 #[cfg(test)]
 mod tests {
-    use helios_mesh_protocol::node::{ChannelId as WireChannelId, InvocationId, NodeId};
+    use helios_mesh_protocol::node::{InvocationId, LaneId as WireLaneId, NodeId};
 
     use super::*;
     const NODE: NodeId = NodeId(641_905);
-    const CHANNEL_1: WireChannelId = WireChannelId(1);
+    const LANE_1: WireLaneId = WireLaneId(1);
     const INVOCATION: InvocationId = InvocationId(7);
 
     #[test]
@@ -361,7 +340,7 @@ mod tests {
             ..Default::default()
         };
         let event = JournalEvent::MotionCompleted {
-            channel: CHANNEL_1,
+            lane: LANE_1,
             invocation: INVOCATION,
             requested: Target::Rotational { microdegrees: 0 },
             actual: Target::Rotational { microdegrees: 0 },
@@ -389,6 +368,6 @@ mod tests {
         assert!(build_configuration(&[valid]).is_ok());
         assert!(matches!(build_configuration(&[StepperConfig { microsteps: 3, ..valid }]), Err(Error::InvalidArgument(_))));
         assert!(matches!(build_configuration(&[StepperConfig { max_speed: 0, ..valid }]), Err(Error::InvalidArgument(_))));
-        assert!(matches!(build_configuration(&[valid; 5]), Err(Error::InvalidArgument(_))));
+        assert!(matches!(build_configuration(&[valid; crate::MAX_LANES + 1]), Err(Error::InvalidArgument(_))));
     }
 }

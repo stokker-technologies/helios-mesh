@@ -296,10 +296,9 @@ impl PyConfiguration {
     fn new(py: Python<'_>, steppers: Vec<Py<PyStepperConfiguration>>) -> PyResult<Self> {
         let mut inner = helios_mesh_wire::Configuration { steppers: heapless::Vec::new() };
         for stepper in steppers {
-            inner
-                .steppers
-                .push(stepper.borrow(py).inner)
-                .map_err(|_| pyo3::exceptions::PyValueError::new_err("a configuration holds at most four stepper definitions"))?;
+            inner.steppers.push(stepper.borrow(py).inner).map_err(|_| {
+                pyo3::exceptions::PyValueError::new_err("a configuration holds at most one stepper definition per lane (MAX_LANES)")
+            })?;
         }
         Ok(Self { inner })
     }

@@ -10,7 +10,7 @@
 """Sweep motor tuning profiles and recommend a zero-loss-fidelity default.
 
 Open-loop steppers physically lose steps when commanded timing outruns the
-hardware. This script drives one motion channel through a grid of tuning
+hardware. This script drives one motion lane through a grid of tuning
 profiles (microsteps x speed x acceleration x moving-power), harvests the
 firmware's per-move step-scheduling and I2C-bus timing telemetry
 (``helios_mesh.motion.Timing``) from the node's journal, and scores every profile
@@ -237,10 +237,10 @@ def parse_args() -> Namespace:
     _ = parser.add_argument("--device", type=int, help="stable USB node ID of the attachment point")
     _ = parser.add_argument("--port", help="explicit gateway serial port")
     _ = parser.add_argument(
-        "--channel",
+        "--lane",
         type=int,
         default=0,
-        help="advertised motion channel index to drive (default: 0)",
+        help="advertised motion lane index to drive (default: 0)",
     )
     _ = parser.add_argument("--full-steps", type=int, default=200, help="motor full steps per revolution (default: 200)")
     _ = parser.add_argument("--angle", type=float, default=10.0, help="degrees per confirmation swing (default: 10.0)")
@@ -382,15 +382,15 @@ async def submit_with_retry(axis: Axis, angle: float, speed: int, acceleration: 
         try:
             return await axis.start_turn(angle, speed=speed, acceleration=acceleration)
         except (UnavailableError, BusyError) as error:
-            print(f"  {type(error).__name__} on channel {axis.id.value}; retrying admission (attempt {attempt + 2}/3)")
+            print(f"  {type(error).__name__} on lane {axis.id.value}; retrying admission (attempt {attempt + 2}/3)")
             await sleep(1.0)
-    raise UnavailableError(f"channel {axis.id.value} unavailable across repeated admission attempts")
+    raise UnavailableError(f"lane {axis.id.value} unavailable across repeated admission attempts")
 
 
 async def next_timing(cursor: Cursor, node: RotatorNode) -> Timing | None:
     """Timing for the one journal entry expected after a just-completed move.
 
-    In this single-channel sequential harness, exactly one newly observed
+    In this single-lane sequential harness, exactly one newly observed
     journal entry should wrap a completed motion event. Zero or more than
     one is a harness-level problem -- print a clear warning and let the
     caller count the move as failed rather than silently guessing which
@@ -437,7 +437,7 @@ def build_grid(args: Namespace) -> list[Profile]:
     ceiling (see ``configuration_ceiling``/``stepper_configuration``) is a
     per-microsteps constant, so speed and acceleration vary through
     per-invocation settings without redundant reconfiguration. Moving power
-    remains part of the boot-local channel definition.
+    remains part of the boot-local lane definition.
 
     Default grid size, with the documented default lists: 2 microsteps x
     3 speeds x 2 accelerations x 1 moving power = 12 profiles -- inside the
@@ -501,22 +501,22 @@ def stepper_configuration(args: Namespace, profile: Profile, *, ceiling_speed: i
 
 
 async def configure_if_changed(node: RotatorNode, config: StepperConfig, last: StepperConfig | None) -> StepperConfig:
-    """Apply ``config`` to every channel iff it differs from ``last``.
+    """Apply ``config`` to every lane iff it differs from ``last``.
 
-    ``node.configure()`` atomically replaces *every* advertised channel's
-    in-memory definition for the current boot -- there is no per-channel
-    write and no way to read back a channel's current configuration. This
-    harness only ever moves the one channel named by --channel, but every
+    ``node.configure()`` atomically replaces *every* advertised lane's
+    in-memory definition for the current boot -- there is no per-lane
+    write and no way to read back a lane's current configuration. This
+    harness only ever moves the one lane named by --lane, but every
     configure() call here also changes the mechanics, limits, and power of
-    every *other* advertised channel until the next configure or restart.
+    every *other* advertised lane until the next configure or restart.
     That is a real, operator-visible side effect on a shared node; it is
     unavoidable given the API, but worth knowing before running this against
-    a node that other channels depend on.
+    a node that other lanes depend on.
     """
     if last is not None and config == last:
         return last
-    channel_count = len(await node.channels())
-    await node.configure(*([config] * channel_count))
+    lane_count = len(await node.lanes())
+    await node.configure(*([config] * lane_count))
     return config
 
 
@@ -682,11 +682,11 @@ async def main() -> None:
 
     node = await resolve_node(args)
 
-    descriptions = await node.channels()
-    channel_index: int = args.channel
-    if not 0 <= channel_index < len(descriptions):
-        raise SystemExit(f"--channel {channel_index} out of range: node advertises {len(descriptions)} motion channel(s)")
-    channel_id = descriptions[channel_index].channel
+    descriptions = await node.lanes()
+    lane_index: int = args.lane
+    if not 0 <= lane_index < len(descriptions):
+        raise SystemExit(f"--lane {lane_index} out of range: node advertises {len(descriptions)} motion lane(s)")
+    lane_id = descriptions[lane_index].lane
 
     pinned = pinned_profile(args)
     ceiling_speed, ceiling_acceleration = configuration_ceiling(args, pinned)
@@ -707,11 +707,11 @@ async def main() -> None:
         # against outside a sweep, so this always writes -- unlike the
         # sweep loop below, which routes through configure_if_changed to
         # skip redundant reconfiguration across grid points.
-        # Configuring resets the channel's homing state, so re-home the
+        # Configuring resets the lane's homing state, so re-home the
         # selected axis after applying it.
-        channel_count = len(descriptions)
-        await node.configure(*([config] * channel_count))
-        guard = await node.axes(channels=[channel_id])
+        lane_count = len(descriptions)
+        await node.configure(*([config] * lane_count))
+        guard = await node.axes(lanes=[lane_id])
         axis = guard.axes[0]
         _ = await axis.zero()
         await run_confirmation(axis, node, cursor, pinned, args, stop)
@@ -735,7 +735,7 @@ async def main() -> None:
         last_configuration = await configure_if_changed(node, config, last_configuration)
         period = step_period_us(args.full_steps, profile.microsteps, profile.speed)
         # A reconfigure wiped the homing state, so re-home before scoring.
-        guard = await node.axes(channels=[channel_id])
+        guard = await node.axes(lanes=[lane_id])
         axis = guard.axes[0]
         if reconfigured:
             _ = await axis.zero()
@@ -771,9 +771,9 @@ async def main() -> None:
                 ceiling_speed=ceiling_speed,
                 ceiling_acceleration=ceiling_acceleration,
             )
-            channel_count = len(descriptions)
-            await node.configure(*([winner] * channel_count))
-            guard = await node.axes(channels=[channel_id])
+            lane_count = len(descriptions)
+            await node.configure(*([winner] * lane_count))
+            guard = await node.axes(lanes=[lane_id])
             axis = guard.axes[0]
             _ = await axis.zero()
             await run_confirmation(axis, node, cursor, chosen.profile, args, stop)

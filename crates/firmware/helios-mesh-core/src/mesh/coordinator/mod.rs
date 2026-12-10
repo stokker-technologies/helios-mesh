@@ -41,14 +41,10 @@ use crate::{
     ui::RoundTripWindow,
 };
 use helios_mesh_protocol::{
-    contract::decode_payload,
     diagnostics::JournalEvent,
     error::Error,
     gateway,
-    node::{
-        self as wire_node, Accepted, ChannelId, EventId, InvocationId, InvocationState, NodeDescription, NodeId, NodeInfo, RequestId,
-        SessionId,
-    },
+    node::{self as wire_node, EventId, InvocationState, NodeDescription, NodeId, NodeInfo, RequestId, SessionId},
     wire::{
         Event, EventPayload, PROTOCOL_VERSION, Request, RequestEnvelope, Response, ResponseEnvelope,
         mesh::{Envelope, Message},
@@ -204,7 +200,7 @@ where
             }
 
             if let Some(due) = self.inner.core.due_maintenance(now_ms) {
-                let priority = if self.inner.core.invocations().has_active(due) { Priority::Invocation } else { Priority::Maintenance };
+                let priority = if self.inner.core.invocations().has_active(due) { Priority::INVOCATION } else { Priority::MAINTENANCE };
                 let _ = self.inner.core.enqueue(ScheduledRequest::new(
                     due,
                     maintenance_request(&self.inner.core, due, now_ms),
@@ -222,7 +218,7 @@ where
                 let _ = self.inner.core.enqueue(ScheduledRequest::new(
                     NodeId::BROADCAST,
                     Request::Node(wire_node::Request::Describe(wire_node::Describe)),
-                    Priority::Discovery,
+                    Priority::DISCOVERY,
                     now_ms,
                     now_ms,
                 ));
@@ -264,6 +260,8 @@ where
         if let Request::Node(wire_node::Request::InvocationStatus(query)) = &envelope.request
             && let Some(snapshot) = self.inner.core.invocations().status(envelope.destination, query.invocation)
             && snapshot.state.is_terminal()
+            // An event reports a completion without its response; the node itself still has it.
+            && (snapshot.state != InvocationState::Completed || snapshot.response.is_some())
         {
             respond(node, reply, wire_node::Response::InvocationStatus(snapshot).into()).await;
             return;
@@ -271,13 +269,12 @@ where
 
         let destination = envelope.destination;
         let priority = if self.inner.core.contains(destination) {
-            if matches!(&envelope.request, Request::Operation(call) if call.admission.is_urgent()) {
-                Priority::Emergency
-            } else {
-                Priority::Interactive
+            match &envelope.request {
+                Request::Operation(call) => call.admission.priority,
+                _ => Priority::INTERACTIVE,
             }
         } else if matches!(envelope.request, Request::Node(wire_node::Request::Describe(_))) {
-            Priority::Discovery
+            Priority::DISCOVERY
         } else {
             respond(node, reply, Error::NotFound.into()).await;
             return;
@@ -325,11 +322,7 @@ where
             destination: scheduled.node,
             request_id,
         };
-        let policy = if matches!(scheduled.priority, Priority::Maintenance | Priority::Discovery) {
-            self.inner.background
-        } else {
-            self.inner.interactive
-        };
+        let policy = if scheduled.priority >= Priority::MAINTENANCE { self.inner.background } else { self.inner.interactive };
         let exchange = self.exchange(route, scheduled.request.clone(), &mut cursor, policy, diagnostics).await;
         let now_ms = Instant::now().as_millis();
         let _ = self.inner.core.mark_served(scheduled.node);
@@ -651,39 +644,16 @@ fn observe_invocation_response(
     core: &mut GatewayCore, node: NodeId, request: &Request, response: &Response, now_ms: u64, diagnostics: &Diagnostics,
 ) -> Option<Response> {
     let invocations = core.invocations_mut();
-    let track = |invocations: &mut InvocationCache, invocation: InvocationId, channel: ChannelId| {
-        let tracked = invocations.accepted(node, invocation, channel, now_ms).is_ok();
-        if !tracked {
-            diagnostics.record(JournalEvent::InvocationCacheSaturated { node, invocation });
-        }
-        tracked
-    };
     match (request, response) {
-        // A `Stop`'s own invocation is tracked exactly like any other
-        // admission -- no bulk side-inference about the channel's
-        // previously active invocation. The node is the sole authority on
-        // whether (and which) invocation actually stopped: its `Stopped`
-        // event names the invocation it interrupted, if any
-        // (`motor::Outcome::Stopped`'s `interrupted` field, reflected in
-        // the node's own ring), and any invocation this cache is still
-        // tracking as Active on the same channel self-corrects through the
-        // existing stale-invocation reconciliation (`stale_active`,
-        // `RECONCILE_AFTER_MS`) instead of a same-instant guess that can be
-        // wrong for an invocation the stop never touched.
-        // An operation whose admission names invocations responds with
-        // `Accepted`, so this gateway tracks what it started without knowing
-        // the operation.
-        (Request::Operation(call), Response::Operation(payload)) if call.admission.invocations() > 0 => {
-            let Ok(accepted) = decode_payload::<Accepted>(payload) else {
-                return None;
-            };
-            let mut saturated = false;
-            for started in &accepted.invocations {
-                if !track(invocations, started.invocation, started.channel) {
-                    saturated = true;
-                }
+        // Every operation call is one invocation; one still running is tracked so its status reads stay off the air,
+        // and a settled one already answered its host.
+        (Request::Operation(_), Response::Operation(status)) if !status.is_settled() => {
+            if invocations.accepted(node, status.clone(), now_ms).is_ok() {
+                None
+            } else {
+                diagnostics.record(JournalEvent::InvocationCacheSaturated { node, invocation: status.id });
+                Some(Error::Busy.into())
             }
-            saturated.then(|| Error::Busy.into())
         }
         (Request::Node(wire_node::Request::CancelInvocation(_)), Response::Node(wire_node::Response::InvocationCancelled(status)))
         | (Request::Node(wire_node::Request::InvocationStatus(_)), Response::Node(wire_node::Response::InvocationStatus(status))) => {
@@ -692,7 +662,7 @@ fn observe_invocation_response(
             // cache can retain it only affects whether the *next* poll is a
             // free cache hit or another live exchange, never the honesty of
             // this answer.
-            invocations.observe(node, *status, now_ms);
+            invocations.observe(node, status.clone(), now_ms);
             None
         }
         // A reconciliation query (see `maintenance_request`) found the node
@@ -715,8 +685,8 @@ fn observe_invocation_response(
         // reaches a host as a real-looking `Accepted`, so it can no longer
         // leave a host still waiting on an id only this arm could recover.
         (Request::Node(wire_node::Request::InvocationStatus(query)), Response::Error(Error::NotFound)) => {
-            if let Some(snapshot) = invocations.status(node, query.invocation) {
-                invocations.terminal(node, query.invocation, snapshot.channel, InvocationState::Failed, now_ms);
+            if invocations.status(node, query.invocation).is_some() {
+                invocations.terminal(node, query.invocation, InvocationState::Failed, now_ms);
             }
             None
         }
@@ -731,7 +701,7 @@ fn observe_invocation_event(core: &mut GatewayCore, node: NodeId, event: &Event,
         return;
     };
     if update.state.is_terminal() {
-        core.invocations_mut().terminal(node, update.invocation, update.channel, update.state, now_ms);
+        core.invocations_mut().terminal(node, update.invocation, update.state, now_ms);
     }
 }
 
@@ -743,11 +713,15 @@ fn advance(request_id: &mut RequestId) {
 
 #[cfg(test)]
 mod tests {
-    use helios_mesh_protocol::node::{ChannelId, FIRMWARE_VERSION, InvocationId, InvocationSnapshot};
+    use helios_mesh_protocol::node::{FIRMWARE_VERSION, InvocationId, InvocationSnapshot, LaneId};
 
     use super::*;
     use crate::testing::motion_request;
-    use helios_mesh_protocol::{motion, node::Accepted};
+    use helios_mesh_protocol::{motion, node::LaneSet};
+
+    fn active(invocation: InvocationId) -> InvocationSnapshot {
+        InvocationSnapshot::active(invocation, 0x40, LaneSet::one(LaneId(0)))
+    }
 
     #[test]
     fn failed_exchange_retryable() {
@@ -776,7 +750,7 @@ mod tests {
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
         core.observe_cursor(node, SessionId(42), EventId(7), 0).unwrap();
-        core.invocations_mut().accepted(node, InvocationId(1), ChannelId(1), 0).unwrap();
+        core.invocations_mut().accepted(node, active(InvocationId(1)), 0).unwrap();
 
         // Exactly what one broadcast sweep's collection window does for
         // every response it hears: `service_broadcast_discovery` calling
@@ -835,10 +809,9 @@ mod tests {
     fn stalled_invocation_cadence() {
         let node = NodeId(566_114);
         let invocation = InvocationId(1);
-        let channel = ChannelId(1);
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
-        core.invocations_mut().accepted(node, invocation, channel, 0).unwrap();
+        core.invocations_mut().accepted(node, active(invocation), 0).unwrap();
 
         let mut now_ms = 0;
         let mut reconciled = false;
@@ -854,8 +827,8 @@ mod tests {
                     // true, already-completed state -- exactly what
                     // `observe_invocation_response`'s `InvocationStatus`
                     // branch applies for a real reconciliation response.
-                    core.invocations_mut().accepted(node, query.invocation, channel, now_ms).unwrap();
-                    core.invocations_mut().terminal(node, query.invocation, channel, InvocationState::Completed, now_ms);
+                    core.invocations_mut().accepted(node, active(query.invocation), now_ms).unwrap();
+                    core.invocations_mut().terminal(node, query.invocation, InvocationState::Completed, now_ms);
                     reconciled = true;
                     break;
                 }
@@ -877,10 +850,9 @@ mod tests {
     fn reconciliation_notfound_notfound() {
         let node = NodeId(566_114);
         let invocation = InvocationId(1);
-        let channel = ChannelId(1);
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
-        core.invocations_mut().accepted(node, invocation, channel, 0).unwrap();
+        core.invocations_mut().accepted(node, active(invocation), 0).unwrap();
         let diagnostics = Diagnostics::new();
 
         let override_response = observe_invocation_response(
@@ -906,7 +878,7 @@ mod tests {
     #[test]
     fn accepting_stop_channel() {
         let node = NodeId(566_114);
-        let channel = ChannelId(2);
+        let channel = LaneId(2);
         let unrelated_invocation = InvocationId(294);
         let stop_invocation = InvocationId(300);
         let mut core = GatewayCore::new(30_000);
@@ -915,7 +887,7 @@ mod tests {
 
         // The retried admission's acceptance, tracked normally: this
         // invocation has nothing to do with the stop that follows.
-        core.invocations_mut().accepted(node, unrelated_invocation, channel, 207_000).unwrap();
+        core.invocations_mut().accepted(node, active(unrelated_invocation), 207_000).unwrap();
 
         // A `Stop` on the same channel is accepted -- for its own,
         // different invocation. Nothing about this exchange names
@@ -923,8 +895,8 @@ mod tests {
         let response = observe_invocation_response(
             &mut core,
             node,
-            &motion_request::<motion::Stop>(&motion::Stop { channel }),
-            &Response::operation(&Accepted::one(channel, stop_invocation)),
+            &motion_request::<motion::Stop>(&motion::Stop { lane: channel }),
+            &Response::from(InvocationSnapshot::active(stop_invocation, 0x43, LaneSet::one(channel))),
             207_200,
             &diagnostics,
         );
@@ -949,7 +921,6 @@ mod tests {
                 id: EventId(1),
                 payload: EventPayload::Invocation(helios_mesh_protocol::wire::InvocationEvent {
                     invocation: unrelated_invocation,
-                    channel,
                     state: InvocationState::Completed,
                 }),
             },
@@ -965,7 +936,7 @@ mod tests {
     #[test]
     fn move_relative_admission() {
         let node = NodeId(566_114);
-        let channel = ChannelId(1);
+        let channel = LaneId(1);
         let invocation = InvocationId(1);
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
@@ -975,11 +946,11 @@ mod tests {
             &mut core,
             node,
             &motion_request::<motion::MoveRelative>(&motion::MoveRelative {
-                channel,
+                lane: channel,
                 delta: motion::Delta::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),
             }),
-            &Response::operation(&Accepted::one(channel, invocation)),
+            &Response::from(InvocationSnapshot::active(invocation, 0x43, LaneSet::one(channel))),
             1_000,
             &diagnostics,
         );
@@ -987,13 +958,7 @@ mod tests {
 
         assert_eq!(
             core.invocations().status(node, invocation),
-            Some(InvocationSnapshot {
-                error: None,
-                cleanup_error: None,
-                id: invocation,
-                channel,
-                state: InvocationState::Active
-            }),
+            Some(InvocationSnapshot::active(invocation, 0x43, LaneSet::one(channel))),
             "a MoveRelative acceptance must populate the cache exactly like MoveTo/SetHome/Stop, \
              so the next status read is a cache hit instead of a live exchange"
         );
@@ -1002,7 +967,7 @@ mod tests {
     #[test]
     fn saturated_invocation_untracked() {
         let node = NodeId(566_114);
-        let channel = ChannelId(1);
+        let channel = LaneId(1);
         let mut core = GatewayCore::new(30_000);
         core.register(describe(node.0), 0).unwrap();
         let diagnostics = Diagnostics::new();
@@ -1010,7 +975,7 @@ mod tests {
         // Saturate every tracked-invocation slot with a still-active entry,
         // so the cache has no free slot and no terminal entry to evict.
         for id in 1..=u32::try_from(MAX_TRACKED_INVOCATIONS).unwrap() {
-            core.invocations_mut().accepted(node, InvocationId(id), channel, 0).unwrap();
+            core.invocations_mut().accepted(node, active(InvocationId(id)), 0).unwrap();
         }
 
         let new_invocation = InvocationId(u32::try_from(MAX_TRACKED_INVOCATIONS).unwrap() + 1);
@@ -1018,11 +983,11 @@ mod tests {
             &mut core,
             node,
             &motion_request::<motion::MoveTo>(&motion::MoveTo {
-                channel,
+                lane: channel,
                 target: motion::Target::Rotational { microdegrees: 0 },
                 settings: motion::Settings::default(),
             }),
-            &Response::operation(&Accepted::one(channel, new_invocation)),
+            &Response::from(InvocationSnapshot::active(new_invocation, 0x43, LaneSet::one(channel))),
             1_000,
             &diagnostics,
         );

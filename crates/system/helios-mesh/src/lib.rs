@@ -44,10 +44,9 @@ pub mod nodes;
 
 /* === Re-Exports === */
 
-pub use helios_mesh_macros::{jobs, node};
 pub use helios_mesh_protocol::contract;
 pub use helios_mesh_protocol::contract::{
-    Admission, Catalog, CatalogEntry, CatalogPage, Event, EventDefinition, Events, Fingerprint, Key, Metadata, Operation,
+    Admission, Catalog, CatalogEntry, CatalogPage, Event, EventDefinition, Events, Fingerprint, Key, Lane, Metadata, Operation,
     OperationDefinition,
 };
 pub use helios_mesh_protocol::error::Error as RequestError;
@@ -76,12 +75,7 @@ pub use transport::{UsbDevice, usb_devices};
 pub use nodes::{ConnectedNode, DiscoveredNode, RotatorNode, SidecarNode, discover, discover_kind};
 
 #[cfg(feature = "firmware")]
-pub use helios_mesh_core::node::{Ctx as Context, Handle, Node, Operations};
-
-#[cfg(feature = "firmware")]
-pub use helios_mesh_core::jobs::{
-    Channel, ChannelRef, Job, JobContext, JobError, JobInvocation, JobOutcome, JobStatus, MAX_JOB_CHILDREN, ResourceGuard,
-};
+pub use helios_mesh_core::node::{Context, Handle, MAX_QUEUED, MAX_RECORDS, Node, Operations, WORKERS};
 
 #[cfg(not(feature = "host"))]
 pub use helios_mesh_protocol::error::Error;
@@ -92,17 +86,15 @@ pub use helios_mesh_board_feather_rp2040::{Auxiliary, AuxiliaryPin, Board, Drive
 #[cfg(all(feature = "firmware", target_arch = "arm"))]
 pub use helios_mesh_board_feather_rp2040::wings::{Motor, Oled, TftV2};
 
-#[cfg(feature = "firmware")]
-pub use helios_mesh_core::jobs::Duration;
 pub use helios_mesh_protocol::motion::{
     Configure as ConfigureMotion, Delta as MotionDelta, MoveRelative, MoveTo, MoveTogether, Response as MotionResponse, SetHome,
     Settings as MotionSettings, StepperConfiguration, Stop, Target as MotionTarget,
 };
 pub use helios_mesh_protocol::node::Response as NodeResponse;
-pub use helios_mesh_protocol::node::{Accepted, ChannelId, InvocationId, InvocationRef, InvocationSnapshot, InvocationState};
 pub use helios_mesh_protocol::node::{
     AuxGpioAccess, AuxGpioError, Bootloader, FirmwareVersion, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
 };
+pub use helios_mesh_protocol::node::{InvocationId, InvocationSnapshot, InvocationState, LaneId, LaneSet};
 
 #[cfg(feature = "firmware")]
 pub use helios_mesh_core::{boot::BootReport, diagnostics::Diagnostics};
@@ -134,7 +126,7 @@ pub use helios_mesh_protocol::motion::{
     Timing as MotionTiming,
 };
 pub use helios_mesh_protocol::node::{
-    AUX_GPIO_COUNT, CancelInvocation, Describe, Identify, InvocationStatus, MAX_CHANNELS, MAX_NODE_LABEL, NodeLabel, Poll, ReadDiagnostics,
+    AUX_GPIO_COUNT, CancelInvocation, Describe, Identify, InvocationStatus, MAX_LANES, MAX_NODE_LABEL, NodeLabel, Poll, ReadDiagnostics,
     ReadJournal, RequestId, Restart, SessionId, Status,
 };
 pub use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteReport, SatelliteState};
@@ -188,7 +180,6 @@ pub mod __private {
 
     #[cfg(target_arch = "arm")]
     pub use embassy_executor;
-    pub use helios_mesh_core::jobs::ChannelStorage;
 
     #[cfg(target_arch = "arm")]
     pub use static_cell::StaticCell;

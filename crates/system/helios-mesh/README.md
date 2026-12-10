@@ -17,11 +17,10 @@ use the default features.
 | --- | --- |
 | `helios-mesh-protocol` | Shared wire types, the operation and event contract, request and response catalogs |
 | `helios_mesh` | Public types, USB discovery, typed handles, firmware authoring exports |
-| `helios-mesh-macros` | Channel storage and job catalog delegation, until lanes replace channels |
-| `helios-mesh-core` | Shared dispatcher, jobs, storage, mesh, diagnostics, UI projection |
+| `helios-mesh-core` | Shared dispatcher, invocations and lanes, storage, mesh, diagnostics, UI projection |
 | `helios-mesh-board-feather-rp2040` | Validated wiring and exclusive board resource grants |
 | `helios-mesh-drivers` | Peripheral drivers and motor timing residents |
-| `helios-mesh-nodes` | Node definitions, operation handlers, jobs, hardware declarations, firmware entry points |
+| `helios-mesh-nodes` | Node definitions, operation handlers, lanes, hardware declarations, firmware entry points |
 | `helios-mesh-cli`, `helios-mesh-python` | Thin adapters over `helios_mesh` |
 
 ## Identity, Nodes, And Operations
@@ -62,8 +61,6 @@ The Rust catalog locations are:
 | Operation and event contract | `helios-mesh-protocol/src/contract.rs` | `wire/motion/mod.rs`, `wire/gpio.rs` |
 | Runtime operation identifiers | `helios-mesh-protocol/src/wire/operation.rs` | One table row per runtime operation |
 | Node operation handlers | `helios-mesh-nodes/src/nodes/<node>/operations/mod.rs` | One file per operation |
-| Sidecar jobs | `helios-mesh-nodes/src/nodes/sidecar/jobs/mod.rs` | `pulse.rs` |
-| Rotator jobs | `helios-mesh-nodes/src/nodes/rotator/jobs/mod.rs` | `turn.rs`, `home.rs`, `stop.rs` |
 | FeatherWings | `helios-mesh-board-feather-rp2040/src/wings/mod.rs` | Wing-specific wiring files |
 
 ### Operations And Invocations
@@ -72,12 +69,16 @@ Helios follows the Harmos vocabulary. An operation is what a host calls: a
 dotted identifier such as `node.status` or `helios.motion.move_to`, its USB,
 mesh, write, and priority rules, and its typed request and response. An
 invocation is one call whose work outlives its response, such as a move or a
-pulse, identified by its `InvocationId`; shorter calls are correlated by
-request ID alone. A job executes an invocation's work inside the firmware.
+invocation is one run of an operation, identified by its `InvocationId`: every
+call is one invocation, whether it completes at once or keeps running, such as
+a move or a pulse. The node's `Handle<O>::call` is the work itself; there is no
+separate job.
 
 An operation declares its rules as associated constants with defaults:
 `USB = true`, `MESH = true`, `WRITE = false`, `PRIORITY = 128` (lower numbers
-are more important, `0` is reserved for the runtime), and `INVOCATIONS = 0`.
+are more important, `0` is reserved for the runtime), and `TIMEOUT = None`.
+A timeout fails the invocation with `Error::Timeout` once it has run that
+long.
 `DEFINITION` derives its key (FNV-1a of the identifier) and fingerprint at
 compile time; a malformed identifier or rule fails the build.
 
@@ -102,19 +103,39 @@ also carries one check byte folded from the fingerprint, so a node answers a
 stale host with `UnknownOperation`; the host then reloads the catalog once and
 retries.
 
+A node declares its lanes as `Node::LANES`, at most `MAX_LANES` (8), each
+with `Metadata`; a `LaneId` is the zero-based index into that list. For each
+call, `Handle<O>::lanes(&request)` names the lanes it holds (`LaneSet`, none
+by default). Calls whose lanes do not overlap run in parallel on a fixed pool
+of `WORKERS` (4); a call waiting for a lane queues in priority order, then
+arrival order, and reserves that lane against less important calls behind it.
+`MAX_QUEUED` (8) calls may wait at once, and the node keeps the last
+`MAX_RECORDS` (16) invocation records.
+
+The runtime polls a call once before answering. Every call answers with
+`Response::Operation(InvocationSnapshot)`: `Completed` with its encoded
+response if the handler finished on that poll, otherwise `Active`, and the
+host awaits completion through `node.invocation_status` and invocation events.
+An error on that first poll answers as the error itself. When a call fails,
+times out, or is cancelled, its future is dropped and then
+`Handle<O>::cleanup` runs to return its hardware to a safe state; a cleanup
+failure is reported separately as `cleanup_error`. Handlers take `&self`:
+state that a call changes lives behind the node's own locks, and
+`Context::cancel(lanes)` and `Context::idle(lanes)` let an operation such as
+`helios.motion.stop` cancel and wait out the work on a lane it does not hold.
+
 An operation call carries an admission copied from the operation's
-definition: its priority and how many invocations it may start. An operation
-that starts work declares `INVOCATIONS` and responds with `Accepted`, listing
-each `(channel, invocation)` it started. The Gateway forwards calls,
-responses, and events without decoding them: it schedules calls with a
-priority below 64 (such as `helios.motion.stop`) ahead of others and decodes
-`Accepted` from the response of any call whose admission names invocations,
-so new operations need no Gateway changes.
+definition: its priority. The Gateway forwards calls, responses, and events
+without decoding them. It queues calls by priority, aging a waiting call one
+step every 250 ms so nothing starves, keeps a reserve for calls with a
+priority below 64 (such as `helios.motion.stop`), and tracks every forwarded
+call that answers `Active` until it settles, so new operations need no
+Gateway changes.
 
 `node.describe` returns the runtime operations a node serves
 (`NodeDescription::operations`); `node.cancel_invocation` answers with the
 invocation's snapshot as cancellation left it: terminal, or still `Active`
-while its cleanup runs, matching Harmos's cancel. Wire version 17 keeps the
+while its cleanup runs, matching Harmos's cancel. Wire version 18 keeps the
 frame header (version, request ID, destination) and these rules:
 
 - A new runtime operation is a new table row with an unused identifier. Older
@@ -131,7 +152,7 @@ frame header (version, request ID, destination) and these rules:
 
 ## Rust Host API
 
-Use `helios_mesh::prelude::*` for shared protocol types and macros, host discovery
+Use `helios_mesh::prelude::*` for shared protocol types, host discovery
 and typed handles, and firmware authoring types when their features are enabled.
 Board and wing types additionally require an ARM target and the `firmware` feature.
 The same items remain available through their existing crate paths.
@@ -168,7 +189,7 @@ let summary = gateway.scan_one(Some(kinds::ROTATOR)).await?;
 let ConnectedNode::Rotator(rotator) = gateway.connect_node(summary).await? else {
     unreachable!()
 };
-let channels = rotator.channels().await?;
+let lanes = rotator.lanes().await?;
 ```
 
 `NodeHandle` exposes runtime requests, the typed `request<C: Call>` escape
@@ -183,11 +204,15 @@ identifier:
 ```rust
 use helios_mesh::prelude::*;
 
-let accepted = node.call::<Stop>(&Stop { channel: ChannelId(1) }).await?;
-let reply = node.operation("helios.motion.stop", &serde_json::json!({ "channel": 1 })).await?;
+node.call::<Stop>(&Stop { lane: LaneId(1) }).await?;
+let invocation = node.start::<MoveTo>(&move_to).await?;
+let reply = node.operation("helios.motion.stop", &serde_json::json!({ "lane": 1 })).await?;
 ```
 
-`call::<O>` encodes `O::Request` and decodes `O::Response`. `operation` encodes
+`call::<O>` encodes `O::Request`, awaits the invocation, and decodes
+`O::Response`; `start::<O>` returns the `Invocation` handle as soon as the
+node admits the call, and `Invocation::response::<T>()` awaits and decodes it
+later. `operation` encodes
 a JSON body against a registered `OperationDescriptor`: the operation's
 metadata, rules, and postcard schemas as JSON, so tools can drive an
 operation they were not compiled with. The `helios.motion` and `helios.gpio`
@@ -223,8 +248,9 @@ dynamic connection result as a union of the concrete classes and `NodeHandle`,
 used for kinds without a typed class, allowing `isinstance` narrowing.
 
 `await node.catalog()` lists a node's operations and events, and
-`await node.operation("helios.motion.stop", {"channel": 1})` calls an
-operation with a JSON-compatible body. `helios_mesh.register_operation(json)`
+`await node.operation("helios.motion.stop", {"lane": 1})` calls an
+operation with a JSON-compatible body and returns its decoded response once
+the invocation completes. `helios_mesh.register_operation(json)`
 registers another operation's descriptor; missing or mismatched operations
 raise `OperationError`. `NodeInfo.identifier` is the node's dotted identifier.
 
@@ -262,16 +288,16 @@ Source builds do not require a published package.
 ## Operation Ownership
 
 `RotatorNode` owns `configure` and `axes`; `SidecarNode` owns `set_gpio` and
-`pulse_gpio`. Python invocations are native awaitables, so independent channels
-can run with `asyncio.gather`. `invocation.cancel()` requests cleanup without
+`pulse_gpio`. Python invocations are native awaitables, so calls on
+independent lanes can run with `asyncio.gather`. `invocation.cancel()` requests cleanup without
 terminating the worker and returns the snapshot cancellation left; await
 `settled()` for the final state. Disconnecting the host does not cancel admitted work.
 Execution and cleanup failures remain distinct in invocation snapshots.
 
 Universal requests live on the typed handle's `node()` accessor in Rust and
 `node` property in Python. `NodeHandle` provides universal access directly.
-Firmware resources and bounded queues belong to their initialized channels;
-the node macro supplies worker tasks and permanent storage. Completion futures
+Firmware hardware belongs to the node, behind its own locks; the runtime's
+worker pool runs handlers and owns all invocation storage. Completion futures
 compose with Embassy `join`.
 
 ## Transport And Diagnostics
@@ -286,8 +312,8 @@ LoRa exchanges use a random boot-session ID, a 32-bit request ID, three bounded
 interactive attempts, a fixed low-latency retry interval, and receiver-side
 response replay. Retries reuse the same session/request pair. Background
 discovery and maintenance use one short attempt rather than a foreground retry
-budget. Long-running requests return an invocation ID on admission; status reads
-the worker's completion state, including cleanup errors.
+budget. Every operation call answers with its invocation snapshot; status reads
+the invocation's state, including cleanup errors.
 
 ### Remote Readiness And Refusals
 
@@ -307,9 +333,9 @@ Retrying a read such as `Describe` is safe, within the caller's existing overall
 deadline. A new mutation call uses a new request ID: do not blindly retry an
 uncertain admission, because its physical work may already have started. Firmware
 retries retain the original ID and replay the response. `Unavailable` also covers
-missing or faulted channel resources, failed configuration persistence, motor
-driver failure or completion timeout, job deadline expiry, and exhaustion of a
-channel's 24-bit invocation sequence until reboot. Repeated calls cannot repair
+missing or faulted hardware, failed configuration persistence, and motor
+driver failure or completion timeout; an operation's own `TIMEOUT` fails with
+`Timeout`. Repeated calls cannot repair
 every cause. A stale roster entry can persist until both eight consecutive
 failures and four minutes of silence justify eviction.
 
@@ -320,10 +346,11 @@ Such an API would establish only that one node answered a read at that instant.
 
 ### Multi-Node Bounds
 
-The Gateway has capacity for 16 registered nodes and 32 pending radio jobs,
-including two emergency slots. Selection orders emergency, interactive,
-invocation, maintenance, and discovery work, then deadline and least-recently
-served node. Maintenance deadlines are staggered over thirty seconds; an
+The Gateway has capacity for 16 registered nodes and 32 pending radio requests,
+including two slots reserved for calls with a priority below 64. Selection
+orders work by priority (interactive 128, invocation polling 160, maintenance
+192, discovery 224, or the call's own admission priority), aged one step per
+250 ms of waiting, then deadline and least-recently served node. Maintenance deadlines are staggered over thirty seconds; an
 arriving host request takes precedence over new background work. Node listings
 are paged in stable ID order. Best-effort broadcast discovery continues while
 nodes are registered so newly powered nodes can join without a Gateway restart.
@@ -333,9 +360,9 @@ requests, but firmware retains only eight pending forwards. Excess forwards or
 scheduled work return `Busy`. Firmware has eight input slots, eight USB response
 slots with oldest-response eviction, six cached radio replies per node, and one
 mesh reply slot for its single radio resident. Nearby/UI observations hold 16
-peers. Each job channel defaults to four queued jobs and 128 history records;
-the gateway tracks 64 invocations across leaves. The two motor/GPIO channels and
-two emergency slots are not two-peer limits.
+peers. Each node runs four workers, queues eight calls, and keeps 16
+invocation records; the gateway tracks 32 running invocations across leaves.
+The two motor/GPIO lanes and two reserved slots are not two-peer limits.
 
 Radio routing is a gateway-to-leaf star on one channel, not multi-hop relaying.
 Each leaf has its own request sequence at the gateway; duplicate detection uses
@@ -345,7 +372,7 @@ negotiation. Write binding belongs to each leaf, so adding another leaf does not
 take another leaf's binding. `BoundElsewhere` rejects writes from another gateway;
 reads, including the typed-handle `Describe`, remain open.
 
-The deterministic firmware harness in `helios-mesh-core/tests/jobs/mesh.rs` drives
+The deterministic firmware harness in `helios-mesh-core/tests/runtime/mesh.rs` drives
 the production gateway dispatcher, coordinator, link, and codec with scheduled
 chip-level packet arrivals. It covers 2, 3, 4, 8, and 17 total nodes, roster paging,
 addressing, lost-reply replay, queue saturation, malformed frames, and receive

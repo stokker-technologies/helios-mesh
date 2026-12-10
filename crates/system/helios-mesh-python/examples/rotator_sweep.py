@@ -7,7 +7,7 @@
 # ***
 
 
-"""Configure, home, and sweep both motion channels of one node."""
+"""Configure, home, and sweep both motion axes of one node."""
 
 # === Imports === #
 
@@ -65,7 +65,7 @@ async def gather_or_cancel(*awaitables: Awaitable[_T]) -> list[_T]:
 
     Plain `gather()` raises as soon as one awaitable fails but leaves its
     siblings running unobserved in the background -- here, that could mean
-    a `submit_with_retry` or `Invocation.completed()` for one channel keeps
+    a `submit_with_retry` or `Invocation.completed()` for one axis keeps
     running (and could still submit a move) after its sweep has already
     been treated as failed.
 
@@ -197,7 +197,7 @@ async def run_cycle(
                 break
             finished = datetime.now()
             elapsed = (finished - started).total_seconds()
-            states = ", ".join(f"channel {snapshot.channel.value}={snapshot.state}" for snapshot in results)
+            states = ", ".join(f"invocation {snapshot.id.value}={snapshot.state}" for snapshot in results)
             print(f"[{started:%H:%M:%S.%f} -> {finished:%H:%M:%S.%f}, {elapsed:.3f}s] completed: {states}")
             await sleep(args.dwell)
 
@@ -238,9 +238,9 @@ async def submit_with_retry(axis: Axis, degrees: float, speed: int | None, accel
         try:
             return await axis.start_turn(degrees, speed=speed, acceleration=acceleration)
         except (UnavailableError, BusyError) as error:
-            print(f"{type(error).__name__} on channel {axis.id.value}; retrying admission (attempt {attempt + 2}/3)")
+            print(f"{type(error).__name__} on lane {axis.id.value}; retrying admission (attempt {attempt + 2}/3)")
             await sleep(1.0)
-    raise UnavailableError(f"channel {axis.id.value} unavailable across repeated admission attempts")
+    raise UnavailableError(f"lane {axis.id.value} unavailable across repeated admission attempts")
 
 
 # === Private Functions === #

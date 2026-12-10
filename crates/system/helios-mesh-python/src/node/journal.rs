@@ -21,7 +21,7 @@
 use pyo3::prelude::*;
 
 // Local Imports
-use super::{PyChannelId, PyInvocationId, PyNodeId};
+use super::{PyInvocationId, PyLaneId, PyNodeId};
 use helios_mesh::node::{JournalEntry, JournalEvent, JournalPage};
 
 /* === Constants === */
@@ -110,11 +110,11 @@ impl PyJournalEvent {
     }
 
     #[getter]
-    const fn channel(&self) -> Option<PyChannelId> {
+    const fn lane(&self) -> Option<PyLaneId> {
         match self.inner {
-            JournalEvent::MotionAccepted { channel, .. }
-            | JournalEvent::MotionStopped { channel, .. }
-            | JournalEvent::MotionCompleted { channel, .. } => Some(PyChannelId::wrap(channel)),
+            JournalEvent::MotionAccepted { lane, .. }
+            | JournalEvent::MotionStopped { lane, .. }
+            | JournalEvent::MotionCompleted { lane, .. } => Some(PyLaneId::wrap(lane)),
             _ => None,
         }
     }

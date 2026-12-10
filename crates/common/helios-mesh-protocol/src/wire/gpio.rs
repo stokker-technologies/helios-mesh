@@ -16,6 +16,7 @@
 /* === Imports === */
 
 // Standard Library Imports
+use core::time::Duration;
 
 // Third Party Imports
 use postcard_schema::Schema;
@@ -24,7 +25,7 @@ use serde::{Deserialize, Serialize};
 // Local Imports
 use crate::{
     contract::{Metadata, Operation, OperationDefinition},
-    node::{Accepted, AuxGpioId, AuxGpioMode},
+    node::{AuxGpioId, AuxGpioMode},
 };
 
 /* === Constants === */
@@ -46,7 +47,7 @@ pub struct Configure {
     pub mode: AuxGpioMode,
 }
 
-/// Drives an auxiliary GPIO high for `duration_ms`, then low again; one invocation on the GPIO's channel.
+/// Drives an auxiliary GPIO high for `duration_ms`, then low again; holding the GPIO's lane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Pulse {
     pub gpio: AuxGpioId,
@@ -73,13 +74,14 @@ impl Operation for Configure {
 impl Operation for Pulse {
     type Request = Self;
 
-    type Response = Accepted;
+    type Response = ();
 
     const METADATA: Metadata = Metadata::new("helios.gpio.pulse", "Pulse GPIO").description("Drives an auxiliary GPIO high, then low.");
 
     const WRITE: bool = true;
 
-    const INVOCATIONS: u8 = 1;
+    // The longest pulse, plus a second of slack.
+    const TIMEOUT: Option<Duration> = Some(Duration::from_secs(61));
 }
 
 /* === Public Functions === */

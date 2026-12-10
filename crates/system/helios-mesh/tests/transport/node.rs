@@ -26,7 +26,7 @@ use helios_mesh::testing;
 use helios_mesh_protocol::{
     error::Error as WireError,
     gateway,
-    node::{self, ChannelId, InvocationId, InvocationSnapshot, InvocationState, NodeDescription, NodeId},
+    node::{self, InvocationId, InvocationState, LaneId, NodeDescription, NodeId},
     wire::Request,
 };
 
@@ -34,7 +34,7 @@ use helios_mesh_protocol::{
 
 const NODE: NodeId = NodeId(566_114);
 const INVOCATION: InvocationId = InvocationId(7);
-const CHANNEL: ChannelId = ChannelId(1);
+const CHANNEL: LaneId = LaneId(1);
 
 /* === Macros === */
 
@@ -53,13 +53,7 @@ const CHANNEL: ChannelId = ChannelId(1);
 /* === Private Functions === */
 
 fn completed_snapshot() -> node::Response {
-    node::Response::InvocationStatus(InvocationSnapshot {
-        error: None,
-        cleanup_error: None,
-        id: INVOCATION,
-        channel: CHANNEL,
-        state: InvocationState::Completed,
-    })
+    node::Response::InvocationStatus(testing::snapshot(INVOCATION, InvocationState::Completed))
 }
 
 fn roster_page(silent_for_s: u16) -> gateway::NodePage {
@@ -94,7 +88,7 @@ async fn gpio_pulse_admission() {
     let responder = testing::respond(device, |request| match request {
         Request::Node(node::Request::Catalog(_)) => testing::catalog(gpio::OPERATIONS),
         request => match testing::operation_call::<gpio::Pulse>(request, gpio::OPERATIONS) {
-            Some(request) if request.gpio == AuxGpioId(1) => testing::accepted(ChannelId(1), InvocationId(1)),
+            Some(request) if request.gpio == AuxGpioId(1) => testing::running(InvocationId(1)),
             Some(request) => WireError::AuxGpio {
                 gpio: request.gpio,
                 reason: AuxGpioError::Busy,
@@ -171,7 +165,7 @@ async fn mesh_gpio_permissions() {
         Request::Node(node::Request::Catalog(_)) => testing::catalog(gpio::OPERATIONS),
         request if let Some(configure) = testing::operation_call::<gpio::Configure>(request, gpio::OPERATIONS) => {
             if configure.gpio == AuxGpioId(1) {
-                helios_mesh::Response::operation(&configure)
+                testing::completed(InvocationId(1), &configure)
             } else {
                 WireError::AuxGpio {
                     gpio: configure.gpio,
@@ -283,14 +277,9 @@ async fn settled_fails_dark() {
     let (connection, device) = testing::connected();
     let start = tokio::time::Instant::now();
     let responder = testing::respond(device, move |request| match request {
-        Request::Node(node::Request::InvocationStatus(_)) => node::Response::InvocationStatus(InvocationSnapshot {
-            error: None,
-            cleanup_error: None,
-            id: INVOCATION,
-            channel: CHANNEL,
-            state: InvocationState::Active,
-        })
-        .into(),
+        Request::Node(node::Request::InvocationStatus(_)) => {
+            node::Response::InvocationStatus(testing::snapshot(INVOCATION, InvocationState::Active)).into()
+        }
         Request::Gateway(gateway::Request::Nodes(_)) => {
             let elapsed = tokio::time::Instant::now().saturating_duration_since(start);
             gateway::Response::Nodes(roster_page(u16::try_from(elapsed.as_secs()).unwrap_or(u16::MAX))).into()
@@ -328,14 +317,7 @@ async fn settled_trip_fresh() {
         Request::Node(node::Request::InvocationStatus(_)) => {
             let elapsed = tokio::time::Instant::now().saturating_duration_since(start);
             let state = if elapsed >= Duration::from_secs(20) { InvocationState::Completed } else { InvocationState::Active };
-            node::Response::InvocationStatus(InvocationSnapshot {
-                error: None,
-                cleanup_error: None,
-                id: INVOCATION,
-                channel: CHANNEL,
-                state,
-            })
-            .into()
+            node::Response::InvocationStatus(testing::snapshot(INVOCATION, state)).into()
         }
         Request::Gateway(gateway::Request::Nodes(_)) => gateway::Response::Nodes(roster_page(1)).into(),
         other => panic!("unexpected request: {other:?}"),
@@ -368,14 +350,7 @@ async fn settled_never_node() {
         Request::Node(node::Request::InvocationStatus(_)) => {
             let elapsed = tokio::time::Instant::now().saturating_duration_since(start);
             let state = if elapsed >= Duration::from_secs(20) { InvocationState::Completed } else { InvocationState::Active };
-            node::Response::InvocationStatus(InvocationSnapshot {
-                error: None,
-                cleanup_error: None,
-                id: INVOCATION,
-                channel: CHANNEL,
-                state,
-            })
-            .into()
+            node::Response::InvocationStatus(testing::snapshot(INVOCATION, state)).into()
         }
         other => panic!("unexpected request: {other:?}"),
     });
@@ -495,16 +470,16 @@ async fn json_operation_resolves_catalog() {
         Request::Node(node::Request::Catalog(_)) => testing::catalog(helios_mesh_protocol::motion::OPERATIONS),
         request
             if testing::operation_call::<helios_mesh_protocol::motion::Stop>(request, helios_mesh_protocol::motion::OPERATIONS)
-                == Some(helios_mesh_protocol::motion::Stop { channel: CHANNEL }) =>
+                == Some(helios_mesh_protocol::motion::Stop { lane: CHANNEL }) =>
         {
-            testing::accepted(CHANNEL, INVOCATION)
+            testing::completed(INVOCATION, &())
         }
         other => panic!("unexpected request: {other:?}"),
     });
     {
         let node = testing::node(connection, NODE, false);
-        let reply = node.operation("helios.motion.stop", &serde_json::json!({ "channel": 1 })).await.unwrap();
-        assert_eq!(reply, serde_json::json!({ "invocations": [{ "channel": 1, "invocation": 7 }] }));
+        let reply = node.operation("helios.motion.stop", &serde_json::json!({ "lane": 1 })).await.unwrap();
+        assert_eq!(reply, serde_json::Value::Null);
         assert!(matches!(node.operation("helios.motion.fly", &serde_json::json!({})).await, Err(Error::UnknownOperation(_))));
     }
     let seen = responder.await.unwrap();
@@ -526,15 +501,16 @@ async fn stale_catalog_refreshes_once() {
                 .is_some() =>
         {
             stops += 1;
-            if stops == 1 { helios_mesh::Response::Error(WireError::UnknownOperation) } else { testing::accepted(CHANNEL, INVOCATION) }
+            if stops == 1 { helios_mesh::Response::Error(WireError::UnknownOperation) } else { testing::completed(INVOCATION, &()) }
         }
         other => panic!("unexpected request: {other:?}"),
     });
     {
         let node = testing::node(connection, NODE, false);
-        let reply =
-            node.call::<helios_mesh_protocol::motion::Stop>(&helios_mesh_protocol::motion::Stop { channel: CHANNEL }).await.unwrap();
-        assert_eq!(reply.invocation().unwrap(), INVOCATION);
+        let invocation =
+            node.start::<helios_mesh_protocol::motion::Stop>(&helios_mesh_protocol::motion::Stop { lane: CHANNEL }).await.unwrap();
+        assert_eq!(invocation.id(), INVOCATION);
+        assert_eq!(invocation.settled().await.unwrap().state, InvocationState::Completed);
     }
     let seen = responder.await.unwrap();
     assert_eq!(seen.iter().filter(|envelope| matches!(envelope.request, Request::Node(node::Request::Catalog(_)))).count(), 2);

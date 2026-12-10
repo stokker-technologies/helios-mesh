@@ -31,14 +31,14 @@ use serde::{Deserialize, Serialize};
 
 // Local Imports
 use crate::{
-    contract::{NodeEvent, OperationCall, Payload},
+    contract::{NodeEvent, OperationCall},
     error::Error,
-    node::{ChannelId, EventId, InvocationId, InvocationState, NodeId, RequestId},
+    node::{EventId, InvocationId, InvocationState, NodeId, RequestId},
 };
 
 /* === Constants === */
 
-pub const PROTOCOL_VERSION: u8 = 17;
+pub const PROTOCOL_VERSION: u8 = 18;
 
 /* === Macros === */
 
@@ -78,8 +78,6 @@ pub struct Event {
 pub struct InvocationEvent {
     pub invocation: InvocationId,
 
-    pub channel: ChannelId,
-
     pub state: InvocationState,
 }
 
@@ -103,8 +101,9 @@ pub enum Response {
 
     Gateway(gateway::Response),
 
-    /// A node operation's response body, decoded by the caller that knows which operation it called.
-    Operation(Payload),
+    /// The invocation an operation call started: completed with its response body when the handler finished without
+    /// waiting, active otherwise. Only the caller that knows which operation it called decodes the body.
+    Operation(node::InvocationSnapshot),
 
     Error(Error),
 }
@@ -141,9 +140,13 @@ impl Response {
         !matches!(self, Self::Error(_))
     }
 
-    /// An operation response; a body too large for one packet is a firmware defect answered as `Unavailable`.
-    pub fn operation<T: Serialize + ?Sized>(response: &T) -> Self {
-        crate::contract::encode_payload(response).map_or_else(Self::Error, Self::Operation)
+    /// The invocation snapshot an operation call answered with, if it did.
+    #[must_use]
+    pub const fn invocation(&self) -> Option<&node::InvocationSnapshot> {
+        match self {
+            Self::Operation(snapshot) => Some(snapshot),
+            _ => None,
+        }
     }
 }
 
@@ -174,6 +177,12 @@ impl From<node::Response> for Response {
 impl From<gateway::Response> for Response {
     fn from(response: gateway::Response) -> Self {
         Self::Gateway(response)
+    }
+}
+
+impl From<node::InvocationSnapshot> for Response {
+    fn from(snapshot: node::InvocationSnapshot) -> Self {
+        Self::Operation(snapshot)
     }
 }
 

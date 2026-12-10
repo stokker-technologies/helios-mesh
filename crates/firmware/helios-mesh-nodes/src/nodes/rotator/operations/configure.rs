@@ -7,7 +7,7 @@
  * ***
  */
 
-// `helios.motion.configure`: applies a stepper configuration to both channels while they are idle.
+// `helios.motion.configure`: applies a stepper configuration to both axes, holding both lanes.
 
 /* === Modules === */
 
@@ -16,13 +16,12 @@
 /* === Imports === */
 
 // Standard Library Imports
-use core::future::{Future, ready};
 
 // Third Party Imports
 
 // Local Imports
-use super::super::{CHANNELS, Config, Rotator};
-use helios_mesh::{Context, Handle, Node, RequestError as Error, motion};
+use super::super::{Config, LANES, Rotator};
+use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 
@@ -39,32 +38,26 @@ use helios_mesh::{Context, Handle, Node, RequestError as Error, motion};
 /* === Implementations === */
 
 impl Handle<motion::Configure> for Rotator {
-    fn call(&mut self, _cx: &mut Context<'_, Self>, request: motion::Configure) -> impl Future<Output = Result<motion::Response, Error>> {
-        ready(self.configure(&request))
+    fn lanes(&self, _request: &motion::Configure) -> Result<LaneSet, Error> {
+        self.lane(LANES[0])?;
+        Ok(LaneSet::all(LANES.len()))
     }
-}
 
-impl Rotator {
-    fn configure(&self, request: &motion::Configure) -> Result<motion::Response, Error> {
-        self.index(CHANNELS[0])?;
+    async fn call(&self, _cx: &Context<'_, Self>, request: motion::Configure) -> Result<motion::Response, Error> {
         let config = Config::try_from(&request.configuration).map_err(|_| Error::InvalidInput)?;
-        if self.channels().any(|channel| !channel.is_idle()) {
-            return Err(Error::Busy);
-        }
-        let mut first = self.channel_1.try_resources()?;
-        let mut second = self.channel_2.try_resources()?;
-        if first.faulted || second.faulted {
+        let mut axes = self.lock_all().await?;
+        if axes.iter().any(|axis| axis.faulted) {
             return Err(Error::Unavailable);
         }
         // Both locks exclude other producers; the driver can only free space.
-        if !first.motor.can_accept() || !second.motor.can_accept() {
+        if axes.iter().any(|axis| !axis.motor.can_accept()) {
             return Err(Error::Busy);
         }
-        for (index, channel) in [&mut *first, &mut *second].into_iter().enumerate() {
-            channel.motor.try_reconfigure(config.motor(index)).map_err(|_| Error::Busy)?;
-            channel.configuration = Some(config.steppers[index]);
-            channel.homed = false;
-            channel.position = 0;
+        for (index, axis) in axes.iter_mut().enumerate() {
+            axis.motor.try_reconfigure(config.motor(index)).map_err(|_| Error::Busy)?;
+            axis.configuration = Some(config.steppers[index]);
+            axis.homed = false;
+            axis.position = 0;
         }
         Ok(motion::Response::Configured)
     }

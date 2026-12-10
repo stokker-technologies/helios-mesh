@@ -23,7 +23,6 @@ from helios_mesh._native import AuxGpioMode as AuxGpioMode
 from helios_mesh._native import AuxGpioRejectedError as AuxGpioRejectedError
 from helios_mesh._native import BoundElsewhereError as BoundElsewhereError
 from helios_mesh._native import BusyError as BusyError
-from helios_mesh._native import ChannelId as ChannelId
 from helios_mesh._native import ConflictError as ConflictError
 from helios_mesh._native import DeviceNotFoundError as DeviceNotFoundError
 from helios_mesh._native import DeviceSelector as DeviceSelector
@@ -38,6 +37,7 @@ from helios_mesh._native import InvocationFailedError as InvocationFailedError
 from helios_mesh._native import InvocationSnapshot as InvocationSnapshot
 from helios_mesh._native import InvocationState as InvocationState
 from helios_mesh._native import InvocationStoppedError as InvocationStoppedError
+from helios_mesh._native import LaneId as LaneId
 from helios_mesh._native import NodeDescription as NodeDescription
 from helios_mesh._native import NodeHandle as NodeHandle
 from helios_mesh._native import NodeId as NodeId
@@ -73,7 +73,6 @@ __all__ = [
     "AuxGpioRejectedError",
     "BoundElsewhereError",
     "BusyError",
-    "ChannelId",
     "ConflictError",
     "DeviceNotFoundError",
     "DeviceSelector",
@@ -88,6 +87,7 @@ __all__ = [
     "InvocationSnapshot",
     "InvocationState",
     "InvocationStoppedError",
+    "LaneId",
     "NodeDescription",
     "NodeHandle",
     "NodeId",

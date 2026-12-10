@@ -17,8 +17,8 @@ pub use helios_mesh_protocol::diagnostics::{
     JOURNAL_PAGE_SIZE, JournalEntry, JournalEvent, JournalPage, JournalSummary, NodeDiagnostics, RequestDiagnostics,
 };
 pub use helios_mesh_protocol::node::{
-    AUX_GPIO_COUNT, AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode, Bootloader, ChannelId, FirmwareVersion, InvocationId,
-    InvocationSnapshot, InvocationState, MAX_CHANNELS, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
+    AUX_GPIO_COUNT, AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode, Bootloader, FirmwareVersion, InvocationId, InvocationSnapshot,
+    InvocationState, LaneId, MAX_LANES, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary,
 };
 pub use helios_mesh_protocol::satellite::{MAX_SATELLITES, SatelliteName, SatelliteReport, SatelliteState};
 
@@ -79,6 +79,8 @@ struct Raw(wire::Request);
 pub struct Invocation {
     node: NodeHandle,
     id: InvocationId,
+    // The final snapshot, once known; a call that finished on its first poll answers with it.
+    settled: Option<InvocationSnapshot>,
 }
 
 /* === Enums === */
@@ -243,28 +245,33 @@ impl NodeHandle {
     /// Calls operation `O` with its typed request; the node's catalog resolves its identifier.
     ///
     /// ```ignore
-    /// let accepted = node.call::<motion::Stop>(&motion::Stop { channel }).await?;
+    /// node.call::<motion::Stop>(&motion::Stop { lane }).await?;
     /// ```
+    /// Calls operation `O` and waits for its invocation to complete.
     pub async fn call<O: Operation>(&self, request: &O::Request) -> Result<O::Response> {
+        self.start::<O>(request).await?.response::<O::Response>().await
+    }
+
+    /// Calls operation `O` and returns its invocation, completed already when the handler finished at once.
+    pub async fn start<O: Operation>(&self, request: &O::Request) -> Result<Invocation> {
         let definition = O::DEFINITION;
         let response = self
             .send_operation(definition.metadata.identifier, definition.key, definition.fingerprint, |operation| {
                 OperationCall::new::<O>(operation, request).map_err(Error::from)
             })
             .await?;
-        match response {
-            wire::Response::Operation(payload) => decode_payload(&payload).map_err(Error::from),
-            wire::Response::Error(error) => Err(error.into()),
-            _ => Err(Error::UnexpectedResponse),
-        }
+        self.started(response)
     }
 
-    /// Calls an operation by its identifier, such as `acme.relay.toggle`, with a JSON body.
-    ///
-    /// The operation's descriptor must be registered (see [`crate::operations::register`]); the `helios.motion` and
-    /// `helios.gpio` operations always are. The reply is the operation's response as JSON; an operation that starts
-    /// invocations answers `{"invocations": [{"channel": .., "invocation": ..}]}`.
+    /// Calls an operation by its dotted identifier with a JSON body, waits for it, and returns its JSON response.
     pub async fn operation(&self, identifier: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+        let descriptor = crate::operations::registry().read().unwrap_or_else(PoisonError::into_inner).resolve(identifier)?;
+        let snapshot = self.start_operation(identifier, body).await?.completed().await?;
+        descriptor.decode_response(snapshot.response.as_deref().ok_or(Error::UnexpectedResponse)?)
+    }
+
+    /// Calls an operation by its dotted identifier with a JSON body and returns its invocation.
+    pub async fn start_operation(&self, identifier: &str, body: &serde_json::Value) -> Result<Invocation> {
         let descriptor = crate::operations::registry().read().unwrap_or_else(PoisonError::into_inner).resolve(identifier)?;
         let encoded = descriptor.encode(body)?;
         let payload = Payload::from_slice(&encoded).map_err(|_| Error::InvalidArgument("the operation body exceeds one packet"))?;
@@ -279,8 +286,16 @@ impl NodeHandle {
                 })
             })
             .await?;
+        self.started(response)
+    }
+
+    fn started(&self, response: wire::Response) -> Result<Invocation> {
         match response {
-            wire::Response::Operation(payload) => descriptor.decode_response(&payload),
+            wire::Response::Operation(snapshot) => Ok(Invocation {
+                node: self.clone(),
+                id: snapshot.id,
+                settled: snapshot.is_settled().then_some(snapshot),
+            }),
             wire::Response::Error(error) => Err(error.into()),
             _ => Err(Error::UnexpectedResponse),
         }
@@ -375,8 +390,7 @@ impl NodeHandle {
                 reason: AuxGpioError::InvalidDuration,
             });
         }
-        let accepted = self.call::<gpio::Pulse>(&gpio::Pulse { gpio, duration_ms }).await?;
-        Ok(self.invocation(accepted.invocation().ok_or(Error::UnexpectedResponse)?))
+        self.start::<gpio::Pulse>(&gpio::Pulse { gpio, duration_ms }).await
     }
 
     pub async fn restart(&self, bootloader: Option<Bootloader>) -> Result<()> {
@@ -399,14 +413,14 @@ impl NodeHandle {
 
     #[must_use]
     pub fn invocation(&self, id: InvocationId) -> Invocation {
-        Invocation { node: self.clone(), id }
+        Invocation { node: self.clone(), id, settled: None }
     }
 
-    pub(crate) fn channels() -> impl core::future::Future<Output = Result<Vec<Description>>> {
-        core::future::ready(Ok([1, 2]
+    pub(crate) fn lanes() -> impl core::future::Future<Output = Result<Vec<Description>>> {
+        core::future::ready(Ok([0, 1]
             .into_iter()
-            .map(|channel| Description {
-                channel: ChannelId(channel),
+            .map(|lane| Description {
+                lane: LaneId(lane),
                 kind: motion::Kind::Rotational,
                 minimum: 0,
                 maximum: 359_999_999,
@@ -414,14 +428,14 @@ impl NodeHandle {
             .collect()))
     }
 
-    pub(crate) async fn axes(&self, channels: Option<&[ChannelId]>) -> Result<AxesGuard> {
-        let advertised = Self::channels().await?;
-        let selected = match channels {
+    pub(crate) async fn axes(&self, lanes: Option<&[LaneId]>) -> Result<AxesGuard> {
+        let advertised = Self::lanes().await?;
+        let selected = match lanes {
             None => advertised,
             Some(ids) => {
                 let mut selected = Vec::with_capacity(ids.len());
                 for &id in ids {
-                    let description = advertised.iter().find(|description| description.channel == id).copied().ok_or(Error::NotFound)?;
+                    let description = advertised.iter().find(|description| description.lane == id).copied().ok_or(Error::NotFound)?;
                     selected.push(description);
                 }
                 selected
@@ -473,7 +487,19 @@ impl Invocation {
         }
     }
 
+    /// Waits for the invocation to complete and decodes its response.
+    pub async fn response<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+        let snapshot = self.completed().await?;
+        decode_payload(snapshot.response.as_deref().ok_or(Error::UnexpectedResponse)?).map_err(Error::from)
+    }
+
     pub async fn settled(&self) -> Result<InvocationSnapshot> {
+        if let Some(snapshot) = &self.settled {
+            return match snapshot.state {
+                InvocationState::Failed => Err(Error::InvocationFailed(self.id)),
+                _ => Ok(snapshot.clone()),
+            };
+        }
         let mut unreachable_since: Option<std::time::Instant> = None;
         let mut next_roster_check = self.node.is_remote().then(|| tokio::time::Instant::now() + ROSTER_SILENCE_CHECK_INTERVAL);
         loop {

@@ -106,13 +106,13 @@ pub enum Error {
     #[error("auxiliary GPIO {} rejected: {reason:?}", gpio.0)]
     AuxGpio { gpio: AuxGpioId, reason: AuxGpioError },
 
-    #[error("the addressed node or channel cannot perform this request")]
+    #[error("the addressed node or lane cannot perform this request")]
     Unsupported,
 
     #[error("the caller is not allowed to perform this request")]
     Unauthorized,
 
-    #[error("the addressed node, channel, or invocation does not exist")]
+    #[error("the addressed node, lane, or invocation does not exist")]
     NotFound,
 
     #[error("the resource is executing conflicting work; retry after it completes")]
@@ -182,6 +182,7 @@ impl From<WireError> for Error {
             WireError::Conflict => Self::Conflict,
             WireError::BoundElsewhere { gateway } => Self::BoundElsewhere { gateway },
             WireError::Unavailable => Self::Unavailable,
+            WireError::Timeout => Self::Timeout,
             WireError::UnsupportedVersion => Self::ProtocolMismatch { host: PROTOCOL_VERSION, device: None },
             WireError::DuplicateRequestConflict => Self::DuplicateRequest,
             // A Rejection Code From Newer Firmware Than This Host.

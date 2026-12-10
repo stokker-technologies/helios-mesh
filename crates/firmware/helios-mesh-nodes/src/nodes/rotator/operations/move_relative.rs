@@ -7,7 +7,7 @@
  * ***
  */
 
-// `helios.motion.move_relative`: turns one channel by a delta.
+// `helios.motion.move_relative`: turns one axis by a delta, holding its lane until the motor settles.
 
 /* === Modules === */
 
@@ -16,14 +16,12 @@
 /* === Imports === */
 
 // Standard Library Imports
-use core::future::{Future, ready};
 
 // Third Party Imports
-use embassy_time::{Duration, Instant};
 
 // Local Imports
 use super::super::{Requested, Rotator};
-use helios_mesh::{Accepted, Context, Handle, RequestError as Error, motion};
+use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 
@@ -40,17 +38,19 @@ use helios_mesh::{Accepted, Context, Handle, RequestError as Error, motion};
 /* === Implementations === */
 
 impl Handle<motion::MoveRelative> for Rotator {
-    fn call(&mut self, cx: &mut Context<'_, Self>, request: motion::MoveRelative) -> impl Future<Output = Result<Accepted, Error>> {
+    fn lanes(&self, request: &motion::MoveRelative) -> Result<LaneSet, Error> {
+        self.lane(request.lane)
+    }
+
+    async fn call(&self, cx: &Context<'_, Self>, request: motion::MoveRelative) -> Result<(), Error> {
         let motion::Delta::Rotational { microdegrees } = request.delta else {
-            return ready(Err(Error::Unsupported));
+            return Err(Error::Unsupported);
         };
-        ready(self.submit_turn(
-            cx,
-            request.channel,
-            Requested::Relative(microdegrees),
-            request.settings,
-            Instant::now() + Duration::from_millis(20),
-        ))
+        self.turn(cx, request.lane, Requested::Relative(microdegrees), request.settings).await
+    }
+
+    async fn cleanup(&self, cx: &Context<'_, Self>) -> Result<(), Error> {
+        self.cleanup_axes(cx).await
     }
 }
 

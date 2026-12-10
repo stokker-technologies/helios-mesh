@@ -302,7 +302,7 @@ impl Serialize for EventPayload {
             .serialize(serializer);
         }
         match self {
-            Self::Invocation(event) => tagged(serializer, EVENT_INVOCATION, &(event.invocation, event.channel, event.state)),
+            Self::Invocation(event) => tagged(serializer, EVENT_INVOCATION, &(event.invocation, event.state)),
             Self::Node(event) => tagged(serializer, event.kind, &event.payload),
             Self::Unknown { kind } => tagged(serializer, *kind, &()),
         }
@@ -312,8 +312,8 @@ impl Serialize for EventPayload {
 tagged_deserialize!(EventPayload readable ReadableEvent, "an event", |kind, seq| {
     Ok(match kind {
         EVENT_INVOCATION => {
-            let (invocation, channel, state) = body(&mut seq)?;
-            EventPayload::Invocation(InvocationEvent { invocation, channel, state })
+            let (invocation, state) = body(&mut seq)?;
+            EventPayload::Invocation(InvocationEvent { invocation, state })
         }
         OPERATION_BASE..=OPERATION_LAST => EventPayload::Node(NodeEvent {
             kind,
@@ -338,6 +338,7 @@ impl Serialize for Error {
             Self::UnsupportedVersion => tagged(serializer, 0x0A, &()),
             Self::DuplicateRequestConflict => tagged(serializer, 0x0B, &()),
             Self::UnknownOperation => tagged(serializer, 0x0C, &()),
+            Self::Timeout => tagged(serializer, 0x0D, &()),
             Self::Unknown { code } => tagged(serializer, *code, &()),
         }
     }
@@ -360,6 +361,7 @@ tagged_deserialize!(Error, "an error", |code, seq| {
         0x0A => Error::UnsupportedVersion,
         0x0B => Error::DuplicateRequestConflict,
         0x0C => Error::UnknownOperation,
+        0x0D => Error::Timeout,
         // An Error Closes Its Frame, So A Newer Code's Payload Is Left Unread.
         code => Error::Unknown { code },
     })
@@ -452,17 +454,18 @@ mod tests {
         let request = Request::Operation(OperationCall {
             operation: 0x53,
             check: 0xA5,
-            admission: crate::contract::Admission { priority: 16, invocations: 1 },
+            admission: crate::contract::Admission { priority: 16 },
             payload: Payload::from_slice(&[2]).unwrap(),
         });
-        // Identifier, check byte, priority and invocation bytes, then the length-prefixed body.
-        assert_eq!(encode(&request), [0x53, 0xA5, 0x10, 0x01, 0x01, 0x02]);
+        // Identifier, check byte and priority byte, then the length-prefixed body.
+        assert_eq!(encode(&request), [0x53, 0xA5, 0x10, 0x01, 0x02]);
         assert_eq!(postcard::from_bytes::<Request>(&encode(&request)).unwrap(), request);
         assert_eq!(request.operation(), None);
         assert_eq!(request.id(), 0x53);
         assert!(postcard::from_bytes::<Request>(&[0xFF, 0x00, 0x00, 0x00]).is_err());
-        let response = Response::operation(&motion::Response::Configured);
-        assert_eq!(encode(&response), [RESPONSE_OPERATION, 0x01, 0x00]);
+        let response: Response = node::InvocationSnapshot::completed(InvocationId(3), 0x45, &motion::Response::Configured).unwrap().into();
+        // Invocation, operation, lanes and state, no errors, then the optional length-prefixed response body.
+        assert_eq!(encode(&response), [RESPONSE_OPERATION, 0x03, 0x45, 0x00, 0x01, 0x00, 0x00, 0x01, 0x01, 0x00]);
         assert_eq!(postcard::from_bytes::<Response>(&encode(&response)).unwrap(), response);
     }
 
@@ -470,10 +473,9 @@ mod tests {
     fn events_tag_kind() {
         let invocation = EventPayload::Invocation(InvocationEvent {
             invocation: InvocationId(7),
-            channel: node::ChannelId(1),
             state: node::InvocationState::Completed,
         });
-        assert_eq!(encode(&invocation), [EVENT_INVOCATION, 0x07, 0x01, 0x01]);
+        assert_eq!(encode(&invocation), [EVENT_INVOCATION, 0x07, 0x01]);
         let node = EventPayload::Node(NodeEvent {
             kind: 0x46,
             payload: Payload::from_slice(&[9, 9]).unwrap(),
@@ -558,15 +560,17 @@ mod tests {
         let responses: [Response; 4] = [
             node::Response::InvocationCancelled(node::InvocationSnapshot {
                 id: InvocationId(5),
-                channel: node::ChannelId(1),
+                operation: 0x40,
+                lanes: node::LaneSet::one(node::LaneId(1)),
                 state: node::InvocationState::Stopped,
                 error: None,
                 cleanup_error: None,
+                response: None,
             })
             .into(),
             node::Response::RestartScheduled { bootloader: Some(node::Bootloader::Usb) }.into(),
-            Response::operation(&node::Accepted::one(node::ChannelId(1), InvocationId(4))),
-            Response::operation(&motion::Response::Configured),
+            node::InvocationSnapshot::active(InvocationId(4), 0x40, node::LaneSet::one(node::LaneId(0))).into(),
+            node::InvocationSnapshot::completed(InvocationId(6), 0x45, &motion::Response::Configured).unwrap().into(),
         ];
         for response in responses {
             assert_eq!(postcard::from_bytes::<Response>(&encode(&response)).unwrap(), response);

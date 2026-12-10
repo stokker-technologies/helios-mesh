@@ -1019,7 +1019,6 @@ dependencies = [
  "helios-mesh-board-feather-rp2040",
  "helios-mesh-core",
  "helios-mesh-drivers",
- "helios-mesh-macros",
  "helios-mesh-protocol",
  "postcard",
  "postcard-dyn",
@@ -1113,15 +1112,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "helios-mesh-macros"
-version = "0.1.5"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "helios-mesh-nodes"
 version = "0.1.5"
 dependencies = [
@@ -1131,6 +1121,7 @@ dependencies = [
  "defmt-rtt",
  "embassy-executor",
  "embassy-futures",
+ "embassy-sync",
  "embassy-time",
  "heapless",
  "helios-mesh",
