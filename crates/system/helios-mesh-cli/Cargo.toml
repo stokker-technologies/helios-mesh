@@ -3,10 +3,10 @@
 [package]
 name = "helios-mesh-cli"
 version.workspace = true
+description = "Command-line tool that builds, flashes, and controls Helios Mesh nodes."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
 
 # === Package Targets === #
 
@@ -93,6 +93,12 @@ clap = { workspace = true, features = ["derive"] }
 tempfile.workspace = true
 
 # === Target Dependencies === #
+
+[target.'cfg(unix)'.dev-dependencies]
+embassy-sync = { workspace = true }
+helios-mesh = { workspace = true, features = ["firmware"] }
+helios-mesh-core = { workspace = true, features = ["simulator"] }
+postcard-schema = { workspace = true, features = ["derive"] }
 
 # === Test Targets === #
 

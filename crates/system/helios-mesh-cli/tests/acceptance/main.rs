@@ -57,7 +57,7 @@ fn help_version_loading() {
     for option in ["--help", "--version"] {
         let output = Command::new(executable()).args(["--env-file", "/missing/helios_mesh.env", option]).output().unwrap();
         assert!(output.status.success());
-        assert_eq!(output.stderr, []);
+        assert_eq!(output.stderr, Vec::<u8>::new());
     }
 }
 
@@ -76,4 +76,66 @@ fn invalid_environment_access() {
 fn missing_explicit_error() {
     let output = Command::new(executable()).args(["--env-file", "/missing/helios_mesh.env", "status"]).output().unwrap();
     assert_eq!(output.status.code(), Some(2));
+}
+
+/// `call` drives a custom operation on a node simulated behind a pseudo-terminal.
+#[cfg(unix)]
+mod simulated {
+    // The handler finishes without awaiting.
+    #![allow(clippy::unused_async_trait_impl)]
+
+    use std::{process::Command, thread};
+
+    use helios_mesh::{Context, FirmwareVersion, Handle, Metadata, Node, Operation, RequestError};
+    use helios_mesh_core::simulator::Simulator;
+    use postcard_schema::Schema;
+    use serde::{Deserialize, Serialize};
+
+    use super::executable;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+    struct Echo {
+        value: u32,
+    }
+
+    struct Demo;
+
+    impl Operation for Echo {
+        type Request = Self;
+        type Response = Self;
+        const METADATA: Metadata = Metadata::new("acme.demo.echo", "Echo");
+    }
+
+    impl Node for Demo {
+        type Config = ();
+        type Operations = (Echo,);
+        type Events = ();
+        const METADATA: Metadata = Metadata::new("acme.demo", "Demo");
+        const VERSION: FirmwareVersion = FirmwareVersion::new(1, 0, 0);
+    }
+
+    impl Handle<Echo> for Demo {
+        async fn call(&self, _cx: &Context<'_, Self>, request: Echo) -> Result<Echo, RequestError> {
+            Ok(Echo { value: request.value + 1 })
+        }
+    }
+
+    #[test]
+    fn call_custom_operation() {
+        let simulator = Simulator::new(Demo).open().unwrap();
+        let port = simulator.port().to_owned();
+        thread::spawn(move || simulator.run());
+        let directory = tempfile::tempdir().unwrap();
+        let output = Command::new(executable())
+            .current_dir(directory.path())
+            .args(["--port", &port, "call", "acme.demo.echo", r#"{"value": 41}"#])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response, serde_json::json!({ "value": 42 }));
+        let output =
+            Command::new(executable()).current_dir(directory.path()).args(["--port", &port, "call", "acme.demo.missing"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(3));
+    }
 }
