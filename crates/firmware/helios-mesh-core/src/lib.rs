@@ -23,6 +23,8 @@ pub mod link;
 pub mod node;
 pub mod peripheral;
 pub mod platform;
+#[cfg(all(feature = "simulator", unix))]
+pub mod simulator;
 pub mod ui;
 
 /* === Re-Exports === */
