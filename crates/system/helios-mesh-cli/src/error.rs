@@ -58,6 +58,9 @@ pub enum Error {
 
     #[error("{0}")]
     Build(String),
+
+    #[error("{0}")]
+    New(String),
 }
 
 /* === Traits === */
@@ -69,7 +72,7 @@ impl Error {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Environment(_) | Self::InvalidNodeId(_) | Self::HeliosMesh(helios_mesh::Error::InvalidArgument(_)) => 2,
-            Self::Io(_) | Self::Json(_) | Self::HeliosMesh(_) | Self::Bench(_) | Self::Flash(_) | Self::Build(_) => 3,
+            Self::Io(_) | Self::Json(_) | Self::HeliosMesh(_) | Self::Bench(_) | Self::Flash(_) | Self::Build(_) | Self::New(_) => 3,
         }
     }
 }
