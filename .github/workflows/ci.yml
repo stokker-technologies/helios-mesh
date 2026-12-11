@@ -1,10 +1,17 @@
 name: CI
-run-name: CI / Validation
+run-name: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' && 'CI / Closed Review' || github.event_name == 'pull_request'
+  && github.event.pull_request.draft && 'CI / Draft Review' || 'CI / Validation' }}
 'on':
   push:
     branches:
     - dev
-  pull_request: {}
+  pull_request:
+    types:
+    - opened
+    - synchronize
+    - reopened
+    - ready_for_review
+    - closed
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -13,9 +20,11 @@ env:
   GIT_CONFIG_COUNT: '1'
   GIT_CONFIG_KEY_0: core.longpaths
   GIT_CONFIG_VALUE_0: 'true'
+# Only Reviews Cancel Superseded Runs; Each dev Validation Completes, Since Its Completion Drives Release.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.event.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(github.event.action == 'closed' && github.event.pull_request.merged && startsWith(github.head_ref,
+    'release/v')) }}
 jobs:
   impact:
     name: Check / CI / Impact
@@ -25,6 +34,8 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
+        # A Closed Review's Merge Ref Is Gone; Its Head Still Resolves.
+        ref: ${{ github.event.action == 'closed' && github.event.pull_request.head.sha || '' }}
         persist-credentials: false
     - uses: ./.github/actions/setup
       with:
@@ -112,9 +123,11 @@ jobs:
     - generated
     - package
     - test
+    - rehearsal
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
+        ref: ${{ github.event.action == 'closed' && github.event.pull_request.head.sha || '' }}
         persist-credentials: false
     - uses: ./.github/actions/setup
       with:
@@ -124,3 +137,21 @@ jobs:
         RESULTS: ${{ toJSON(needs) }}
     env:
       MISE_ENABLE_TOOLS: python,uv
+  rehearsal:
+    # Stages Exactly What Publication Uploads And Dry-Runs crates.io And PyPI On The Release Review, So Merging It Is The Release.
+    name: Release / Rehearsal
+    uses: ./.github/workflows/publish.yml
+    needs:
+    - impact
+    - package
+    with:
+      channel: stable
+      profile: release
+      build-run: ${{ github.run_id }}
+      rehearse: true
+    if: '!cancelled() && needs.impact.result == ''success'' && contains(fromJSON(needs.impact.outputs.jobs), ''rehearsal'') && needs.package.result
+      == ''success'''
+    permissions:
+      contents: write
+      actions: read
+      id-token: write

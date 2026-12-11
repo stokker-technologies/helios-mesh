@@ -84,7 +84,7 @@ description = "Package Built Artifacts"
 run = "{{vars.tools}} helios_mesh_tools.ci.tasks package"
 
 [tasks."release:prepare"]
-description = "Prepare the Release Branch"
+description = "Prepare the Next Release (--review Opens or Refreshes the Standing Release Review)"
 run = "{{vars.tools}} helios_mesh_tools.release.run prepare"
 
 [tasks."release:publish"]
@@ -96,7 +96,7 @@ description = "Stage the Release Downloads and Dry-Run Every Registry Without Cr
 run = "{{vars.tools}} helios_mesh_tools.release.run rehearse"
 
 [tasks."release:tag"]
-description = "Tag the Rehearsed Release and Fast-Forward Main"
+description = "Tag the Merged Release Review and Fast-Forward Main"
 run = "{{vars.tools}} helios_mesh_tools.release.run tag"
 
 [tasks."release:verify"]
@@ -126,8 +126,8 @@ run = "cargo fmt --all{% if usage.check %} --check{% endif %}"
 hide = true
 description = "Format TOML"
 usage = 'flag "--check"'
-run = "git ls-files -z -- '*.toml' | xargs -0 taplo fmt --option column_width=140{% if usage.check %} --check{% endif %}"
-run_windows = "powershell -NoProfile -Command \"$files = @(git ls-files -- '*.toml'); if ($files.Count -gt 0) { & taplo fmt --option column_width=140{% if usage.check %} --check{% endif %} -- @files; exit $LASTEXITCODE }\""
+run = "git ls-files -z -- '*.toml' | xargs -0 taplo fmt --config tools/config/taplo.toml --option column_width=140{% if usage.check %} --check{% endif %}"
+run_windows = "powershell -NoProfile -Command \"$files = @(git ls-files -- '*.toml'); if ($files.Count -gt 0) { & taplo fmt --config tools/config/taplo.toml --option column_width=140{% if usage.check %} --check{% endif %} -- @files; exit $LASTEXITCODE }\""
 
 [tasks."lint:python"]
 hide = true
@@ -301,10 +301,10 @@ hide = true
 description = "Install Selected Native CI Prerequisites"
 run = "python tools/python/src/helios_mesh_tools/ci/bootstrap.py"
 
-[tasks."ci:release-review"]
+[tasks."ci:release-mode"]
 hide = true
-description = "Open the Release Review"
-run = "{{vars.tools}} helios_mesh_tools.release.run review"
+description = "Decide Whether Release Tags, Refreshes the Standing Review, or Skips"
+run = "{{vars.tools}} helios_mesh_tools.ci.release_mode"
 
 [tasks."ci:required"]
 hide = true

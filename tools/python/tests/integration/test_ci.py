@@ -15,6 +15,7 @@ import argparse
 import copy
 import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -45,6 +46,34 @@ class ImpactTests(unittest.TestCase):
         selected = {"check", "build_product", "build_tests", "test", "package"}
         self.assertEqual(action["scope"](selected, "build"), {"check", "build_product"})
         self.assertEqual(action["scope"](selected), selected)
+
+    def test_release_reviews_rehearse_and_closed_or_draft_reviews_run_nothing(self):
+        action = vars(impact)
+        graph = set(impact.PLAN["dependencies"])
+        self.assertEqual(action["scope"]({"check"}, "release", graph), graph)
+        self.assertIn("rehearsal", action["scope"]({"check"}, "release", graph))
+        self.assertNotIn("rehearsal", action["scope"](set(graph)))
+        self.assertNotIn("rehearsal", action["scope"](set(graph), "build"))
+        for value in ("draft", "closed"):
+            with self.subTest(value=value):
+                self.assertEqual(action["scope"](set(graph), value), set())
+
+    def test_event_scope_reads_the_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "event.json"
+            cases = [
+                ({"action": "closed", "pull_request": {"head": {"ref": "release/v0.1.7"}}}, "closed"),
+                ({"action": "opened", "pull_request": {"draft": True, "head": {"ref": "feature"}}}, "draft"),
+                ({"action": "synchronize", "pull_request": {"head": {"ref": "release/v0.1.7"}}}, "release"),
+                ({"action": "synchronize", "pull_request": {"head": {"ref": "feature"}}}, ""),
+            ]
+            for event, expected in cases:
+                path.write_text(json.dumps(event), encoding="utf-8")
+                environment = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(path)}
+                with self.subTest(expected=expected), patch.dict(os.environ, environment, clear=True):
+                    self.assertEqual(impact.event_scope(), expected)
+            with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "IMPACT_SCOPE": "build"}, clear=True):
+                self.assertEqual(impact.event_scope(), "build")
 
     def test_selected_jobs_cannot_silently_skip(self):
         action = vars(required)

@@ -1,19 +1,17 @@
 name: Release
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'Release / Preparation' || startsWith(github.ref, 'refs/tags/v') && 'Release / Publication' ||
+  'Release / Tagging' }}
 'on':
+  # Each Completed CI Run Lets Release / Mode Decide: Tag A Merged Release Review, Refresh The Standing One, Or Skip.
+  workflow_run:
+    workflows:
+    - CI
+    types:
+    - completed
+  workflow_dispatch: {}
   push:
-    branches:
-    - dev
     tags:
     - v*
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: Release Operation
-        type: choice
-        options:
-        - prepare
-        - tag
-        default: prepare
 permissions:
   contents: read
 env:
@@ -26,10 +24,35 @@ env:
   CARGO_HOME: ${{ github.workspace }}/.cache/cargo
   UV_CACHE_DIR: ${{ github.workspace }}/.cache/uv
   CARGO_BUILD_JOBS: '6'
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
+  mode:
+    name: Release / Mode
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MISE_ENABLE_TOOLS: python,uv
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: ./.github/actions/setup
+      with:
+        platform: unix
+        bootstrap: '[]'
+    - id: mode
+      run: mise run ci:release-mode
+      env:
+        GH_TOKEN: ${{ github.token }}
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      sha: ${{ steps.mode.outputs.sha }}
   prepare:
     name: Release / Prepare
     runs-on: ubuntu-latest
@@ -57,14 +80,11 @@ jobs:
         cache-backend: disk
         cache-mode: READ_WRITE
         bootstrap: '[]'
-    - run: mise run release:prepare
+    - run: mise run release:prepare -- --review
       env:
         RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         # Prepare Only Needs To Know The First-Publication Token Exists; The Token Itself Stays With Release / Tag.
         CRATES_BOOTSTRAP_AVAILABLE: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
-    - run: mise run ci:release-review
-      env:
-        RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit
         != 'true' && steps.setup.outputs.mise-path != ''
@@ -91,36 +111,29 @@ jobs:
         key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
     environment: release
     permissions:
-      contents: write
-      pull-requests: write
-      actions: read
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'prepare' && github.ref == 'refs/heads/dev'
-  review:
+      contents: read
+    needs:
+    - mode
+    if: needs.mode.outputs.mode == 'prepare'
+    # Each Green dev Validation Refreshes The Standing Release Review; Only The Newest Refresh Matters.
+    concurrency:
+      group: release-prepare
+      cancel-in-progress: true
+  validated:
     name: Release / Review
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     env:
       MISE_ENABLE_TOOLS: python,uv
-      COMPILER_CACHE_BACKEND: disk
-      COMPILER_CACHE_MODE: READ_WRITE
-      SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache
-      SCCACHE_CACHE_SIZE: 8G
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
+        ref: ${{ needs.mode.outputs.sha || github.sha }}
         persist-credentials: false
-    - id: setup
-      uses: ./.github/actions/setup
+    - uses: ./.github/actions/setup
       with:
-        platform: ${{ runner.os == 'Windows' && 'windows' || 'unix' }}
-        caches: '{"mise": {"key": "helios-v1-mise-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(''mise.lock'') }}-<RUNNER_IMAGE_ID>-<MISE_ROOT_ID>",
-          "path": "<MISE_DATA_DIR>"}, "cargo_downloads": {"key": "helios-v1-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(''Cargo.lock'')
-          }}", "path": ".cache/cargo/registry/\n.cache/cargo/git/"}, "uv": {"key": "helios-v1-uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(''uv.lock'',
-          ''mise.lock'') }}", "path": ".cache/uv/"}, "sccache": {"key": "helios-v1-sccache-${{ runner.os }}-${{ runner.arch }}-${{ env.PROFILE
-          }}-${{ hashFiles(''Cargo.lock'', ''mise.lock'') }}", "path": ".cache/sccache/"}}'
-        cache-backend: disk
-        cache-mode: READ_WRITE
+        platform: unix
         bootstrap: '[]'
     - id: review
       run: mise run ci:review
@@ -130,58 +143,19 @@ jobs:
         REVIEW_RELEASE: 'true'
         REVIEW_PACKAGES: '["package-PROFILE-rust-unix", "package-PROFILE-rust-windows", "package-PROFILE-python-unix", "package-PROFILE-python-windows"]'
         REVIEW_BUILDS: '[]'
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit
-        != 'true' && steps.setup.outputs.mise-path != ''
-      with:
-        path: ${{ steps.setup.outputs.mise-path }}
-        key: ${{ steps.setup.outputs.mise-cache-primary-key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.cargo_downloads-cache-hit
-        != 'true' && steps.setup.outputs.cargo_downloads-path != ''
-      with:
-        path: ${{ steps.setup.outputs.cargo_downloads-path }}
-        key: ${{ steps.setup.outputs.cargo_downloads-cache-primary-key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.uv-cache-hit
-        != 'true' && steps.setup.outputs.uv-path != ''
-      with:
-        path: ${{ steps.setup.outputs.uv-path }}
-        key: ${{ steps.setup.outputs.uv-cache-primary-key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.sccache-cache-hit
-        != 'true' && steps.setup.outputs.sccache-path != ''
-      with:
-        path: ${{ steps.setup.outputs.sccache-path }}
-        key: ${{ steps.setup.outputs.sccache-cache-primary-key }}
     permissions:
+      actions: read
       contents: read
       pull-requests: read
-      actions: read
     outputs:
-      run: ${{ steps.review.outputs.review_run }}
-      sha: ${{ steps.review.outputs.review_sha }}
-      version: ${{ steps.review.outputs.review_version }}
-    if: 'startsWith(github.ref, ''refs/tags/v'') || (github.ref == ''refs/heads/dev'' && (github.event_name == ''push'' && startsWith(github.event.head_commit.message,
-      ''chore(release): prepare v'') || github.event_name == ''workflow_dispatch'' && inputs.mode == ''tag''))'
-  rehearsal:
-    # Stages Exactly What Publication Uploads And Dry-Runs Every Registry, Before The Tag; Nothing Is Uploaded.
-    name: Release / Rehearsal
-    uses: ./.github/workflows/publish.yml
+      review_run: ${{ steps.review.outputs.review_run }}
+      review_sha: ${{ steps.review.outputs.review_sha }}
+      review_version: ${{ steps.review.outputs.review_version }}
     needs:
-    - review
-    with:
-      channel: stable
-      profile: release
-      build-run: ${{ needs.review.outputs.run }}
-      rehearse: true
-    if: '!startsWith(github.ref, ''refs/tags/'')'
-    permissions:
-      contents: write
-      actions: read
-      id-token: write
-    secrets: inherit
+    - mode
+    if: always() && (needs.mode.outputs.mode == 'tag' || startsWith(github.ref, 'refs/tags/v'))
   tag:
+    # Merging The Rehearsed Release Review Is The Release; Tagging Needs Only Its Validation Evidence.
     name: Release / Tag
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -196,6 +170,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         fetch-depth: 0
+        ref: ${{ needs.mode.outputs.sha }}
         persist-credentials: false
     - id: setup
       uses: ./.github/actions/setup
@@ -209,11 +184,6 @@ jobs:
         cache-backend: disk
         cache-mode: READ_WRITE
         bootstrap: '[]'
-    - name: Verify Exact Commit CI
-      run: mise run ci:green
-      env:
-        GH_TOKEN: ${{ github.token }}
-        RELEASE_TARGET_SHA: ${{ github.sha }}
     - id: crates
       uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18
       if: env.CARGO_REGISTRY_TOKEN == ''
@@ -223,6 +193,7 @@ jobs:
         CARGO_REGISTRY_TOKEN: ${{ env.CARGO_REGISTRY_TOKEN != '' && env.CARGO_REGISTRY_TOKEN || steps.crates.outputs.token }}
         GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         GITHUB_TOKEN: ${{ github.token }}
+        RELEASE_TARGET_SHA: ${{ needs.mode.outputs.sha }}
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       if: success() && github.ref == 'refs/heads/dev' && github.event_name != 'pull_request' && steps.setup.outputs.mise-cache-hit
         != 'true' && steps.setup.outputs.mise-path != ''
@@ -258,19 +229,19 @@ jobs:
       group: stable-publication
       cancel-in-progress: false
     needs:
-    - review
-    - rehearsal
-    if: github.ref == 'refs/heads/dev'
+    - mode
+    - validated
+    if: always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.mode.outputs.mode == 'tag'
   publish:
     name: Release / Publish
     uses: ./.github/workflows/publish.yml
     needs:
-    - review
+    - validated
     with:
       channel: stable
       profile: release
-      build-run: ${{ needs.review.outputs.run }}
-    if: startsWith(github.ref, 'refs/tags/v')
+      build-run: ${{ needs.validated.outputs.review_run }}
+    if: always() && needs.validated.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
       actions: read
@@ -282,9 +253,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     needs:
-    - review
+    - validated
     - publish
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && needs.validated.result == 'success' && needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     environment: release
     permissions:
       contents: read
@@ -309,7 +280,7 @@ jobs:
       with:
         name: package-${{ env.PROFILE }}-python-unix
         path: target/ci
-        run-id: ${{ needs.review.outputs.run }}
+        run-id: ${{ needs.validated.outputs.review_run }}
         github-token: ${{ github.token }}
     - name: Extract Output
       run: mise run ci:artifacts -- extract --archive target/ci/package-${{
@@ -318,7 +289,7 @@ jobs:
       with:
         name: package-${{ env.PROFILE }}-python-windows
         path: target/ci
-        run-id: ${{ needs.review.outputs.run }}
+        run-id: ${{ needs.validated.outputs.review_run }}
         github-token: ${{ github.token }}
     - name: Extract Output
       run: mise run ci:artifacts -- extract --archive target/ci/package-${{
@@ -328,13 +299,14 @@ jobs:
     name: Release / Verify
     uses: ./.github/workflows/verify.yml
     needs:
-    - review
+    - validated
     - publish
     - publish_pypi
     with:
       channel: stable
       profile: release
-      build-run: ${{ needs.review.outputs.run }}
+      build-run: ${{ needs.validated.outputs.review_run }}
+    if: always() && needs.publish.result == 'success' && needs.publish_pypi.result == 'success'
     permissions:
       contents: read
       actions: read

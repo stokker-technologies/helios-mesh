@@ -170,5 +170,5 @@ jobs:
     concurrency:
       group: ${{ inputs.channel }}-${{ inputs.rehearse && 'rehearse' || 'publish' }}
       cancel-in-progress: false
-    # The Rehearsal Holds No Publishing Credentials, So It Never Waits For The Release Environment's Approval.
-    environment: ${{ inputs.channel == 'stable' && !inputs.rehearse && 'release' || 'nightly' }}
+    # The Rehearsal Holds No Publishing Credentials, So It Runs On The Release Review Outside Any Environment.
+    environment: ${{ !inputs.rehearse && (inputs.channel == 'stable' && 'release' || 'nightly') || '' }}

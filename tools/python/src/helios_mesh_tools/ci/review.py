@@ -14,6 +14,8 @@ import json
 import os
 import re
 import subprocess
+import tomllib
+import urllib.parse
 from pathlib import Path
 
 # Third Party Imports
@@ -28,6 +30,7 @@ from ..process import spawn_flags
 # === Constants === #
 
 OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+VALIDATION = "CI / Validation"
 
 # === Types === #
 
@@ -96,7 +99,7 @@ def validation_run(runs: list, jobs_for) -> tuple[dict, list]:
     for run in sorted(runs, key=lambda item: item["id"], reverse=True):
         if run.get("display_title") in ("CI / Closed Review", "CI / Draft Review"):
             continue
-        if run.get("display_title") != "CI / Validation" or run.get("status") != "completed" or run.get("conclusion") != "success":
+        if run.get("display_title") != VALIDATION or run.get("status") != "completed" or run.get("conclusion") != "success":
             raise ValueError("review run is not green validation")
         jobs = jobs_for(run["id"])
         gates = [job for job in jobs if job.get("name") == "Check / CI / Required"]
@@ -106,6 +109,70 @@ def validation_run(runs: list, jobs_for) -> tuple[dict, list]:
             raise ValueError("review jobs are not green")
         return run, jobs
     raise ValueError("review has no validation run")
+
+
+def validation(run: dict, review: dict) -> bool:
+    """Whether A CI Run Is This Review's Validation Run, Never Its Closed Or Draft Review Run."""
+    return review_run(run, review) and run.get("event") == "pull_request" and run.get("display_title") == VALIDATION
+
+
+def release_mode() -> dict[str, str]:
+    """Decide Whether This Release Run Tags A Merged Release Review, Refreshes The Standing One, Or Skips."""
+    sha = command("git", "rev-parse", "HEAD")
+    if sha != os.environ["GITHUB_SHA"]:
+        raise ValueError("release decision checkout differs from event revision")
+    event = os.environ["GITHUB_EVENT_NAME"]
+    completion = (
+        json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))["workflow_run"] if event == "workflow_run" else {}
+    )
+    # dev's Own Green Validation Refreshes The Standing Release Review; A Dispatch Refreshes It On Demand.
+    refresh = event == "workflow_dispatch" or (
+        completion.get("event") == "push"
+        and completion.get("head_sha") == sha
+        and completion.get("display_title") == VALIDATION
+        and completion.get("conclusion") == "success"
+    )
+    fallback = {"mode": "prepare" if refresh else "skip", "sha": ""}
+    version = tomllib.loads(Path("tools/project.toml").read_text(encoding="utf-8"))["version"]["value"]
+    tag = f"v{version}"
+    if command("git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"):
+        return fallback
+    repository = os.environ["GITHUB_REPOSITORY"]
+    head = urllib.parse.quote(f"{repository.split('/')[0]}:release/{tag}", safe="")
+    reviews = [
+        review
+        for review in pages(f"pulls?state=closed&base=dev&head={head}")
+        if review.get("merged_at")
+        and review.get("head", {}).get("ref") == f"release/{tag}"
+        and all(review.get(side, {}).get("repo", {}).get("full_name") == repository for side in ("base", "head"))
+    ]
+    if not reviews:
+        return fallback
+    review = max(reviews, key=lambda item: item["merged_at"])
+    target = review.get("merge_commit_sha") or ""
+    if OID.fullmatch(target) is None:
+        return fallback
+    try:
+        command("git", "merge-base", "--is-ancestor", target, sha)
+    except subprocess.CalledProcessError:
+        return fallback
+    if tomllib.loads(command("git", "show", f"{target}:tools/project.toml"))["version"]["value"] != version:
+        return fallback
+    if completion.get("event") == "pull_request":
+        # The Closed Review Run On The Same Head Completes Too; Only The Validation Run Carries Evidence.
+        runs = [completion]
+    else:
+        # A Dispatch Or dev's Validation After The Merge Looks Up The Review's Own Validation.
+        runs = pages(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={review['head']['sha']}", "workflow_runs")
+    runs = [run for run in runs if validation(run, review)]
+    if any(run.get("status") == "completed" and run.get("conclusion") == "success" for run in runs):
+        return {"mode": "tag", "sha": target}
+    if any(run.get("status") != "completed" for run in runs):
+        # Its Completion Starts Release Again, So Preparing Now Would Open A Second Release Commit.
+        print(f"{tag} review validation is still running; wait for it", flush=True)
+        return {"mode": "skip", "sha": ""}
+    # A Dispatch Prepares The Untagged Version Again From dev, Without Reverting The Unvalidated Release Commit.
+    return fallback
 
 
 def lookup() -> dict[str, str]:

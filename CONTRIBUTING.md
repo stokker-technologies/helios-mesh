@@ -92,17 +92,23 @@ Compile and test tasks may run concurrently; the workstation's global configurat
 
 ## Pull Requests
 
-Task changes target `dev`. The manual `Release / Prepare` job opens
-`release/v<version>` into `dev`. After the required checks and release rehearsal,
-the review squash-merges into `dev`; `Release / Tag` creates the stable tag,
-publishes crates, and fast-forwards `main` to that commit. The tag workflow
-publishes and verifies the native packages. Release notes come from Conventional
-Commits at tag time. Downloads include the firmware ZIP, host binaries, wheels,
+Task changes target `dev`. After each green `CI / Validation` of `dev`,
+`Release / Prepare` refreshes one standing `release/v<version>` review into
+`dev` (a manual dispatch of `Release` refreshes it on demand); when nothing
+since the last tag warrants a release it leaves the review as it is, and a
+newer version closes the review of an older one. The review's CI runs the full
+gate and `Release / Rehearsal`, which stages every download and dry-runs
+crates.io and PyPI without credentials. Merging the review is the release: once
+`dev`'s validation of the merge is green, `Release / Tag` creates the stable
+tag, publishes crates, and fast-forwards `main` to that commit. The tag
+workflow publishes and verifies the native packages and the wheels. git-cliff
+(`tools/config/cliff.toml`) plans the version; release notes come from
+Conventional Commits at tag time. Downloads include the firmware ZIP, host binaries, wheels,
 and `SHA256SUMS`; the Linux label on the firmware download names its build host,
 while its contents target RP2040.
 Native CLI download names contain the actual Rust target triple.
 
-Use one pull request into `dev` and squash immediately when provider protections permit it. Ordinary dev pushes run quick checks and Product Build only; reviews run tests and packaging. Stable preparation commits run the full release gate on the exact commit required by `main` protection. Never bypass existing protections. Nightly publication waits for build and package while suites run independently; a started publisher is never cancelled.
+Use one pull request into `dev` and squash immediately when provider protections permit it. Ordinary dev pushes run quick checks and Product Build only; reviews run tests and packaging. Release reviews run the full release gate and rehearsal on the exact tree that is tagged. Never bypass existing protections. Nightly publication waits for build and package while suites run independently; a started publisher is never cancelled.
 
 ## Reporting Issues
 
