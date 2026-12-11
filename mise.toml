@@ -126,8 +126,8 @@ run = "cargo fmt --all{% if usage.check %} --check{% endif %}"
 hide = true
 description = "Format TOML"
 usage = 'flag "--check"'
-run = "git ls-files -z -- '*.toml' | xargs -0 taplo fmt --option column_width=140{% if usage.check %} --check{% endif %}"
-run_windows = "powershell -NoProfile -Command \"$files = @(git ls-files -- '*.toml'); if ($files.Count -gt 0) { & taplo fmt --option column_width=140{% if usage.check %} --check{% endif %} -- @files; exit $LASTEXITCODE }\""
+run = "git ls-files -z -- '*.toml' | xargs -0 taplo fmt --config tools/config/taplo.toml --option column_width=140{% if usage.check %} --check{% endif %}"
+run_windows = "powershell -NoProfile -Command \"$files = @(git ls-files -- '*.toml'); if ($files.Count -gt 0) { & taplo fmt --config tools/config/taplo.toml --option column_width=140{% if usage.check %} --check{% endif %} -- @files; exit $LASTEXITCODE }\""
 
 [tasks."lint:python"]
 hide = true
