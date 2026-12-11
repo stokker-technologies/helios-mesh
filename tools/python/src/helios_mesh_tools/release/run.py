@@ -64,9 +64,17 @@ VERBS = [
     "assets",
 ]
 
+# release.run's Exit Status When Nothing Warrants A Release, So Refreshing The Standing Review Skips Instead Of Failing.
+NOTHING_TO_RELEASE = 3
+
 # === Types === #
 
 # === Classes === #
+
+
+class NothingToRelease(policy.ToolError):
+    """No Conventional Commit Since The Last Release Tag Warrants A New Version."""
+
 
 # === Public Functions === #
 
@@ -188,13 +196,13 @@ def planned_version(directory: Path, current: str) -> str:
     """The Current Version Before Its First Tag, Else git-cliff's Configured Automatic Version."""
     if not policy.execute(directory, ["git", "tag", "--list", "v" + current], capture=True).strip():
         return current
-    # Breaking changes bump the minor and everything else the patch while the version is 0.x, as the cliff.toml [bump] declares.
-    command = ["git-cliff", "--bumped-version"]
+    # Every planned release bumps the patch, as tools/config/cliff.toml [bump] declares.
+    command = ["git-cliff", "--config", "tools/config/cliff.toml", "--bumped-version"]
     planned = policy.execute(directory, command, capture=True).strip().removeprefix("v")
     if planned == current:
         since = policy.execute(directory, ["git", "log", "--format=%h %s", f"v{current}..HEAD"], capture=True).strip()
         listing = "\n".join("  " + line for line in since.splitlines()) or "  (no commits)"
-        raise policy.ToolError(f"v{current} is released and no Conventional Commit since warrants a new version; commits since:\n{listing}")
+        raise NothingToRelease(f"v{current} is released and no Conventional Commit since warrants a new version; commits since:\n{listing}")
     return planned
 
 
@@ -225,11 +233,14 @@ def prepare(directory: Path, settings: dict) -> None:
         policy.execute(directory, policy.command(command, "release.lock_commands"))
     if policy.policy(directory, "screenshots").get("scenes"):
         capture(directory)
-    print(f"Prepared v{planned}; review the changes, or let Release / Prepare open the release review")
+    print(f"Prepared v{planned}; review the changes, or let Release / Prepare refresh the standing release review")
 
 
 def review(directory: Path, settings: dict) -> None:
-    """Commit The Prepared Tree To release/v<version> And Open Its Review Into dev With The Release Token."""
+    """Commit The Prepared Tree To release/v<version> And Open Or Refresh Its Review Into dev With The Release Token.
+
+    The Review Stays Open Until A Maintainer Merges It; That Merge Is The Release.
+    """
     token = os.environ.get("RELEASE_TOKEN", "")
     if not continuous_integration() or not token:
         raise policy.ToolError("the release review opens from Release / Prepare with the RELEASE_TOKEN secret")
@@ -238,15 +249,24 @@ def review(directory: Path, settings: dict) -> None:
     branch = registry.RELEASE_BRANCH + tag
     if settings["provider"] == "github":
         os.environ["GH_TOKEN"] = token
-    endpoint = "git/ref/heads/" if settings["provider"] == "github" else "repository/branches/"
-    if registry.document(settings, endpoint + _quote(branch)):
-        raise policy.ToolError(f"{branch} already exists; merge or close its review before preparing again")
     title = f"chore(release): prepare {tag}"
+    current = None
+    for open_review in registry.open_releases(settings):
+        if registry.review_branch(settings, open_review) == branch:
+            current = open_review
+            continue
+        # A Newer Version Supersedes The Standing Review Of An Older One.
+        registry.close_review(settings, open_review)
+        registry.delete_branch(settings, registry.review_branch(settings, open_review))
     policy.execute(directory, ["git", "add", "--all"])
     _commit_review(directory, settings, branch, title)
     body = policy.inside(directory, "target/release-notes.md")
     body.parent.mkdir(parents=True, exist_ok=True)
     body.write_text(notes(directory, tag, tagged=False), encoding="utf-8")
+    if current is not None:
+        registry.update_review(settings, current, title, body.read_text(encoding="utf-8"))
+        print(f"{branch}: refreshed the standing release review")
+        return
     if settings["provider"] == "github":
         command = ["gh", "pr", "create", "--base", "dev", "--head", branch, "--title", title, "--body-file", str(body)]
         environment = {**os.environ, "GH_TOKEN": token}
@@ -279,7 +299,6 @@ def review(directory: Path, settings: dict) -> None:
         check=False,
     ).returncode:
         raise policy.ToolError(f"opening the release review failed; {branch} is pushed and can be reviewed by hand")
-    registry.arm_auto_merge(settings, branch, title)
 
 
 def stage_packages(directory: Path, settings: dict, *, profile: str, targets: list[str], release_notes: str | None = None) -> None:
@@ -461,7 +480,7 @@ def tag(directory: Path, settings: dict) -> None:
     print(f"{name}: tagged at {sha}; main fast-forwarded")
     branch = registry.RELEASE_BRANCH + name
     if registry.delete_branch(settings, branch):
-        print(f"{branch}: deleted after its squash")
+        print(f"{branch}: deleted after its merge")
 
 
 def rehearse(directory: Path, settings: dict, *, target: str | None = None, profile: str = "release", channel: str = "stable") -> None:
@@ -516,9 +535,20 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--target", help="Rehearse native, one declared release target, or all targets; hosted runs require all.")
     parser.add_argument("--profile", choices=("dev", "release"), help="Local rehearsal package profile; defaults to release.")
     parser.add_argument("--channel", choices=("stable", "nightly"), default="stable", help="Rehearsal release channel.")
+    parser.add_argument("--review", action="store_true", help="After preparing, open or refresh the standing release review.")
     options = parser.parse_args(arguments)
+    if options.review and options.verb != "prepare":
+        parser.error("--review requires prepare")
     try:
         run(policy.root(), options.verb, target=options.target, profile=options.profile, channel=options.channel)
+        if options.review:
+            run(policy.root(), "review")
+    except NothingToRelease as error:
+        print(f"release: {error}", file=sys.stderr)
+        if options.review:
+            print("Nothing warrants a release since the last tag; the release review is left as it is", flush=True)
+            return 0
+        return NOTHING_TO_RELEASE
     except (policy.ToolError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"release: {error}", file=sys.stderr)
         return 1
@@ -567,16 +597,19 @@ def _checksums(path: Path, inventory: dict) -> None:
 def _tag_event(directory: Path, settings: dict, sha: str) -> None:
     if settings["provider"] == "github":
         workflow = f"{settings['repository']}/.github/workflows/{RELEASE_WORKFLOW}@refs/heads/dev"
+        event_sha = os.environ.get("GITHUB_SHA", "")
         if (
-            os.environ.get("GITHUB_EVENT_NAME") not in {"push", "workflow_dispatch"}
+            os.environ.get("GITHUB_EVENT_NAME") not in {"workflow_run", "workflow_dispatch"}
             or os.environ.get("GITHUB_REF") != "refs/heads/dev"
-            or os.environ.get("GITHUB_SHA") != sha
+            or not event_sha
             or os.environ.get("GITHUB_WORKFLOW_REF") != workflow
         ):
-            raise policy.ToolError("run Release / Tag on the exact merged dev revision in release.yml")
-        subject = policy.execute(directory, ["git", "log", "-1", "--format=%s"], capture=True).strip()
-        if subject != f"chore(release): prepare {release_tag(directory)}":
-            raise policy.ToolError("tagging requires the merged release preparation commit")
+            raise policy.ToolError("run Release / Tag from a dev validation completion or dispatch in release.yml")
+        # dev May Have Moved Past The Merged Release Review; The Tagged Revision Must Still Be On dev.
+        if sha != event_sha:
+            policy.execute(directory, ["git", "merge-base", "--is-ancestor", sha, event_sha])
+        if os.environ.get("RELEASE_TARGET_SHA", sha) != sha:
+            raise policy.ToolError("the checkout differs from the release mode's target revision")
         return None
     if settings["provider"] == "gitlab":
         source = os.environ.get("PIPELINE_SOURCE", os.environ.get("CI_PIPELINE_SOURCE"))
@@ -604,7 +637,12 @@ def _commit_review(directory: Path, settings: dict, branch: str, title: str) -> 
         additions.append({"path": name, "contents": content})
         actions.append({"action": "create" if status == "A" else "update", "file_path": name, "content": content, "encoding": "base64"})
     if settings["provider"] == "github":
-        registry.document(settings, "git/refs", "POST", {"ref": "refs/heads/" + branch, "sha": head})
+        name = urllib.parse.quote(branch, safe="/")
+        if registry.document(settings, "git/ref/heads/" + name) is None:
+            registry.document(settings, "git/refs", "POST", {"ref": "refs/heads/" + branch, "sha": head})
+        else:
+            # Refreshing The Standing Review Restarts Its Branch From dev.
+            registry.document(settings, "git/refs/heads/" + name, "PATCH", {"sha": head, "force": True})
         payload = {
             "query": "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid signature { isValid } } } }",
             "variables": {
@@ -625,7 +663,7 @@ def _commit_review(directory: Path, settings: dict, branch: str, title: str) -> 
         commit = response.get("data", {}).get("createCommitOnBranch", {}).get("commit", {})
         verified = (commit.get("signature") or {}).get("isValid")
     else:
-        # start_sha creates the new branch and its commit together; never force an existing branch.
+        # start_sha creates the branch and its commit together; force restarts the standing review's branch from dev.
         commit = registry.document(
             settings,
             "repository/commits",
@@ -636,6 +674,7 @@ def _commit_review(directory: Path, settings: dict, branch: str, title: str) -> 
                 "commit_message": title,
                 "actions": actions,
                 "allow_empty": True,
+                "force": True,
             },
         )
         signature = registry.document(settings, "repository/commits/" + _quote(commit["id"]) + "/signature")

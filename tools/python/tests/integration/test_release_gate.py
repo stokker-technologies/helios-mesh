@@ -11,6 +11,7 @@
 # === Imports === #
 
 # Standard Library Imports
+import contextlib
 import copy
 import json
 import os
@@ -25,6 +26,7 @@ from unittest.mock import patch
 
 # Local Imports
 from helios_mesh_tools.ci import green
+from helios_mesh_tools.ci import review as evidence
 from helios_mesh_tools import policy
 from helios_mesh_tools.build import paths
 from helios_mesh_tools.release import registry
@@ -231,6 +233,202 @@ class ReleaseTagTests(unittest.TestCase):
         self.create_tag.assert_not_called()
         self.publish.assert_not_called()
         self.delete_branch.assert_not_called()
+
+
+class ReleaseModeTests(unittest.TestCase):
+    """Release / Mode Tags A Merged Release Review, Refreshes The Standing One, Or Skips."""
+
+    def setUp(self) -> None:
+        self.sha = "b" * 40
+        self.target = "c" * 40
+        self.head = "d" * 40
+        self.tagged = False
+        self.ancestor = True
+        self.reviews: list[dict] = []
+        self.runs: list[dict] = []
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "tools").mkdir()
+        self.project = '[version]\nvalue = "0.1.7"\n'
+        (root / "tools/project.toml").write_text(self.project, encoding="utf-8")
+        self.enterContext(contextlib.chdir(root))
+        self.event = root / "event.json"
+        self.enterContext(patch.object(evidence, "command", side_effect=self.command))
+        self.enterContext(patch.object(evidence, "pages", side_effect=self.pages))
+
+    def command(self, *args: str) -> str:
+        if args[:2] == ("git", "rev-parse"):
+            return self.sha
+        if args[:2] == ("git", "ls-remote"):
+            return f"{self.target}\trefs/tags/v0.1.7" if self.tagged else ""
+        if args[:2] == ("git", "merge-base"):
+            if not self.ancestor:
+                raise subprocess.CalledProcessError(1, args)
+            return ""
+        if args[:2] == ("git", "show"):
+            return self.project
+        raise AssertionError(args)
+
+    def pages(self, endpoint: str, key: str | None = None) -> list:
+        return self.reviews if endpoint.startswith("pulls?") else self.runs
+
+    def mode(self, event: str, completion: dict | None = None) -> dict[str, str]:
+        self.event.write_text(json.dumps({"workflow_run": completion or {}}), encoding="utf-8")
+        environment = {
+            "GITHUB_SHA": self.sha,
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_EVENT_PATH": str(self.event),
+            "GITHUB_REPOSITORY": "stokker-technologies/helios-mesh",
+        }
+        with patch.dict(os.environ, environment, clear=True):
+            return evidence.release_mode()
+
+    def merged(self) -> None:
+        repository = {"full_name": "stokker-technologies/helios-mesh", "id": 7}
+        self.reviews = [
+            {
+                "number": 80,
+                "merged_at": "2026-12-11T18:00:00Z",
+                "merge_commit_sha": self.target,
+                "base": {"ref": "dev", "repo": repository},
+                "head": {"ref": "release/v0.1.7", "sha": self.head, "repo": repository},
+            }
+        ]
+
+    def validation(self, **changes: object) -> dict:
+        run = {
+            "id": 5,
+            "event": "pull_request",
+            "head_sha": self.head,
+            "display_title": "CI / Validation",
+            "status": "completed",
+            "conclusion": "success",
+            "pull_requests": [{"number": 80}],
+        }
+        run.update(changes)
+        return run
+
+    def green_dev(self) -> dict:
+        return {"event": "push", "head_sha": self.sha, "display_title": "CI / Validation", "conclusion": "success"}
+
+    def test_green_dev_validation_refreshes_the_standing_review(self) -> None:
+        self.assertEqual(self.mode("workflow_run", self.green_dev()), {"mode": "prepare", "sha": ""})
+        self.assertEqual(self.mode("workflow_dispatch"), {"mode": "prepare", "sha": ""})
+        for completion in ({**self.green_dev(), "conclusion": "failure"}, {**self.green_dev(), "event": "pull_request"}):
+            with self.subTest(completion=completion):
+                self.assertEqual(self.mode("workflow_run", completion), {"mode": "skip", "sha": ""})
+
+    def test_merged_review_validated_before_the_merge_is_tagged(self) -> None:
+        self.merged()
+        self.runs = [self.validation(id=4, display_title="CI / Closed Review"), self.validation()]
+        self.assertEqual(self.mode("workflow_run", self.green_dev()), {"mode": "tag", "sha": self.target})
+        self.assertEqual(self.mode("workflow_run", self.validation()), {"mode": "tag", "sha": self.target})
+
+    def test_closed_review_completion_never_tags(self) -> None:
+        self.merged()
+        self.assertEqual(self.mode("workflow_run", self.validation(display_title="CI / Closed Review")), {"mode": "skip", "sha": ""})
+
+    def test_running_review_validation_waits(self) -> None:
+        self.merged()
+        self.runs = [self.validation(status="in_progress", conclusion=None)]
+        self.assertEqual(self.mode("workflow_run", self.green_dev()), {"mode": "skip", "sha": ""})
+
+    def test_tagged_or_unrelated_versions_prepare_again(self) -> None:
+        self.merged()
+        self.runs = [self.validation()]
+        self.tagged = True
+        self.assertEqual(self.mode("workflow_run", self.green_dev()), {"mode": "prepare", "sha": ""})
+        self.tagged = False
+        self.ancestor = False
+        self.assertEqual(self.mode("workflow_run", self.green_dev()), {"mode": "prepare", "sha": ""})
+
+
+class ReleaseReviewTests(unittest.TestCase):
+    """Prepare Opens Or Refreshes One Standing Release Review And Never Merges It."""
+
+    def setUp(self) -> None:
+        self.settings = {"provider": "github", "repository": "stokker-technologies/helios-mesh"}
+        self.enterContext(patch.dict(os.environ, {"RELEASE_TOKEN": "token", "CI": "true"}, clear=True))
+        self.enterContext(patch.object(release_run, "release_tag", return_value="v0.1.7"))
+        self.enterContext(patch.object(release_run.version, "run"))
+        self.enterContext(patch.object(release_run.policy, "execute"))
+        self.enterContext(patch.object(release_run, "notes", return_value="notes\n"))
+        self.commit = self.enterContext(patch.object(release_run, "_commit_review"))
+        self.close = self.enterContext(patch.object(registry, "close_review"))
+        self.delete = self.enterContext(patch.object(registry, "delete_branch"))
+        self.update = self.enterContext(patch.object(registry, "update_review"))
+        self.create = self.enterContext(patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)))
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def review(self, number: int, version: str) -> dict:
+        return {"number": number, "head": {"ref": f"release/{version}"}}
+
+    def test_refreshes_the_standing_review_in_place(self) -> None:
+        current = self.review(81, "v0.1.7")
+        with patch.object(registry, "open_releases", return_value=[current]):
+            release_run.review(self.directory, self.settings)
+        self.commit.assert_called_once_with(self.directory, self.settings, "release/v0.1.7", "chore(release): prepare v0.1.7")
+        self.update.assert_called_once_with(self.settings, current, "chore(release): prepare v0.1.7", "notes\n")
+        self.create.assert_not_called()
+        self.close.assert_not_called()
+
+    def test_newer_version_supersedes_an_older_review(self) -> None:
+        older = self.review(80, "v0.1.6")
+        with patch.object(registry, "open_releases", return_value=[older]):
+            release_run.review(self.directory, self.settings)
+        self.close.assert_called_once_with(self.settings, older)
+        self.delete.assert_called_once_with(self.settings, "release/v0.1.6")
+        self.update.assert_not_called()
+        command = self.create.call_args.args[0]
+        self.assertEqual(command[:3], ["gh", "pr", "create"])
+
+    def test_nothing_to_release_leaves_the_review_when_refreshing(self) -> None:
+        nothing = release_run.NothingToRelease("v0.1.6 is released and no Conventional Commit since warrants a new version")
+        with patch.object(release_run, "run", side_effect=nothing) as operation, patch.object(policy, "root", return_value=self.directory):
+            self.assertEqual(release_run.main(["prepare", "--review"]), 0)
+            operation.assert_called_once()
+            operation.side_effect = nothing
+            self.assertEqual(release_run.main(["prepare"]), release_run.NOTHING_TO_RELEASE)
+
+
+class TagEventTests(unittest.TestCase):
+    """Release / Tag Runs Only From A dev Validation Completion Or Dispatch In release.yml."""
+
+    def setUp(self) -> None:
+        self.settings = {"provider": "github", "repository": "stokker-technologies/helios-mesh"}
+        self.sha = "e" * 40
+        self.execute = self.enterContext(patch.object(release_run.policy, "execute"))
+
+    def check(self, **environment: str) -> None:
+        values = {
+            "GITHUB_EVENT_NAME": "workflow_run",
+            "GITHUB_REF": "refs/heads/dev",
+            "GITHUB_SHA": self.sha,
+            "GITHUB_WORKFLOW_REF": "stokker-technologies/helios-mesh/.github/workflows/release.yml@refs/heads/dev",
+            "RELEASE_TARGET_SHA": self.sha,
+            **environment,
+        }
+        with patch.dict(os.environ, values, clear=True):
+            release_run._tag_event(ROOT, self.settings, self.sha)
+
+    def test_accepts_completion_and_dispatch(self) -> None:
+        self.check()
+        self.check(GITHUB_EVENT_NAME="workflow_dispatch")
+        self.execute.assert_not_called()
+
+    def test_later_dev_revision_requires_ancestry(self) -> None:
+        later = "f" * 40
+        self.check(GITHUB_SHA=later)
+        self.execute.assert_called_once_with(ROOT, ["git", "merge-base", "--is-ancestor", self.sha, later])
+
+    def test_refuses_other_events_and_targets(self) -> None:
+        for environment in (
+            {"GITHUB_EVENT_NAME": "push"},
+            {"GITHUB_REF": "refs/heads/main"},
+            {"GITHUB_WORKFLOW_REF": "stokker-technologies/helios-mesh/.github/workflows/ci.yml@refs/heads/dev"},
+            {"RELEASE_TARGET_SHA": "0" * 40},
+        ):
+            with self.subTest(environment=environment), self.assertRaises(policy.ToolError):
+                self.check(**environment)
 
 
 # === Public Functions === #

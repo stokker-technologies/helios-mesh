@@ -36,6 +36,7 @@ PLAN = {
         "generated": ["build_product"],
         "package": ["build_product"],
         "test": ["build_product", "build_tests"],
+        "rehearsal": ["package"],
     },
     # A Changed Path Matching No Rule Selects the Full Graph.
     "rules": [{"include": [r"docs/.*", r".*\.md"], "exclude": [], "jobs": ["check"]}],
@@ -103,13 +104,36 @@ def close(graph: dict, selected: set[str]) -> set[str]:
     return selected
 
 
-def scope(selected: set[str], value: str = "") -> set[str]:
-    """Keep Only Quick Checks and Product Compilation on Dev Pushes."""
+def scope(selected: set[str], value: str = "", graph: set[str] | None = None) -> set[str]:
+    """Keep Only Quick Checks and Product Compilation on Dev Pushes; Only a Release Review Rehearses Publication."""
+    if value == "release":
+        # A Release Review Proves the Complete Graph and Rehearses Publication, So Its Merge Is All That Remains.
+        return set(graph) if graph is not None else _jobs(PLAN)
+    selected = selected - {"rehearsal"}
     if value == "build":
         return selected & {"check", "build_product"}
+    if value in ("draft", "closed"):
+        # Draft and Closed Reviews Run No Jobs; Only the Ready Review's Validation Counts as Evidence.
+        return set()
     if value:
         raise ValueError(f"unknown impact scope: {value}")
     return selected
+
+
+def event_scope() -> str:
+    """The Scope the Provider Event Implies: Closed, Draft or Release Reviews, Else IMPACT_SCOPE."""
+    explicit = os.environ.get("IMPACT_SCOPE", "")
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or not (path := os.environ.get("GITHUB_EVENT_PATH")):
+        return explicit
+    event = json.loads(Path(path).read_text(encoding="utf-8"))
+    if event.get("action") == "closed":
+        return "closed"
+    review = event.get("pull_request", {})
+    if review.get("draft"):
+        return "draft"
+    if review.get("head", {}).get("ref", "").startswith("release/v"):
+        return "release"
+    return explicit
 
 
 def selection(root: Path, plan: dict = PLAN, target: str = "origin/dev") -> set[str]:
@@ -121,7 +145,7 @@ def main(plan: dict = PLAN) -> None:
     """The Provider Supplies the Target; Missing Context Selects Full Proof."""
     target = os.environ.get("IMPACT_TARGET")
     paths = changed_paths(target) if target else None
-    selected = scope(select(plan, paths), os.environ.get("IMPACT_SCOPE", ""))
+    selected = scope(select(plan, paths), event_scope(), _jobs(plan))
     result = json.dumps(sorted(selected), separators=(",", ":"))
     if output := os.environ.get("GITHUB_OUTPUT"):
         with Path(output).open("a", encoding="utf-8") as stream:
@@ -130,6 +154,10 @@ def main(plan: dict = PLAN) -> None:
 
 
 # === Private Functions === #
+
+
+def _jobs(plan: dict) -> set[str]:
+    return set(plan["dependencies"])
 
 
 def _matches(patterns: list[str], path: str) -> bool:
