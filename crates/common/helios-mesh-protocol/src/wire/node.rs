@@ -40,9 +40,10 @@ pub const AUX_GPIO_COUNT: usize = 4;
 const AUX_GPIO_MAX_ID: u8 = 4;
 pub const MAX_AUX_GPIO_PULSE_MS: u32 = 60_000;
 
-/* === Macros === */
+/// The Helios node runtime's own version, reported beside each node's firmware version.
+pub const RUNTIME_VERSION: FirmwareVersion = FirmwareVersion::parse(env!("CARGO_PKG_VERSION"));
 
-include!(concat!(env!("OUT_DIR"), "/firmware-version.rs"));
+/* === Macros === */
 
 wrap_requests!(
     Node: Describe,
@@ -112,6 +113,7 @@ pub struct NodeInfo {
 
     pub id: NodeId,
 
+    /// The node firmware's own version, its `Node::VERSION`; the node's descriptor adds the Helios runtime version.
     pub firmware: FirmwareVersion,
 }
 
@@ -473,6 +475,44 @@ impl InvocationSnapshot {
     #[must_use]
     pub const fn is_settled(&self) -> bool {
         !matches!(self.state, InvocationState::Active)
+    }
+}
+
+impl FirmwareVersion {
+    #[must_use]
+    pub const fn new(major: u8, minor: u8, patch: u8) -> Self {
+        Self { major, minor, patch }
+    }
+
+    /// Parses `major.minor.patch`, ignoring any pre-release or build suffix, so a node can declare
+    /// `FirmwareVersion::parse(env!("CARGO_PKG_VERSION"))`; a malformed version fails the build where it is a constant.
+    #[must_use]
+    pub const fn parse(version: &str) -> Self {
+        let bytes = version.as_bytes();
+        let mut parts = [0u16; 3];
+        let mut part = 0;
+        let mut digits = 0;
+        let mut index = 0;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            if byte == b'-' || byte == b'+' {
+                break;
+            }
+            if byte == b'.' {
+                assert!(digits > 0 && part < 2, "a firmware version is major.minor.patch");
+                part += 1;
+                digits = 0;
+            } else {
+                assert!(byte.is_ascii_digit(), "a firmware version is major.minor.patch");
+                parts[part] = parts[part] * 10 + (byte - b'0') as u16;
+                assert!(parts[part] <= 255, "firmware version components fit in one byte");
+                digits += 1;
+            }
+            index += 1;
+        }
+        assert!(digits > 0 && part == 2, "a firmware version is major.minor.patch");
+        #[allow(clippy::cast_possible_truncation)]
+        Self::new(parts[0] as u8, parts[1] as u8, parts[2] as u8)
     }
 }
 

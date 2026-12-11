@@ -68,7 +68,7 @@ use helios_mesh_protocol::{
     descriptor::{DESCRIPTOR_CHUNK, Descriptor, MESH_DESCRIPTOR_CHUNK},
     diagnostics::JournalEvent,
     error::Error,
-    node::{self as wire_node, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary, RequestId, SessionId},
+    node::{self as wire_node, NodeDescription, NodeId, NodeInfo, NodeStatus, NodeSummary, RUNTIME_VERSION, RequestId, SessionId},
     nodes,
     peripheral::{MAX_PERIPHERALS, PeripheralStatus},
     wire::{
@@ -602,6 +602,8 @@ where
                 let peripherals = self.shared.boot.definitions();
                 let descriptor = Descriptor {
                     node: R::METADATA,
+                    version: R::VERSION,
+                    runtime: RUNTIME_VERSION,
                     lanes: R::LANES,
                     peripherals: &peripherals,
                     catalog: R::CATALOG,
@@ -838,7 +840,7 @@ pub(crate) fn node_info<R: Node>(node: NodeId) -> NodeInfo {
     NodeInfo {
         identifier: nodes::node_identifier(R::METADATA.identifier).unwrap_or_default(),
         id: node,
-        firmware: FIRMWARE_VERSION,
+        firmware: R::VERSION,
     }
 }
 
@@ -1004,6 +1006,8 @@ mod tests {
         type Events = ();
 
         const METADATA: Metadata = Metadata::new(nodes::ROTATOR, "Rotator");
+
+        const VERSION: helios_mesh_protocol::node::FirmwareVersion = helios_mesh_protocol::node::FirmwareVersion::new(1, 0, 0);
     }
 
     impl<O: Operation> Handle<O> for MotionRole {
@@ -1079,6 +1083,8 @@ mod tests {
         type Events = ();
 
         const METADATA: Metadata = Metadata::new("test.lease", "Lease");
+
+        const VERSION: helios_mesh_protocol::node::FirmwareVersion = helios_mesh_protocol::node::FirmwareVersion::new(1, 0, 0);
 
         fn initialize(&self, _holder: wire_node::LeaseHolder) -> impl core::future::Future<Output = Result<(), Error>> {
             self.initialized.set(self.initialized.get() + 1);
@@ -1261,6 +1267,8 @@ mod tests {
             let peripherals = shared.boot.definitions();
             let expected = Descriptor {
                 node: LeaseNode::METADATA,
+                version: LeaseNode::VERSION,
+                runtime: RUNTIME_VERSION,
                 lanes: LeaseNode::LANES,
                 peripherals: &peripherals,
                 catalog: LeaseNode::CATALOG,
@@ -1354,6 +1362,8 @@ mod tests {
             type Events = ();
 
             const METADATA: Metadata = Metadata::new(nodes::SIDECAR, "Sidecar");
+
+            const VERSION: helios_mesh_protocol::node::FirmwareVersion = helios_mesh_protocol::node::FirmwareVersion::new(1, 0, 0);
         }
 
         let mut peripherals = heapless::Vec::new();
@@ -1393,6 +1403,8 @@ mod tests {
         type Events = ();
 
         const METADATA: Metadata = Metadata::new(nodes::SIDECAR, "Sidecar");
+
+        const VERSION: helios_mesh_protocol::node::FirmwareVersion = helios_mesh_protocol::node::FirmwareVersion::new(1, 0, 0);
     }
 
     struct WedgeFlash;
@@ -1441,6 +1453,8 @@ mod tests {
         type Events = ();
 
         const METADATA: Metadata = WedgeRole::METADATA;
+
+        const VERSION: helios_mesh_protocol::node::FirmwareVersion = helios_mesh_protocol::node::FirmwareVersion::new(1, 0, 0);
     }
 
     impl Handle<gpio::Configure> for ReplayNode {
@@ -1660,6 +1674,8 @@ mod tests {
         type Events = ();
 
         const METADATA: Metadata = WedgeRole::METADATA;
+
+        const VERSION: helios_mesh_protocol::node::FirmwareVersion = helios_mesh_protocol::node::FirmwareVersion::new(1, 0, 0);
 
         fn before_request(&self, request: &mut wire::Request) -> Result<(), Error> {
             if matches!(request, wire::Request::Node(wire_node::Request::Poll(_))) {

@@ -124,7 +124,7 @@ mod tests {
     use crate::{
         error::Error,
         gateway::{self, NODE_PAGE_SIZE, NodePage},
-        node::{FIRMWARE_VERSION, NodeId, NodeInfo, NodeSummary},
+        node::{NodeId, NodeInfo, NodeSummary, RUNTIME_VERSION},
         wire::{PROTOCOL_VERSION, Request, Response},
     };
 
@@ -136,7 +136,7 @@ mod tests {
                 // The protocol's maximum legal 24-byte name, not a short
                 // illustrative one -- the realistic worst case must cover
                 // what a node is actually allowed to advertise.
-                firmware: FIRMWARE_VERSION,
+                firmware: RUNTIME_VERSION,
             },
             // Postcard varint-encodes `u16`, so its worst case -- not a
             // small illustrative value -- is the honest byte count for this

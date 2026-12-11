@@ -38,7 +38,12 @@ as associated constants; the node serves it by implementing `Handle<O>`. No
 macros are involved. The Gateway is an opaque router, and the host library is
 the client.
 
-`NodeInfo` contains `id`, `identifier`, and `firmware`. `identifier` is the
+`NodeInfo` contains `id`, `identifier`, and `firmware`. `firmware` is the
+node build's own version, its required `Node::VERSION` (usually
+`FirmwareVersion::parse(env!("CARGO_PKG_VERSION"))` in the crate that defines
+the node), so a downstream firmware reports its own release. The node's
+descriptor carries the same `version` and the Helios `runtime` it was built
+with (`RUNTIME_VERSION`). `identifier` is the
 node's `METADATA.identifier`, a dotted label of at most 24 bytes such as
 `helios.gateway`, `helios.rotator`, or `helios.sidecar`
 (`helios_mesh::kinds`). It names a firmware build for people and selection;
@@ -147,7 +152,7 @@ invocation's snapshot as cancellation left it: terminal, or still `Active`
 while its cleanup runs, matching Harmos's cancel.
 
 `node.descriptor { offset, length }` serves the node's descriptor: its
-metadata, lanes and declared peripherals, then every operation with its
+metadata, firmware `version` and Helios `runtime` versions, lanes and declared peripherals, then every operation with its
 metadata, rules and postcard request and response schemas, then every event
 with its schema. The node serializes it on demand and answers one window
 (`DescriptorChunk`: fingerprint, total length, offset, bytes) of at most 192
@@ -156,7 +161,7 @@ packet; `length: 0` asks for the link's full window. The fingerprint is the
 FNV-1a hash of the whole encoding, so hosts fetch a descriptor once per
 firmware build and only on demand.
 
-Wire version 21 keeps the frame header (version, request ID, destination) and
+Wire version 22 keeps the frame header (version, request ID, destination) and
 these rules:
 
 - A new runtime operation is a new table row with an unused identifier. Older

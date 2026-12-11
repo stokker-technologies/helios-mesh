@@ -30,7 +30,7 @@ use tokio::{
 use crate::NodeHandle;
 use helios_mesh_protocol::{
     codec::{MAX_FRAME_SIZE, decode_request, encode_response},
-    node::{FIRMWARE_VERSION, NodeId, NodeInfo, NodeStatus, RequestId},
+    node::{NodeId, NodeInfo, NodeStatus, RUNTIME_VERSION, RequestId},
     wire::{PROTOCOL_VERSION, Request, RequestEnvelope, Response, ResponseEnvelope},
 };
 
@@ -69,6 +69,8 @@ pub fn descriptor(
 ) -> Response {
     let descriptor = helios_mesh_protocol::descriptor::Descriptor {
         node: crate::Metadata::new(identifier, "Test node"),
+        version: RUNTIME_VERSION,
+        runtime: RUNTIME_VERSION,
         lanes: &[],
         peripherals: &[],
         catalog: crate::Catalog { operations, events: &[] },
@@ -194,7 +196,7 @@ pub fn info(node: NodeId) -> NodeInfo {
     NodeInfo {
         identifier: crate::kinds::node_identifier(crate::kinds::SIDECAR).expect("valid kind"),
         id: node,
-        firmware: FIRMWARE_VERSION,
+        firmware: RUNTIME_VERSION,
     }
 }
 

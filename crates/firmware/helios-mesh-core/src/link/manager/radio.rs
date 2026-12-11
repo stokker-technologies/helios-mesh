@@ -810,7 +810,7 @@ fn advance(request_id: &mut RequestId) {
 
 #[cfg(test)]
 mod tests {
-    use helios_mesh_protocol::node::{FIRMWARE_VERSION, InvocationId, InvocationSnapshot, LaneId};
+    use helios_mesh_protocol::node::{InvocationId, InvocationSnapshot, LaneId, RUNTIME_VERSION};
 
     use super::*;
     use crate::link::manager::MAX_TRACKED_INVOCATIONS;
@@ -832,7 +832,7 @@ mod tests {
             info: NodeInfo {
                 identifier: helios_mesh_protocol::nodes::node_identifier(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
                 id: NodeId(id),
-                firmware: FIRMWARE_VERSION,
+                firmware: RUNTIME_VERSION,
             },
 
             peripherals: heapless::Vec::new(),
@@ -888,7 +888,7 @@ mod tests {
             info: NodeInfo {
                 identifier: helios_mesh_protocol::nodes::node_identifier(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
                 id: source,
-                firmware: FIRMWARE_VERSION,
+                firmware: RUNTIME_VERSION,
             },
 
             peripherals: heapless::Vec::new(),
@@ -1139,13 +1139,13 @@ mod responder_tests {
     fn envelope_with_event(timing: helios_mesh_protocol::motion::Timing) -> Envelope {
         use helios_mesh_protocol::contract::{NodeEvent, OPERATION_BASE};
         use helios_mesh_protocol::motion::{Event as MotionEvent, Target};
-        use helios_mesh_protocol::node::{AuxGpioMode, EventId, FIRMWARE_VERSION, InvocationId, LaneId, NodeInfo, NodeStatus, RequestId};
+        use helios_mesh_protocol::node::{AuxGpioMode, EventId, InvocationId, LaneId, NodeInfo, NodeStatus, RUNTIME_VERSION, RequestId};
         use helios_mesh_protocol::wire::{Event, EventPayload, Response};
         let status = NodeStatus {
             info: NodeInfo {
                 identifier: helios_mesh_protocol::nodes::node_identifier(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
                 id: NodeId(566_114),
-                firmware: FIRMWARE_VERSION,
+                firmware: RUNTIME_VERSION,
             },
             auxiliary_gpio: [AuxGpioMode::HighImpedance; 4],
             auxiliary_gpio_access: [helios_mesh_protocol::node::AuxGpioAccess::NotAllocated; 4],

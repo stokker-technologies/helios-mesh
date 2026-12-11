@@ -191,8 +191,9 @@ universally safe. A protected interposer with default-disabled isolation and
 appropriate fault containment is a separate hardware requirement.
 
 The protocol version changes when the GPIO status/error encoding changes;
-all participating boards and the host must use matching firmware. The Cargo
-and reported firmware version remain `0.1.0` during development.
+all participating boards and the host must use matching firmware. Each node
+reports its own `Node::VERSION` as its firmware version, and its descriptor
+adds the Helios runtime version it was built with.
 
 ## Motor Setup
 

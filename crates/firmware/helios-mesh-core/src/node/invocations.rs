@@ -555,6 +555,8 @@ mod tests {
 
         const METADATA: Metadata = Metadata::new("test.lanes", "Lanes");
 
+        const VERSION: helios_mesh_protocol::node::FirmwareVersion = helios_mesh_protocol::node::FirmwareVersion::new(1, 0, 0);
+
         const LANES: &'static [Lane] = &[Lane::new("test.lanes.a", "A"), Lane::new("test.lanes.b", "B")];
     }
 

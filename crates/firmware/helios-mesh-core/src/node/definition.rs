@@ -26,7 +26,7 @@ use crate::ui::RoundTripStats;
 use helios_mesh_protocol::{
     contract::{Catalog, Events, Lane, Metadata, Operation, OperationDefinition, Payload, decode_payload, encode_payload},
     error::Error,
-    node::{LaneSet, LeaseHolder, MAX_LANES},
+    node::{FirmwareVersion, LaneSet, LeaseHolder, MAX_LANES},
     nodes, wire,
 };
 
@@ -79,6 +79,7 @@ pub enum StatusValue {
 ///     type Events = ();
 ///
 ///     const METADATA: Metadata = Metadata::new("acme.lamp", "Lamp");
+///     const VERSION: FirmwareVersion = FirmwareVersion::parse(env!("CARGO_PKG_VERSION"));
 ///     const LANES: &'static [Lane] = &[Lane::new("acme.lamp.led", "LED")];
 /// }
 ///
@@ -102,6 +103,10 @@ pub trait Node: Sized + 'static {
 
     /// The node's dotted identifier, such as `acme.greenhouse`, with its label, description and tags.
     const METADATA: Metadata;
+
+    /// The firmware's own version, reported as `NodeInfo::firmware` beside the Helios runtime version; usually
+    /// `FirmwareVersion::parse(env!("CARGO_PKG_VERSION"))` in the crate that defines the node.
+    const VERSION: FirmwareVersion;
 
     /// The node's serial lanes; [`LaneId`](helios_mesh_protocol::node::LaneId) `n` names entry `n`.
     const LANES: &'static [Lane] = &[];

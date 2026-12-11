@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use crate::{
     contract::{Catalog, EventDefinition, FNV_OFFSET, Fingerprint, Lane, Metadata, OperationDefinition, fnv},
     error::Error,
+    node::FirmwareVersion,
     peripheral::PeripheralDefinition,
 };
 
@@ -55,6 +56,12 @@ pub type DescriptorBytes = heapless::Vec<u8, DESCRIPTOR_CHUNK>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Descriptor<'a> {
     pub node: Metadata,
+
+    /// The node firmware's own version, its `Node::VERSION`.
+    pub version: FirmwareVersion,
+
+    /// The Helios runtime the firmware was built with.
+    pub runtime: FirmwareVersion,
 
     pub lanes: &'static [Lane],
 
@@ -179,8 +186,10 @@ impl postcard::ser_flavors::Flavor for Window<'_> {
 
 impl Serialize for Descriptor<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut state = serializer.serialize_struct("NodeDescriptor", 8)?;
+        let mut state = serializer.serialize_struct("NodeDescriptor", 10)?;
         metadata(&mut state, &self.node)?;
+        state.serialize_field("version", &self.version)?;
+        state.serialize_field("runtime", &self.runtime)?;
         state.serialize_field("lanes", &Lanes(self.lanes))?;
         state.serialize_field("peripherals", &Peripherals(self.peripherals))?;
         state.serialize_field("operations", &Operations(self.catalog.operations))?;
@@ -302,6 +311,8 @@ mod tests {
     fn descriptor() -> Descriptor<'static> {
         Descriptor {
             node: Metadata::new("helios.rotator", "Rotator").description("Two stepper lanes"),
+            version: FirmwareVersion::new(1, 2, 3),
+            runtime: crate::node::RUNTIME_VERSION,
             lanes: LANES,
             peripherals: PERIPHERALS,
             catalog: Catalog {
