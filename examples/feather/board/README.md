@@ -311,6 +311,23 @@ the BOOTSEL button; every later flash needs neither.
 
 ## Authoring A Node
 
+### Starting A Downstream Firmware Repository
+
+Custom nodes live in their own repository. `helios-mesh new <directory>`
+(`cargo install helios-mesh-cli`) writes a workspace pinned to the installed
+release: copies of this board and its drivers to adapt to your hardware, a
+`nodes` crate with a demo node, its RP2040 image and host tests, and a
+`simulator` crate that serves the node behind a pseudo-terminal. Its
+third-party versions are the ones that Helios release builds with; move them
+together with Helios.
+
+Each node declares `const VERSION: FirmwareVersion =
+FirmwareVersion::parse(env!("CARGO_PKG_VERSION"));`, so it reports its own
+release; its descriptor adds the Helios runtime version. Operation request
+and response types derive `serde`'s `Serialize` and `Deserialize` and
+`postcard_schema::Schema`, so the nodes crate depends on `serde` and
+`postcard-schema` (feature `derive`) directly, at the versions Helios uses.
+
 ### Error Boundaries
 
 Each firmware library exports `Error` and `Result<T>`. Domain errors stay in their

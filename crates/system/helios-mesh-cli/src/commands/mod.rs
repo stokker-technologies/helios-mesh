@@ -23,6 +23,7 @@ mod gpio;
 mod gpio_pulse;
 mod identify;
 mod move_to;
+mod new;
 mod nodes;
 mod record;
 mod restart;
@@ -83,6 +84,8 @@ enum Command {
     Descriptor(descriptor::Args),
     /// Calls an operation by its dotted identifier with a JSON request and prints the JSON response.
     Call(call::Args),
+    /// Creates a firmware workspace for custom nodes, pinned to this Helios Mesh release.
+    New(new::Args),
 
     Diagnostics(diagnostics::Args),
 
@@ -124,6 +127,9 @@ impl Cli {
         if let Command::Build(args) = self.command {
             return build::run(&args);
         }
+        if let Command::New(args) = self.command {
+            return new::run(&args);
+        }
         if let Command::Flash(args) = self.command {
             return flash::run(&target, args).await;
         }
@@ -149,8 +155,8 @@ impl Cli {
             Command::GpioPulse(args) => gpio_pulse::run(&node, args).await,
             Command::Restart(args) => restart::run(&node, args).await,
             Command::Move(args) => move_to::run(&node, args).await,
-            Command::Nodes(_) | Command::Bench(_) | Command::Build(_) | Command::Flash(_) => {
-                unreachable!("nodes, bench, build, and flash dispatch before target connection")
+            Command::Nodes(_) | Command::Bench(_) | Command::Build(_) | Command::Flash(_) | Command::New(_) => {
+                unreachable!("nodes, bench, build, flash, and new dispatch before target connection")
             }
         }
     }
