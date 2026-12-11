@@ -149,8 +149,11 @@ impl NodeHandle {
 
     pub async fn connect(selector: DeviceSelector) -> Result<Self> {
         let devices = usb_devices()?;
-        let device = select_device(devices, &selector)?;
-        Self::open(&device).await
+        match select_device(devices, &selector) {
+            Ok(device) => Self::open(&device).await,
+            Err(Error::DeviceNotFound) => Self::open_unlisted(&selector).await,
+            Err(error) => Err(error),
+        }
     }
 
     pub(crate) async fn connect_gateway(selector: DeviceSelector) -> Result<Self> {
@@ -158,8 +161,20 @@ impl NodeHandle {
         match select_device(devices.clone(), &selector) {
             Ok(device) => Self::open(&device).await,
             Err(Error::AmbiguousDevices(_)) if selector == DeviceSelector::Only => Self::connect_only_coordinator(devices).await,
+            Err(Error::DeviceNotFound) => Self::open_unlisted(&selector).await,
             Err(error) => Err(error),
         }
+    }
+
+    /// Opens a port that does not enumerate as a Helios USB device, such as a USB-serial bridge, a forwarded port, or
+    /// a node simulated on the host, and learns the node's ID from `node.describe` sent to [`NodeId::BROADCAST`].
+    async fn open_unlisted(selector: &DeviceSelector) -> Result<Self> {
+        let DeviceSelector::Port(port) = selector else {
+            return Err(Error::DeviceNotFound);
+        };
+        let connection = Connection::open(port).await?;
+        let description = Self::new(connection.clone(), NodeId::BROADCAST, false).describe().await?;
+        Ok(Self::new(connection, description.info.id, false))
     }
 
     async fn open(device: &UsbDevice) -> Result<Self> {

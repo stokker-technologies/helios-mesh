@@ -328,6 +328,12 @@ mise run dev:cli -- --device 273282 --node 566114 status
 mise run dev:cli -- --port /dev/ttyACM1 status
 ```
 
+`--port` (`DeviceSelector::Port`) also opens a serial port that does not
+enumerate as a Helios USB device, such as a USB-serial bridge, a forwarded
+port, or a node runtime simulated on the host behind a pseudo-terminal. The
+host then sends `node.describe` to `NodeId::BROADCAST`, which the attached node
+answers itself, and addresses the node by the ID it reports.
+
 Ambiguous-device errors list the attached nodes. Remote addressing requires a
 Gateway, and gateway brokerage commands such as `nodes` remain gateway-only.
 USB product strings retain the `Helios Node Mesh` prefix, preserving discovery
