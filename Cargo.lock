@@ -1067,7 +1067,10 @@ version = "0.1.6"
 dependencies = [
  "clap",
  "dotenvy",
+ "embassy-sync",
  "helios-mesh",
+ "helios-mesh-core",
+ "postcard-schema",
  "serde",
  "serde_json",
  "tempfile",

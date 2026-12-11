@@ -279,7 +279,8 @@ physical RF or electrical behavior, and macOS is not certified by CI.
 
 Stable releases provide [CLI and firmware downloads](https://github.com/stokker-technologies/helios-mesh/releases),
 [PyPI wheels](https://pypi.org/project/helios-mesh/), and [Rust libraries](https://crates.io/crates/helios-mesh).
-Use `helios-mesh = "0.1"` in Cargo or `uv add helios-mesh` for Python.
+Use `helios-mesh = "0.1"` in Cargo or `uv add helios-mesh` for Python, and
+`cargo install helios-mesh-cli` for the `helios-mesh` command.
 The mutable [nightly prerelease](https://github.com/stokker-technologies/helios-mesh/releases/tag/nightly)
 contains a release-profile build of changed `dev`; its notes record independent suite results.
 

@@ -270,7 +270,15 @@ cross-compiles each binary for `thumbv6m-none-eabi` in release and writes
 `target/helios/<binary>.uf2`. `helios-mesh flash <binary>` then takes the
 binary's name in place of a path, for example
 `mise run dev:cli -- build -p helios-mesh-nodes -F firmware` followed by
-`mise run dev:cli -- flash helios-mesh-node-sidecar`.
+`mise run dev:cli -- flash helios-mesh-node-sidecar`. Outside this repository,
+install the same tool with `cargo install helios-mesh-cli` (or take the
+binary from a GitHub release) and run `helios-mesh build` in the firmware
+workspace.
+
+`helios-mesh call <operation> '<json>'` invokes any operation a node serves,
+custom ones included, with a JSON request shaped by its schema
+(`helios-mesh descriptor` lists them), waits for the invocation, and prints
+the JSON response.
 
 The CLI refuses to copy unless exactly one BOOTSEL volume is mounted.
 `mise run dev:cli -- --device <id> flash <image.uf2>` combines the selected

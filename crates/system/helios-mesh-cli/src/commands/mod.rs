@@ -13,6 +13,7 @@
 
 mod bench;
 mod build;
+mod call;
 mod describe;
 mod descriptor;
 mod diagnostics;
@@ -80,6 +81,8 @@ enum Command {
 
     /// Exports the node's descriptor (operations, events, schemas) as JSON.
     Descriptor(descriptor::Args),
+    /// Calls an operation by its dotted identifier with a JSON request and prints the JSON response.
+    Call(call::Args),
 
     Diagnostics(diagnostics::Args),
 
@@ -137,6 +140,7 @@ impl Cli {
             Command::Status(args) => status::run(&node, args).await,
             Command::Describe(args) => describe::run(&node, args).await,
             Command::Descriptor(args) => descriptor::run(&node, args).await,
+            Command::Call(args) => call::run(&node, args).await,
             Command::Diagnostics(args) => diagnostics::run(&node, args).await,
             Command::Events(args) => events::run(&node, args).await,
             Command::Record(args) => record::run(&node, args).await,
