@@ -414,6 +414,35 @@ The runtime runs `WORKERS` (four) calls at once, queues up to `MAX_QUEUED`
 (eight) more, and keeps the last `MAX_RECORDS` (16) invocation records. A full
 queue answers `Busy`; storage never grows.
 
+### Testing A Node Without Hardware
+
+Two host tools ship with `helios-mesh-core`. `node::testing::Harness`
+(feature `std`) runs a node's handlers in a unit test: `call::<O>(&request)`
+admits one invocation, `status(id)` returns its snapshot with the encoded
+response, and `cancel(id)` cancels it. Enable `embassy-time`'s
+`generic-queue-8` and `mock-driver` and `critical-section`'s `std` in the
+test's development dependencies.
+
+`simulator::Simulator` (feature `simulator`, Linux and macOS) runs the whole
+node runtime on the host behind a pseudo-terminal, so the CLI and the Python
+package reach it through `--port` or `DeviceSelector.port(...)` exactly as
+they would a board over USB:
+
+```rust
+use helios_mesh_core::simulator::Simulator;
+
+fn main() -> std::io::Result<()> {
+    let simulator = Simulator::new(Lamp::new()).open()?;
+    println!("{}", simulator.port());
+    simulator.run()
+}
+```
+
+Put it in a host-only binary or crate beside the firmware: the feature
+selects `embassy-time`'s mock driver, which the simulator advances from the
+wall clock, so it never belongs in an RP2040 image. The simulated node has no
+auxiliary GPIOs, keeps its configuration in memory, and exits on `restart`.
+
 ### Rotator
 
 The Rotator holds each axis (its motor endpoint, completion queue,

@@ -15,6 +15,17 @@ repository.workspace = true
 [features]
 default = []
 std = ["helios-mesh-protocol/std"]
+# Runs a node on the host behind a pseudo-terminal (Linux and macOS); see `simulator`.
+simulator = [
+  "std",
+  "postcard/alloc",
+  "critical-section/std",
+  "defmt/unstable-test",
+  "embassy-time/mock-driver",
+  "embassy-time/generic-queue-8",
+  "dep:critical-section",
+  "dep:nix",
+]
 
 # === Dependencies === #
 
@@ -44,6 +55,7 @@ serde = { workspace = true }
 # Parsing
 
 # Concurrency
+critical-section = { workspace = true, optional = true }
 
 # Async
 embassy-futures = { workspace = true }
@@ -99,6 +111,9 @@ embassy-time = { workspace = true, features = ["generic-queue-8", "mock-driver"]
 # Testing
 
 # === Target Dependencies === #
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, optional = true, features = ["fs", "term"] }
 
 # === Test Targets === #
 

@@ -109,6 +109,13 @@ tokio = { workspace = true, features = ["test-util"] }
 
 # === Target Dependencies === #
 
+[target.'cfg(unix)'.dev-dependencies]
+embassy-sync = { workspace = true }
+helios-mesh-core = { workspace = true, features = ["simulator"] }
+postcard-schema = { workspace = true, features = ["derive"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
 [target.'cfg(target_arch = "arm")'.dependencies]
 # Local
 
@@ -146,6 +153,11 @@ tokio = { workspace = true, features = ["test-util"] }
 name = "transport"
 path = "tests/transport/main.rs"
 required-features = ["testing"]
+
+[[test]]
+name = "simulator"
+path = "tests/simulator/main.rs"
+required-features = ["host"]
 
 # === Bench Targets === #
 

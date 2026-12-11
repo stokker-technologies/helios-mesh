@@ -335,7 +335,8 @@ mise run dev:cli -- --port /dev/ttyACM1 status
 
 `--port` (`DeviceSelector::Port`) also opens a serial port that does not
 enumerate as a Helios USB device, such as a USB-serial bridge, a forwarded
-port, or a node runtime simulated on the host behind a pseudo-terminal. The
+port, or a node runtime simulated on the host behind a pseudo-terminal
+(`helios_mesh_core::simulator`, feature `simulator`). The
 host then sends `node.describe` to `NodeId::BROADCAST`, which the attached node
 answers itself, and addresses the node by the ID it reports.
 
