@@ -33,7 +33,9 @@ use embassy_time::{Duration, Instant, with_timeout};
 use helios_mesh::BootReport;
 
 // Local Imports
-use helios_mesh::{Context, Diagnostics, InvocationId, JournalEvent, Lane, LaneId, LaneSet, Metadata, Node, RequestError as Error, motion};
+use helios_mesh::{
+    Context, Diagnostics, FirmwareVersion, InvocationId, JournalEvent, Lane, LaneId, LaneSet, Metadata, Node, RequestError as Error, motion,
+};
 use helios_mesh_drivers::motor;
 
 /* === Constants === */
@@ -253,6 +255,8 @@ impl Node for Rotator {
 
     const METADATA: Metadata =
         Metadata::new(helios_mesh::kinds::ROTATOR, "Rotator").description("Two rotational stepper axes on a motor wing.");
+
+    const VERSION: FirmwareVersion = FirmwareVersion::parse(env!("CARGO_PKG_VERSION"));
 
     const LANES: &'static [Lane] = &[Lane::new("helios.rotator.axis_1", "Axis 1"), Lane::new("helios.rotator.axis_2", "Axis 2")];
 }

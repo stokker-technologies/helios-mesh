@@ -57,7 +57,7 @@ use helios_mesh_protocol::{
     contract::{Admission, Metadata, OPERATION_BASE, OperationCall, decode_payload},
     error::Error,
     gateway, gpio,
-    node::{self, AuxGpioAccess, AuxGpioMode, FIRMWARE_VERSION, NodeDescription, NodeId, NodeInfo, RequestId, SessionId},
+    node::{self, AuxGpioAccess, AuxGpioMode, FirmwareVersion, NodeDescription, NodeId, NodeInfo, RUNTIME_VERSION, RequestId, SessionId},
     nodes,
     wire::{
         PROTOCOL_VERSION, Request, RequestEnvelope, Response,
@@ -149,7 +149,7 @@ impl Leaf {
                 info: NodeInfo {
                     identifier: nodes::node_identifier(nodes::SIDECAR).unwrap(),
                     id: self.id,
-                    firmware: FIRMWARE_VERSION,
+                    firmware: RUNTIME_VERSION,
                 },
                 peripherals: heapless::Vec::new(),
                 operations: helios_mesh_protocol::wire::operation::OperationSet::EMPTY,
@@ -159,7 +159,7 @@ impl Leaf {
                 info: NodeInfo {
                     identifier: nodes::node_identifier(nodes::SIDECAR).unwrap(),
                     id: self.id,
-                    firmware: FIRMWARE_VERSION,
+                    firmware: RUNTIME_VERSION,
                 },
                 auxiliary_gpio: [AuxGpioMode::HighImpedance; 4],
                 auxiliary_gpio_access: [AuxGpioAccess::PushPull; 4],
@@ -189,6 +189,8 @@ impl Node for Gateway {
     type Operations = ();
     type Events = ();
     const METADATA: Metadata = Metadata::new(nodes::GATEWAY, "Gateway");
+
+    const VERSION: FirmwareVersion = FirmwareVersion::new(1, 0, 0);
 }
 
 impl Storage for NoStorage {

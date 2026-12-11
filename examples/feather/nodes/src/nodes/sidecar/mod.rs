@@ -23,7 +23,7 @@ mod operations;
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
 
 // Local Imports
-use helios_mesh::{AuxGpioId, Lane, LaneId, LaneSet, Metadata, Node, RequestError, gpio};
+use helios_mesh::{AuxGpioId, FirmwareVersion, Lane, LaneId, LaneSet, Metadata, Node, RequestError, gpio};
 use helios_mesh_board_feather_rp2040::{AuxiliaryPin, Board};
 
 /* === Constants === */
@@ -73,6 +73,8 @@ impl Node for Sidecar {
     type Events = ();
 
     const METADATA: Metadata = Metadata::new(helios_mesh::kinds::SIDECAR, "Sidecar").description("Two auxiliary GPIOs.");
+
+    const VERSION: FirmwareVersion = FirmwareVersion::parse(env!("CARGO_PKG_VERSION"));
 
     const LANES: &'static [Lane] = &[Lane::new("helios.sidecar.gpio_1", "GPIO 1"), Lane::new("helios.sidecar.gpio_2", "GPIO 2")];
 }

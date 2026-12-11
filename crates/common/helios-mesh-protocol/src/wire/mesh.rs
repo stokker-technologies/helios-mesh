@@ -148,7 +148,7 @@ mod tests {
             Configuration, Configure, Event as MotionEvent, Limits, Mechanics, Microsteps, MoveTo, Power, Settings, StepperConfiguration,
             Target, Timing,
         },
-        node::{self, AuxGpioMode, FIRMWARE_VERSION, InvocationId, LaneId, NodeDescription, NodeInfo, NodeStatus, NodeSummary},
+        node::{self, AuxGpioMode, InvocationId, LaneId, NodeDescription, NodeInfo, NodeStatus, NodeSummary, RUNTIME_VERSION},
         peripheral::{self, PeripheralState, PeripheralStatus},
         wire::EventPayload,
     };
@@ -196,7 +196,7 @@ mod tests {
             info: NodeInfo {
                 identifier: crate::nodes::node_identifier(crate::nodes::SIDECAR).unwrap(),
                 id: ROTATOR,
-                firmware: FIRMWARE_VERSION,
+                firmware: RUNTIME_VERSION,
             },
             auxiliary_gpio: [AuxGpioMode::HighImpedance; 4],
             auxiliary_gpio_access: [crate::node::AuxGpioAccess::NotAllocated; 4],
@@ -380,7 +380,7 @@ mod tests {
             info: NodeInfo {
                 identifier: crate::nodes::node_identifier(crate::nodes::SIDECAR).unwrap(),
                 id: ROTATOR,
-                firmware: FIRMWARE_VERSION,
+                firmware: RUNTIME_VERSION,
             },
             auxiliary_gpio: [AuxGpioMode::HighImpedance; 4],
             auxiliary_gpio_access: [crate::node::AuxGpioAccess::NotAllocated; 4],
@@ -458,7 +458,7 @@ mod tests {
             info: NodeInfo {
                 identifier: crate::nodes::node_identifier(crate::nodes::SIDECAR).unwrap(),
                 id: ROTATOR,
-                firmware: FIRMWARE_VERSION,
+                firmware: RUNTIME_VERSION,
             },
             peripherals: current_rotator_peripherals(),
             // Every operation, so the set's size is its worst case.
@@ -610,7 +610,7 @@ mod tests {
             info: NodeInfo {
                 identifier: crate::nodes::node_identifier(crate::nodes::SIDECAR).unwrap(),
                 id: NodeId(id),
-                firmware: FIRMWARE_VERSION,
+                firmware: RUNTIME_VERSION,
             },
             silent_for_s: 0,
         }

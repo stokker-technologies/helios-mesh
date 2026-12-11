@@ -33,7 +33,7 @@ use std::{
 };
 
 // Third Party Imports
-use helios_mesh_protocol::{contract::is_identifier, schema::schema::owned::OwnedNamedType};
+use helios_mesh_protocol::{contract::is_identifier, node::FirmwareVersion, schema::schema::owned::OwnedNamedType};
 use serde::{Deserialize, Serialize};
 
 // Local Imports
@@ -152,6 +152,12 @@ pub struct NodeDescriptor {
 
     #[serde(default)]
     pub tags: Vec<String>,
+
+    /// The node firmware's own version.
+    pub version: FirmwareVersion,
+
+    /// The Helios runtime the firmware was built with.
+    pub runtime: FirmwareVersion,
 
     pub lanes: Vec<LaneDescriptor>,
 
@@ -417,6 +423,8 @@ mod tests {
         }];
         let descriptor = NodeDescriptor::of(&Descriptor {
             node: Metadata::new("helios.rotator", "Rotator"),
+            version: FirmwareVersion::new(2, 0, 1),
+            runtime: helios_mesh_protocol::node::RUNTIME_VERSION,
             lanes: LANES,
             peripherals: &peripherals,
             catalog: Catalog {
@@ -426,6 +434,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!((descriptor.identifier.as_str(), descriptor.label.as_str()), ("helios.rotator", "Rotator"));
+        assert_eq!((descriptor.version, descriptor.runtime), (FirmwareVersion::new(2, 0, 1), helios_mesh_protocol::node::RUNTIME_VERSION));
         assert_eq!(descriptor.lanes[0].description, "First stepper");
         assert_eq!(descriptor.peripherals[0].tags, ["motor"]);
         assert!(descriptor.peripherals[0].required);

@@ -660,7 +660,7 @@ fn silence_seconds(now_ms: u64, last_seen_ms: u64) -> u16 {
 mod tests {
     use helios_mesh_protocol::{
         motion,
-        node::{self, FIRMWARE_VERSION, NodeInfo},
+        node::{self, NodeInfo, RUNTIME_VERSION},
     };
 
     use super::*;
@@ -675,7 +675,7 @@ mod tests {
         NodeInfo {
             identifier: helios_mesh_protocol::nodes::node_identifier(helios_mesh_protocol::nodes::SIDECAR).unwrap(),
             id: NodeId(id),
-            firmware: FIRMWARE_VERSION,
+            firmware: RUNTIME_VERSION,
         }
     }
 
