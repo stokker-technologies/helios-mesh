@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// `helios.motion.move_to`: turns one axis to an absolute heading, holding its lane until the motor settles.
+// `hyphos.motion.move_to`: turns one axis to an absolute heading, holding its lane until the motor settles.
 
 /* === Modules === */
 
@@ -21,7 +21,7 @@
 
 // Local Imports
 use super::super::{Requested, Rotator};
-use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
+use hyphos::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 

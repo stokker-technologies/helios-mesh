@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -28,11 +28,11 @@ use static_cell::StaticCell;
 
 // Local Imports
 use crate::{maintenance::BootloaderTouch, restart::Requests};
-use helios_mesh_core::{
+use hyphos_core::{
     identity,
     link::usb::{FrameRead, FrameWrite},
 };
-use helios_mesh_protocol::{
+use hyphos_protocol::{
     node::NodeId,
     usb::{MANUFACTURER, MAX_PRODUCT, PRODUCT_ID, VENDOR_ID, product},
 };

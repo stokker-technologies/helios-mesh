@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -24,7 +24,7 @@ use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
 
 // Local Imports
 use crate::auxiliary::AuxiliaryGpio;
-use helios_mesh_protocol::{
+use hyphos_protocol::{
     error::Error,
     node::{AuxGpioId, AuxGpioMode},
 };

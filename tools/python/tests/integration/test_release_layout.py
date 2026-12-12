@@ -1,6 +1,6 @@
 # ***
 #
-# Helios Mesh
+# Hyphos
 #
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -23,8 +23,8 @@ from pathlib import Path
 # Third Party Imports
 
 # Local Imports
-from helios_mesh_tools import policy
-from helios_mesh_tools.release import compliance, layout
+from hyphos_tools import policy
+from hyphos_tools.release import compliance, layout
 
 # Type Checking Imports
 
@@ -32,7 +32,7 @@ from helios_mesh_tools.release import compliance, layout
 
 # === Constants === #
 
-SETTINGS = {"product": "helios-mesh", "provider": "github", "repository": "stokker-technologies/helios-mesh"}
+SETTINGS = {"product": "hyphos", "provider": "github", "repository": "stokker-technologies/hyphos"}
 
 # === Types === #
 
@@ -42,22 +42,22 @@ SETTINGS = {"product": "helios-mesh", "provider": "github", "repository": "stokk
 class LayoutTests(unittest.TestCase):
     def test_every_shipped_name_is_classified(self) -> None:
         expected = {
-            "helios-mesh-cli-0.1.7-x86_64-unknown-linux-gnu.tar.gz": ("cli", "linux", "x86_64", "tar.gz"),
-            "helios-mesh-cli-0.1.7-x86_64-pc-windows-msvc.zip": ("cli", "windows", "x86_64", "zip"),
-            "helios-mesh-firmware-0.1.7-thumbv6m-none-eabi.zip": ("firmware", "none", "thumbv6m", "zip"),
-            "helios-mesh-compliance-0.1.7.zip": ("compliance", "any", "any", "zip"),
-            "helios_mesh-0.1.7-cp310-abi3-manylinux_2_34_x86_64.whl": ("sdk-python", "linux", "x86_64", "whl"),
-            "helios_mesh-0.1.7-cp310-abi3-win_amd64.whl": ("sdk-python", "windows", "x86_64", "whl"),
+            "hyphos-cli-0.1.7-x86_64-unknown-linux-gnu.tar.gz": ("cli", "linux", "x86_64", "tar.gz"),
+            "hyphos-cli-0.1.7-x86_64-pc-windows-msvc.zip": ("cli", "windows", "x86_64", "zip"),
+            "hyphos-firmware-0.1.7-thumbv6m-none-eabi.zip": ("firmware", "none", "thumbv6m", "zip"),
+            "hyphos-compliance-0.1.7.zip": ("compliance", "any", "any", "zip"),
+            "hyphos-0.1.7-cp310-abi3-manylinux_2_34_x86_64.whl": ("sdk-python", "linux", "x86_64", "whl"),
+            "hyphos-0.1.7-cp310-abi3-win_amd64.whl": ("sdk-python", "windows", "x86_64", "whl"),
         }
         for name, (kind, os_name, arch, format_) in expected.items():
             with self.subTest(name=name):
                 self.assertEqual(layout.classify(SETTINGS, name), {"kind": kind, "os": os_name, "arch": arch, "format": format_})
-        for name in ("helios-mesh-0.1.7-x86_64-unknown-linux-gnu", "CHANGELOG.md", "latest.json"):
+        for name in ("hyphos-0.1.7-x86_64-unknown-linux-gnu", "CHANGELOG.md", "latest.json"):
             with self.subTest(name=name), self.assertRaises(policy.ToolError):
                 layout.classify(SETTINGS, name)
 
     def test_download_manifest_links_and_hashes_every_upload(self) -> None:
-        name = "helios-mesh-cli-0.1.7-x86_64-unknown-linux-gnu.tar.gz"
+        name = "hyphos-cli-0.1.7-x86_64-unknown-linux-gnu.tar.gz"
         digest = hashlib.sha256(b"cli").hexdigest()
         manifest = layout.downloads(
             SETTINGS,
@@ -71,7 +71,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(manifest["tag"], "nightly")
         self.assertEqual(
             manifest["artifacts"][0]["url"],
-            f"https://github.com/stokker-technologies/helios-mesh/releases/download/nightly/{name}",
+            f"https://github.com/stokker-technologies/hyphos/releases/download/nightly/{name}",
         )
         self.assertEqual(manifest["artifacts"][0]["sha256"], digest)
         with self.assertRaises(policy.ToolError):
@@ -85,23 +85,23 @@ class LayoutTests(unittest.TestCase):
         notices.mkdir()
         for name in compliance.NOTICES:
             (notices / name).write_bytes(f"{name} text\n".encode())
-        tarball = root / "helios-mesh-cli-0.1.7-x86_64-unknown-linux-gnu.tar.gz"
+        tarball = root / "hyphos-cli-0.1.7-x86_64-unknown-linux-gnu.tar.gz"
         with tarfile.open(tarball, "x:gz") as archive:
-            info = tarfile.TarInfo("helios-mesh")
+            info = tarfile.TarInfo("hyphos")
             info.size = 3
             info.mode = 0o755
             archive.addfile(info, io.BytesIO(b"cli"))
         compliance.archive(notices, tarball)
         with tarfile.open(tarball) as archive:
             members = {member.name: member for member in archive.getmembers()}
-            self.assertEqual(sorted(members), ["NOTICE", "THIRD-PARTY-NOTICES", "helios-mesh"])
-            self.assertEqual(members["helios-mesh"].mode, 0o755)
-        bundle = root / "helios-mesh-cli-0.1.7-x86_64-pc-windows-msvc.zip"
+            self.assertEqual(sorted(members), ["NOTICE", "THIRD-PARTY-NOTICES", "hyphos"])
+            self.assertEqual(members["hyphos"].mode, 0o755)
+        bundle = root / "hyphos-cli-0.1.7-x86_64-pc-windows-msvc.zip"
         with zipfile.ZipFile(bundle, "x") as archive:
-            archive.writestr("helios-mesh.exe", b"cli")
+            archive.writestr("hyphos.exe", b"cli")
         compliance.archive(notices, bundle)
         with zipfile.ZipFile(bundle) as archive:
-            self.assertEqual(sorted(archive.namelist()), ["NOTICE", "THIRD-PARTY-NOTICES", "helios-mesh.exe"])
+            self.assertEqual(sorted(archive.namelist()), ["NOTICE", "THIRD-PARTY-NOTICES", "hyphos.exe"])
             self.assertEqual(archive.read("NOTICE"), b"NOTICE text\n")
             self.assertTrue(stat.S_ISREG(archive.getinfo("NOTICE").external_attr >> 16))
 

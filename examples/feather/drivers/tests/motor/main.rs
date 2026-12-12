@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -38,14 +38,14 @@ use embedded_hal::i2c::{ErrorKind, ErrorType, Operation};
 use embedded_hal_async::i2c::I2c;
 
 // Local Imports
-use helios_mesh_drivers::{
+use hyphos_drivers::{
     bus::i2c::I2cBatch,
     motor::{
         Direction, Duty, StepperDriver,
         wing::{OutputUnavailable, Wing},
     },
 };
-use helios_mesh_protocol::motion::Microsteps;
+use hyphos_protocol::motion::Microsteps;
 
 /* === Constants === */
 
@@ -175,7 +175,7 @@ fn initialization_preserves_cause() {
     let state = Rc::new(RefCell::new(State::new(false)));
     state.borrow_mut().fail_next = true;
     let result = block_on(Wing::connect(Bus(state.clone())));
-    assert!(matches!(result, Err(helios_mesh_drivers::Error::Device(pwm_pca9685::Error::I2C(BusFault)))));
+    assert!(matches!(result, Err(hyphos_drivers::Error::Device(pwm_pca9685::Error::I2C(BusFault)))));
 
     let wing = block_on(Wing::connect(Bus(state.clone())));
     assert!(wing.is_ok());
@@ -192,7 +192,7 @@ fn initialization_timeout() {
     MockDriver::get().advance(Duration::from_millis(249));
     assert!(connecting.as_mut().poll(&mut context).is_pending());
     MockDriver::get().advance(Duration::from_millis(1));
-    assert!(matches!(connecting.as_mut().poll(&mut context), Poll::Ready(Err(helios_mesh_drivers::Error::Timeout))));
+    assert!(matches!(connecting.as_mut().poll(&mut context), Poll::Ready(Err(hyphos_drivers::Error::Timeout))));
     assert_eq!(state.borrow().acquisitions, 0);
 }
 

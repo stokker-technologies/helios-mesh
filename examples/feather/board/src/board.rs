@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// Complete Feather RP2040 construction shared by every Helios Mesh node binary.
+// Complete Feather RP2040 construction shared by every Hyphos node binary.
 
 /* === Modules === */
 
@@ -52,15 +52,15 @@ use crate::{
     usb::{self, UsbReader, UsbWriter},
     wings::MotorResources,
 };
-use helios_mesh_core::{
+use hyphos_core::{
     identity::{self, Identity},
     link::LoraLink,
 };
-use helios_mesh_drivers::bus::{
+use hyphos_drivers::bus::{
     i2c::SharedI2c,
     spi::{HybridAsyncSpi, SharedSpi, SpiDeviceWithConfig},
 };
-use helios_mesh_protocol::node::SessionId;
+use hyphos_protocol::node::SessionId;
 
 /* === Constants === */
 
@@ -70,7 +70,7 @@ const RFM_SPI_FREQUENCY_HZ: u32 = 8_000_000;
 const SPI_DMA_MINIMUM_BYTES: usize = 512;
 const SECONDARY_STACK_BYTES: usize = 8192;
 static AUXILIARY: StaticCell<crate::gpio::State> = StaticCell::new();
-static LED_SIGNALS: helios_mesh_core::platform::led::Signals = helios_mesh_core::platform::led::Signals::new();
+static LED_SIGNALS: hyphos_core::platform::led::Signals = hyphos_core::platform::led::Signals::new();
 static RESTART_REQUESTS: restart::Requests = restart::Requests::new();
 static I2C_BUS: StaticCell<I2cBus> = StaticCell::new();
 static SPI_BUS: StaticCell<SpiBus> = StaticCell::new();
@@ -92,7 +92,7 @@ pub type I2cBus = SharedI2c<CriticalSectionRawMutex, I2c<'static, I2C1, I2cAsync
 pub type SpiBus = SharedSpi<CriticalSectionRawMutex, HybridAsyncSpi<Spi<'static, SPI1, SpiAsync>>>;
 pub type Flash = flash::Flash<'static, FLASH, Blocking, FLASH_SIZE>;
 pub type RadioLink = LoraLink<RadioKind, Delay>;
-pub type Storage = helios_mesh_core::node::storage::FlashStorage<Flash>;
+pub type Storage = hyphos_core::node::storage::FlashStorage<Flash>;
 pub type RadioDelay = Delay;
 pub type RadioKind = Sx127x<RadioSpi, Interface<Output<'static>, Input<'static>>, Sx1276>;
 type RadioSpi = SpiDeviceWithConfig<'static, CriticalSectionRawMutex, HybridAsyncSpi<Spi<'static, SPI1, SpiAsync>>, Output<'static>>;
@@ -228,9 +228,7 @@ impl Board {
         }
     }
 
-    pub fn take_auxiliary(
-        &mut self, id: helios_mesh_protocol::node::AuxGpioId,
-    ) -> Result<crate::AuxiliaryPin, helios_mesh_protocol::error::Error> {
+    pub fn take_auxiliary(&mut self, id: hyphos_protocol::node::AuxGpioId) -> Result<crate::AuxiliaryPin, hyphos_protocol::error::Error> {
         self.auxiliary.take(id)
     }
 

@@ -1,6 +1,6 @@
 # ***
 #
-# Helios Mesh
+# Hyphos
 #
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -23,9 +23,9 @@ from unittest.mock import patch
 # Third Party Imports
 
 # Local Imports
-from helios_mesh_tools.ci import impact, required, tasks
-from helios_mesh_tools.ci import nightly
-from helios_mesh_tools.package import product
+from hyphos_tools.ci import impact, required, tasks
+from hyphos_tools.ci import nightly
+from hyphos_tools.package import product
 
 # Type Checking Imports
 
@@ -142,8 +142,8 @@ class TaskSelectionTests(unittest.TestCase):
 class WheelInventoryTests(unittest.TestCase):
     def test_complete_shared_version_and_portable_tags(self):
         names = [
-            "helios_mesh-0.1.5-cp310-abi3-manylinux_2_39_x86_64.whl",
-            "helios_mesh-0.1.5-cp310-abi3-win_amd64.whl",
+            "hyphos-0.1.5-cp310-abi3-manylinux_2_39_x86_64.whl",
+            "hyphos-0.1.5-cp310-abi3-win_amd64.whl",
         ]
         targets = ["linux-x86_64", "windows-x86_64"]
         self.assertEqual(product.wheel_inventory(["SHA256SUMS", *names], targets), dict(zip(targets, names, strict=True)))

@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -20,7 +20,7 @@
 // Third Party Imports
 
 // Local Imports
-use helios_mesh::{FirmwareVersion, Metadata, Node};
+use hyphos::{FirmwareVersion, Metadata, Node};
 
 /* === Constants === */
 
@@ -45,7 +45,7 @@ impl Node for Gateway {
 
     type Events = ();
 
-    const METADATA: Metadata = Metadata::new(helios_mesh::kinds::GATEWAY, "Gateway").description("Brokers mesh traffic for a USB host.");
+    const METADATA: Metadata = Metadata::new(hyphos::kinds::GATEWAY, "Gateway").description("Brokers mesh traffic for a USB host.");
 
     const VERSION: FirmwareVersion = FirmwareVersion::parse(env!("CARGO_PKG_VERSION"));
 }

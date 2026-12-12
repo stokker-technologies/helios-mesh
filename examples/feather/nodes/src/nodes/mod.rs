@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// The genuine behavior of each Helios Mesh node behind the shared chassis.
+// The genuine behavior of each Hyphos node behind the shared chassis.
 
 /* === Modules === */
 

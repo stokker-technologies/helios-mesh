@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -26,7 +26,7 @@ use embassy_time::{Duration, Ticker, Timer};
 use smart_leds::RGB8;
 
 // Local Imports
-use helios_mesh_core::platform::led::{Listener, Message};
+use hyphos_core::platform::led::{Listener, Message};
 
 /* === Constants === */
 

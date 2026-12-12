@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -32,8 +32,8 @@ use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, MockDriver, Timer};
 
 // Local Imports
-use helios_mesh_drivers::motor::*;
-use helios_mesh_protocol::{
+use hyphos_drivers::motor::*;
+use hyphos_protocol::{
     motion::{Mechanics, Microsteps, Power},
     node::InvocationId,
 };

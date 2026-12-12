@@ -3,24 +3,24 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/common/helios-mesh-protocol",
-  "crates/system/helios-mesh",
-  "crates/system/helios-mesh-build",
-  "crates/system/helios-mesh-cli",
-  "crates/system/helios-mesh-python",
-  "crates/firmware/helios-mesh-core",
+  "crates/common/hyphos-protocol",
+  "crates/system/hyphos",
+  "crates/system/hyphos-build",
+  "crates/system/hyphos-cli",
+  "crates/system/hyphos-python",
+  "crates/firmware/hyphos-core",
   "examples/feather/board",
   "examples/feather/drivers",
   "examples/feather/nodes",
 ]
 default-members = [
-  "crates/common/helios-mesh-protocol",
-  "crates/system/helios-mesh",
-  "crates/system/helios-mesh-build",
-  "crates/system/helios-mesh-build",
-  "crates/system/helios-mesh-cli",
-  "crates/system/helios-mesh-python",
-  "crates/firmware/helios-mesh-core",
+  "crates/common/hyphos-protocol",
+  "crates/system/hyphos",
+  "crates/system/hyphos-build",
+  "crates/system/hyphos-build",
+  "crates/system/hyphos-cli",
+  "crates/system/hyphos-python",
+  "crates/firmware/hyphos-core",
   "examples/feather/drivers",
 ]
 
@@ -30,18 +30,18 @@ default-members = [
 version = "0.1.6"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/stokker-technologies/helios-mesh"
+repository = "https://github.com/stokker-technologies/hyphos"
 
 # === Workspace Dependencies === #
 
 [workspace.dependencies]
 # Local
-helios-mesh = { path = "crates/system/helios-mesh", default-features = false, version = "0.1.0" }
-helios-mesh-build = { path = "crates/system/helios-mesh-build", version = "0.1.0" }
-helios-mesh-board-feather-rp2040 = { path = "examples/feather/board", version = "0.1.0" }
-helios-mesh-core = { path = "crates/firmware/helios-mesh-core", version = "0.1.0" }
-helios-mesh-drivers = { path = "examples/feather/drivers", version = "0.1.0" }
-helios-mesh-protocol = { path = "crates/common/helios-mesh-protocol", version = "0.1.0" }
+hyphos = { path = "crates/system/hyphos", default-features = false, version = "0.1.0" }
+hyphos-build = { path = "crates/system/hyphos-build", version = "0.1.0" }
+hyphos-board-feather-rp2040 = { path = "examples/feather/board", version = "0.1.0" }
+hyphos-core = { path = "crates/firmware/hyphos-core", version = "0.1.0" }
+hyphos-drivers = { path = "examples/feather/drivers", version = "0.1.0" }
+hyphos-protocol = { path = "crates/common/hyphos-protocol", version = "0.1.0" }
 
 # Git
 

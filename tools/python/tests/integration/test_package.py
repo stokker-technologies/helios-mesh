@@ -1,6 +1,6 @@
 # ***
 #
-# Helios Mesh
+# Hyphos
 #
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -22,7 +22,7 @@ from zipfile import ZipFile
 # Third Party Imports
 
 # Local Imports
-from helios_mesh_tools.package import product
+from hyphos_tools.package import product
 
 # Type Checking Imports
 
@@ -35,10 +35,10 @@ PROJECT = """
 value = "0.1.5"
 
 [[package.executables]]
-command = "helios-mesh"
+command = "hyphos"
 installers = ["mise"]
-name = "helios-mesh-cli"
-package = "helios-mesh-cli"
+name = "hyphos-cli"
+package = "hyphos-cli"
 release = true
 verify = ["--version"]
 
@@ -61,7 +61,7 @@ class PackageTests(unittest.TestCase):
         for selected, tag in (("linux-x86_64", "manylinux_2_39_x86_64"), ("windows-x86_64", "win_amd64")):
             built = root / "target/build/dev" / selected / "python"
             built.mkdir(parents=True)
-            name = f"helios_mesh-0.1.5-cp310-abi3-{tag}.whl"
+            name = f"hyphos-0.1.5-cp310-abi3-{tag}.whl"
             (built / name).write_bytes(b"built wheel")
             with (
                 patch.object(product, "ROOT", root),
@@ -79,10 +79,10 @@ class PackageTests(unittest.TestCase):
         directory = Path(temporary.name)
         cases = (
             (),
-            ("helios_mesh-0.1.5-cp315-cp315-win_amd64.whl",),
-            ("helios_mesh-0.1.5-cp310-abi3-linux_x86_64.whl",),
-            ("helios_mesh-0.1.4-cp310-abi3-win_amd64.whl",),
-            ("helios_mesh-0.1.5-cp310-abi3-win_amd64.whl", "helios_mesh-0.1.5-cp315-cp315-win_amd64.whl"),
+            ("hyphos-0.1.5-cp315-cp315-win_amd64.whl",),
+            ("hyphos-0.1.5-cp310-abi3-linux_x86_64.whl",),
+            ("hyphos-0.1.4-cp310-abi3-win_amd64.whl",),
+            ("hyphos-0.1.5-cp310-abi3-win_amd64.whl", "hyphos-0.1.5-cp315-cp315-win_amd64.whl"),
         )
         for index, names in enumerate(cases):
             built = directory / str(index)
@@ -101,19 +101,19 @@ class PackageTests(unittest.TestCase):
         (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.5"\n')
         (root / "tools").mkdir()
         (root / "tools/project.toml").write_text(PROJECT)
-        protocol = root / "crates/common/helios-mesh-protocol/src/wire"
+        protocol = root / "crates/common/hyphos-protocol/src/wire"
         protocol.mkdir(parents=True)
         (protocol / "mod.rs").write_text("pub const PROTOCOL_VERSION: u8 = 22;\n")
         converter = root / "converter"
         converter.write_bytes(b"prepared converter")
         built = root / "target/build/dev/fixture"
         (built / "bin").mkdir(parents=True)
-        for name in ("helios-mesh", "helios-mesh.exe"):
+        for name in ("hyphos", "hyphos.exe"):
             (built / "bin" / name).write_bytes(b"host fixture")
         (built / "firmware").mkdir()
         roles = ("gateway", "rotator", "sidecar")
         for index, role in enumerate(roles):
-            (built / "firmware" / f"helios-mesh-node-{role}").write_bytes(bytes([index]))
+            (built / "firmware" / f"hyphos-node-{role}").write_bytes(bytes([index]))
 
         def output(directory: Path, stage: str, profile: str) -> Path:
             return root / "target" / stage / profile / "fixture"
@@ -142,22 +142,22 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(lookup.call_args.kwargs["creationflags"], 12345)
         for call in conversion.call_args_list:
             self.assertEqual(call.kwargs["creationflags"], 12345)
-        with ZipFile(root / "target/package/dev/fixture/rust/firmware/helios-mesh-firmware-feather-rp2040.zip") as archive:
+        with ZipFile(root / "target/package/dev/fixture/rust/firmware/hyphos-firmware-feather-rp2040.zip") as archive:
             for index, role in enumerate(roles):
-                self.assertEqual(archive.read(f"helios-mesh-node-{role}.uf2"), b"UF2" + bytes([index]))
-                self.assertEqual(archive.read(f"debug/helios-mesh-node-{role}.elf"), bytes([index]))
+                self.assertEqual(archive.read(f"hyphos-node-{role}.uf2"), b"UF2" + bytes([index]))
+                self.assertEqual(archive.read(f"debug/hyphos-node-{role}.elf"), bytes([index]))
             self.assertEqual(archive.read("LICENSE"), b"license fixture")
             self.assertIn(b"Wire Protocol: 22", archive.read("README.txt"))
         # The CLI ships as Dokime's and Harmos's executables do: one archive per target, binary at its root.
-        cli = root / "target/package/dev/fixture/rust/helios-mesh-cli-0.1.5-x86_64-unknown-linux-gnu.tar.gz"
+        cli = root / "target/package/dev/fixture/rust/hyphos-cli-0.1.5-x86_64-unknown-linux-gnu.tar.gz"
         with tarfile.open(cli) as archive:
             members = {member.name: member for member in archive.getmembers()}
-            self.assertEqual(sorted(members), ["CHANGELOG.md", "LICENSE", "README.md", "helios-mesh"])
-            self.assertEqual(members["helios-mesh"].mode, 0o755)
-            stream = archive.extractfile(members["helios-mesh"])
+            self.assertEqual(sorted(members), ["CHANGELOG.md", "LICENSE", "README.md", "hyphos"])
+            self.assertEqual(members["hyphos"].mode, 0o755)
+            stream = archive.extractfile(members["hyphos"])
             assert stream is not None
             self.assertEqual(stream.read(), b"host fixture")
-        self.assertEqual(product.binary_bytes(cli, "helios-mesh"), b"host fixture")
+        self.assertEqual(product.binary_bytes(cli, "hyphos"), b"host fixture")
 
 
 # === Public Functions === #

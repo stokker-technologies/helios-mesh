@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -29,8 +29,8 @@ use embassy_sync::channel::{Channel, Receiver, Sender};
 use embassy_time::{Duration, Instant, Timer};
 
 // Local Imports
-use helios_mesh_protocol::motion::{Mechanics, Microsteps, Power, Timing};
-use helios_mesh_protocol::node::InvocationId;
+use hyphos_protocol::motion::{Mechanics, Microsteps, Power, Timing};
+use hyphos_protocol::node::InvocationId;
 
 /* === Constants === */
 

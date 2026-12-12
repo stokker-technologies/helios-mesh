@@ -1,15 +1,15 @@
 # ***
 #
-# Helios Mesh
+# Hyphos
 #
 # SPDX-License-Identifier: Apache-2.0
 #
 # ***
 
 [project]
-name = "helios-mesh-tools"
+name = "hyphos-tools"
 version = "0.0.0"
-description = "Repository automation for Helios Mesh"
+description = "Repository automation for Hyphos"
 requires-python = ">=3.13"
 license = "Apache-2.0"
 dependencies = []
@@ -23,7 +23,7 @@ requires = ["hatchling==1.32.3"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/helios_mesh_tools"]
+packages = ["src/hyphos_tools"]
 
 [tool.ruff]
 target-version = "py313"

@@ -36,6 +36,6 @@ jobs:
           printf '%s\n' 'gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf' > "$hosts"
           test "$(ssh-keygen -lf "$hosts" -E sha256 | awk '{print $2}')" = 'SHA256:eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8'
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$hosts"
-          test "$GITHUB_REPOSITORY" = stokker-technologies/helios-mesh
+          test "$GITHUB_REPOSITORY" = stokker-technologies/hyphos
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git push --no-force --no-follow-tags "$MIRROR_SSH_URL" "HEAD:$GITHUB_REF"

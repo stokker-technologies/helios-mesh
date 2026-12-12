@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// `helios.motion.move_together`: starts absolute turns on both axes at one instant, or none, as one invocation.
+// `hyphos.motion.move_together`: starts absolute turns on both axes at one instant, or none, as one invocation.
 
 /* === Modules === */
 
@@ -23,7 +23,7 @@ use embassy_time::{Duration, Instant};
 
 // Local Imports
 use super::super::{LANES, Requested, Rotator, record_admission};
-use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
+use hyphos::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 

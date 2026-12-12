@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// The Feather RP2040 RFM95 as a Helios board, and its radio and wings as Helios peripherals.
+// The Feather RP2040 RFM95 as a Hyphos board, and its radio and wings as Hyphos peripherals.
 
 /* === Modules === */
 
@@ -20,8 +20,8 @@
 // Third Party Imports
 
 // Local Imports
-use helios_mesh_core::peripheral::{Board, Capabilities, Claim, Electrical, Level, PinDefinition, Role};
-use helios_mesh_protocol::contract::Metadata;
+use hyphos_core::peripheral::{Board, Capabilities, Claim, Electrical, Level, PinDefinition, Role};
+use hyphos_protocol::contract::Metadata;
 
 /* === Constants === */
 
@@ -285,11 +285,11 @@ mod adapters {
         OledFeatherWing, RADIO, RADIO_CLAIMS, RADIO_ELECTRICAL, TFT_CLAIMS, TFT_ELECTRICAL, TFT_FEATHERWING_V2, TftFeatherWing,
     };
     use crate::{MotorResources, MotorWing, OledResources, Radio, RadioLink, TftResources};
-    use helios_mesh_core::{
+    use hyphos_core::{
         boot::Outcome,
         peripheral::{Claim, Electrical, Peripheral},
     };
-    use helios_mesh_protocol::contract::Metadata;
+    use hyphos_protocol::contract::Metadata;
 
     /* === Implementations === */
 
@@ -370,7 +370,7 @@ mod adapters {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use helios_mesh_core::peripheral::{Declaration, verify};
+    use hyphos_core::peripheral::{Declaration, verify};
 
     const fn declaration(metadata: Metadata, claims: &'static [Claim], electrical: Electrical) -> Declaration {
         Declaration {

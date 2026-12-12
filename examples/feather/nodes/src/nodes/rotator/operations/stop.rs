@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// `helios.motion.stop`: cancels the work on one axis's lane, then stops its motor; laneless so it never waits behind a move.
+// `hyphos.motion.stop`: cancels the work on one axis's lane, then stops its motor; laneless so it never waits behind a move.
 
 /* === Modules === */
 
@@ -22,7 +22,7 @@ use embassy_time::Duration;
 
 // Local Imports
 use super::super::Rotator;
-use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
+use hyphos::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 

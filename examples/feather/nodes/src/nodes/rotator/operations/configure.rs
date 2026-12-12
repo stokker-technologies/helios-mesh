@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// `helios.motion.configure`: applies a stepper configuration to both axes, holding both lanes.
+// `hyphos.motion.configure`: applies a stepper configuration to both axes, holding both lanes.
 
 /* === Modules === */
 
@@ -21,7 +21,7 @@
 
 // Local Imports
 use super::super::{Config, LANES, Rotator};
-use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
+use hyphos::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 

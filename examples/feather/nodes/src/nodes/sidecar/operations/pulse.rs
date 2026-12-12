@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// `helios.gpio.pulse`: drives a pin active for a duration, then idle, holding its lane.
+// `hyphos.gpio.pulse`: drives a pin active for a duration, then idle, holding its lane.
 
 /* === Modules === */
 
@@ -22,7 +22,7 @@ use embassy_time::{Duration, Timer};
 
 // Local Imports
 use super::super::Sidecar;
-use helios_mesh::{Context, Handle, LaneSet, RequestError, gpio};
+use hyphos::{Context, Handle, LaneSet, RequestError, gpio};
 
 /* === Constants === */
 

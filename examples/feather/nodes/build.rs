@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -40,7 +40,7 @@
 /* === Private Functions === */
 
 fn main() {
-    helios_mesh_build::configure();
+    hyphos_build::configure();
 }
 
 /* === Tests === */

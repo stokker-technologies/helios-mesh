@@ -1,9 +1,9 @@
 # === Package === #
 
 [package]
-name = "helios-mesh-drivers"
+name = "hyphos-drivers"
 version.workspace = true
-description = "Driver objects behind embedded-hal traits for Helios Mesh firmware."
+description = "Driver objects behind embedded-hal traits for Hyphos firmware."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -17,7 +17,7 @@ publish = false
 
 [dependencies]
 # Local
-helios-mesh-protocol = { workspace = true }
+hyphos-protocol = { workspace = true }
 
 # Git
 

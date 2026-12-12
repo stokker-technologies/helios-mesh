@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -24,7 +24,7 @@ use embassy_time::Timer;
 
 // Local Imports
 use crate::hardware::ValidatedHardware;
-use helios_mesh_protocol::node::Bootloader;
+use hyphos_protocol::node::Bootloader;
 
 /* === Constants === */
 

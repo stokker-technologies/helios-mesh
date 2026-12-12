@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// Shared I2C ownership and adapters for Helios Mesh drivers.
+// Shared I2C ownership and adapters for Hyphos drivers.
 
 /* === Modules === */
 

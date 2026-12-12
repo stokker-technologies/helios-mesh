@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -22,9 +22,9 @@ use embassy_executor::Spawner;
 
 // Local Imports
 use crate::ui;
-use helios_mesh_board_feather_rp2040 as board;
-use helios_mesh_core::ui as core_ui;
-use helios_mesh_drivers::display;
+use hyphos_board_feather_rp2040 as board;
+use hyphos_core::ui as core_ui;
+use hyphos_drivers::display;
 
 /* === Constants === */
 

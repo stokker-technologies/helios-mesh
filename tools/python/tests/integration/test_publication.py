@@ -1,6 +1,6 @@
 # ***
 #
-# Helios Mesh
+# Hyphos
 #
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -28,9 +28,9 @@ from unittest.mock import patch
 
 # Third Party Imports
 # Local Imports
-from helios_mesh_tools.ci import nightly_freshness
-from helios_mesh_tools import policy
-from helios_mesh_tools.release import nightly, registry
+from hyphos_tools.ci import nightly_freshness
+from hyphos_tools import policy
+from hyphos_tools.release import nightly, registry
 
 # Type Checking Imports
 
@@ -60,8 +60,8 @@ class FreshnessTests(unittest.TestCase):
                 for name in (
                     "release.json",
                     "SHA256SUMS",
-                    "helios_mesh-0.1.5-cp310-abi3-manylinux_2_39_x86_64.whl",
-                    "helios_mesh-0.1.5-cp310-abi3-win_amd64.whl",
+                    "hyphos-0.1.5-cp310-abi3-manylinux_2_39_x86_64.whl",
+                    "hyphos-0.1.5-cp310-abi3-win_amd64.whl",
                 )
             ],
         }
@@ -74,7 +74,7 @@ class FreshnessTests(unittest.TestCase):
             incomplete["assets"][-1].update(state=state, size=size)
             self.assertFalse(action["fresh"](incomplete, NEW, NEW))
         mismatched = copy.deepcopy(release)
-        mismatched["assets"][-1]["name"] = "helios_mesh-0.1.4-cp310-abi3-win_amd64.whl"
+        mismatched["assets"][-1]["name"] = "hyphos-0.1.4-cp310-abi3-win_amd64.whl"
         self.assertFalse(action["fresh"](mismatched, NEW, NEW))
 
     def test_missing_release_builds_and_api_errors_fail(self):

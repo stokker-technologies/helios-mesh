@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// The sidecar: the `helios.gpio` operations over two auxiliary pins, one lane each.
+// The sidecar: the `hyphos.gpio` operations over two auxiliary pins, one lane each.
 
 /* === Modules === */
 
@@ -23,8 +23,8 @@ mod operations;
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
 
 // Local Imports
-use helios_mesh::{AuxGpioId, FirmwareVersion, Lane, LaneId, LaneSet, Metadata, Node, RequestError, gpio};
-use helios_mesh_board_feather_rp2040::{AuxiliaryPin, Board};
+use hyphos::{AuxGpioId, FirmwareVersion, Lane, LaneId, LaneSet, Metadata, Node, RequestError, gpio};
+use hyphos_board_feather_rp2040::{AuxiliaryPin, Board};
 
 /* === Constants === */
 
@@ -72,11 +72,11 @@ impl Node for Sidecar {
 
     type Events = ();
 
-    const METADATA: Metadata = Metadata::new(helios_mesh::kinds::SIDECAR, "Sidecar").description("Two auxiliary GPIOs.");
+    const METADATA: Metadata = Metadata::new(hyphos::kinds::SIDECAR, "Sidecar").description("Two auxiliary GPIOs.");
 
     const VERSION: FirmwareVersion = FirmwareVersion::parse(env!("CARGO_PKG_VERSION"));
 
-    const LANES: &'static [Lane] = &[Lane::new("helios.sidecar.gpio_1", "GPIO 1"), Lane::new("helios.sidecar.gpio_2", "GPIO 2")];
+    const LANES: &'static [Lane] = &[Lane::new("hyphos.sidecar.gpio_1", "GPIO 1"), Lane::new("hyphos.sidecar.gpio_2", "GPIO 2")];
 }
 
 /* === Public Functions === */

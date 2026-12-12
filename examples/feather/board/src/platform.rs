@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -28,8 +28,8 @@ use crate::{
     hardware::{Drive, Pull},
     restart,
 };
-use helios_mesh_core::platform::led;
-use helios_mesh_protocol::node::{AUX_GPIO_COUNT, AuxGpioAccess, AuxGpioMode, Bootloader};
+use hyphos_core::platform::led;
+use hyphos_protocol::node::{AUX_GPIO_COUNT, AuxGpioAccess, AuxGpioMode, Bootloader};
 
 /* === Constants === */
 
@@ -57,7 +57,7 @@ impl Platform {
     }
 }
 
-impl helios_mesh_core::platform::Platform for Platform {
+impl hyphos_core::platform::Platform for Platform {
     fn auxiliary_gpio_modes(&self) -> [AuxGpioMode; AUX_GPIO_COUNT] {
         self.auxiliary.with(|gpio_state| gpio_state.modes())
     }

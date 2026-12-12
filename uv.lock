@@ -8,7 +8,7 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "helios-mesh-tools",
+    "hyphos-tools",
 ]
 
 [[package]]
@@ -117,7 +117,7 @@ wheels = [
 ]
 
 [[package]]
-name = "helios-mesh-tools"
+name = "hyphos-tools"
 version = "0.0.0"
 source = { editable = "tools/python" }
 

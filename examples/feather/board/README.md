@@ -10,7 +10,7 @@ stack or prove that its other pins are compatible.
 ### Boards And Peripherals
 
 The board and every attached device are declared as Rust types, and the
-firmware does not build when they could conflict. `helios_mesh_core::peripheral`
+firmware does not build when they could conflict. `hyphos_core::peripheral`
 defines the contract; this crate implements it for the Feather:
 
 - `FeatherRp2040Rfm95` implements `Board`: each `FeatherWing` header role
@@ -88,7 +88,7 @@ CI packages normal images.
 Composition roots build a `Hardware` declaration and call `validate()` before
 `Board::start`. Wing definitions live in the board crate, alongside the pin
 mapping they describe. Portable display and motor behavior remains in
-`helios-mesh-drivers`.
+`hyphos-drivers`.
 
 ```rust
 let hardware = board::Hardware::new()
@@ -138,7 +138,7 @@ unchanged, including a high-impedance request to a reserved pin.
 
 #### Firmware-Timed Pulses
 
-`SidecarNode::pulse_gpio` runs `helios.gpio.pulse` on the selected pin's lane.
+`SidecarNode::pulse_gpio` runs `hyphos.gpio.pulse` on the selected pin's lane.
 The pulse reads the pin allocation: with `Pull::Up` it drives low, awaits its
 local timer, then releases to high impedance with a pulled-up high idle. With
 `Pull::None` or `Pull::Down`, it drives high then low. A cancelled pulse's
@@ -148,19 +148,19 @@ host or radio communication does not cancel the pulse; releasing the lease
 does.
 
 ```rust
-use helios_mesh::{AuxGpioId, ConnectedNode, DeviceSelector, GatewayNode, NodeId};
+use hyphos::{AuxGpioId, ConnectedNode, DeviceSelector, GatewayNode, NodeId};
 use std::time::Duration;
 
 let gateway = GatewayNode::connect(DeviceSelector::Only).await?;
 let ConnectedNode::Sidecar(sidecar) = gateway.connect_node(NodeId(123_456)).await? else {
-    return Err(helios_mesh::Error::Unsupported);
+    return Err(hyphos::Error::Unsupported);
 };
 let invocation = sidecar.pulse_gpio(AuxGpioId(1), Duration::from_secs(1)).await?;
 let result = invocation.completed().await?;
 assert!(result.cleanup_error.is_none());
 ```
 
-Python uses `await sidecar.pulse_gpio(helios_mesh.AuxGpioId(1), timedelta(seconds=1))`.
+Python uses `await sidecar.pulse_gpio(hyphos.AuxGpioId(1), timedelta(seconds=1))`.
 Durations must be whole milliseconds from 1 through 60,000. A pin token comes
 only from `Board::take_auxiliary`, once, after wiring validation. Every drive
 still checks the board's allocation. A mode change while the worker holds the
@@ -193,7 +193,7 @@ appropriate fault containment is a separate hardware requirement.
 The protocol version changes when the GPIO status/error encoding changes;
 all participating boards and the host must use matching firmware. Each node
 reports its own `Node::VERSION` as its firmware version, and its descriptor
-adds the Helios runtime version it was built with.
+adds the Hyphos runtime version it was built with.
 
 ## Motor Setup
 
@@ -233,19 +233,19 @@ before powering radio firmware.
 
 Linux Build produces matching-profile ELF fixtures under
 `target/fixtures/firmware/`. Package converts those bytes to UF2 and assembles
-`target/package/firmware/helios-mesh-firmware-feather-rp2040.zip` without
+`target/package/firmware/hyphos-firmware-feather-rp2040.zip` without
 recompiling. The archive contains:
 
 ```text
 LICENSE
 README.txt
-helios-mesh-node-gateway.uf2
-helios-mesh-node-rotator.uf2
-helios-mesh-node-sidecar.uf2
+hyphos-node-gateway.uf2
+hyphos-node-rotator.uf2
+hyphos-node-sidecar.uf2
 debug/
-  helios-mesh-node-gateway.elf
-  helios-mesh-node-rotator.elf
-  helios-mesh-node-sidecar.elf
+  hyphos-node-gateway.elf
+  hyphos-node-rotator.elf
+  hyphos-node-sidecar.elf
 ```
 
 The README identifies the profile, role hardware, and flashing procedure. ELF
@@ -262,22 +262,22 @@ while connecting USB. A compatible running node can enter the same mode with
 role's UF2 to the mounted `RPI-RP2` volume, or run:
 
 ```sh
-mise run dev:cli -- flash target/package/firmware/helios-mesh-node-sidecar.uf2
+mise run dev:cli -- flash target/package/firmware/hyphos-node-sidecar.uf2
 ```
 
-`helios-mesh build` builds a firmware package's node binaries itself: it
+`hyphos build` builds a firmware package's node binaries itself: it
 cross-compiles each binary for `thumbv6m-none-eabi` in release and writes
-`target/helios/<binary>.uf2`. `helios-mesh flash <binary>` then takes the
+`target/hyphos/<binary>.uf2`. `hyphos flash <binary>` then takes the
 binary's name in place of a path, for example
-`mise run dev:cli -- build -p helios-mesh-nodes -F firmware` followed by
-`mise run dev:cli -- flash helios-mesh-node-sidecar`. Outside this repository,
+`mise run dev:cli -- build -p hyphos-nodes -F firmware` followed by
+`mise run dev:cli -- flash hyphos-node-sidecar`. Outside this repository,
 install the same tool with mise from the GitHub release (the
-`[tools."github:stokker-technologies/helios-mesh"]` entry in the root
-README) and run `helios-mesh build` in the firmware workspace.
+`[tools."github:stokker-technologies/hyphos"]` entry in the root
+README) and run `hyphos build` in the firmware workspace.
 
-`helios-mesh call <operation> '<json>'` invokes any operation a node serves,
+`hyphos call <operation> '<json>'` invokes any operation a node serves,
 custom ones included, with a JSON request shaped by its schema
-(`helios-mesh descriptor` lists them), waits for the invocation, and prints
+(`hyphos descriptor` lists them), waits for the invocation, and prints
 the JSON response.
 
 The CLI refuses to copy unless exactly one BOOTSEL volume is mounted.
@@ -296,7 +296,7 @@ protocol and of the request dispatcher, so any host can flash any board that
 carries it. It is versioned separately from `PROTOCOL_VERSION`, and every image
 must keep it unchanged:
 
-- **Identity.** USB vendor `0xC0DE`, product `0x484E`, the `Helios Node Mesh`
+- **Identity.** USB vendor `0xC0DE`, product `0x484E`, the `Hyphos Node`
   product prefix, and the six-digit node ID as the serial number.
 - **1200 baud touch.** Setting the CDC line coding to 1200 baud enters the USB
   bootloader about 100 ms later. Opening and closing the port at 1200 baud is
@@ -305,7 +305,7 @@ must keep it unchanged:
   bootloader. A marker in RAM that boot leaves uninitialized carries across
   the first press.
 
-The constants live in `helios_mesh_protocol::usb`. Boards running firmware
+The constants live in `hyphos_protocol::usb`. Boards running firmware
 from before the contract need one last flash through the protocol restart or
 the BOOTSEL button; every later flash needs neither.
 
@@ -313,21 +313,21 @@ the BOOTSEL button; every later flash needs neither.
 
 ### Starting A Downstream Firmware Repository
 
-Custom nodes live in their own repository. `helios-mesh new <directory>`
+Custom nodes live in their own repository. `hyphos new <directory>`
 (installed with mise) writes a workspace pinned to the installed release,
 with a `mise.toml` that pins the same command and runs its `test`, `build`,
 `flash` and `simulate` tasks: copies of this board and its drivers to adapt to your hardware, a
 `nodes` crate with a demo node, its RP2040 image and host tests, and a
 `simulator` crate that serves the node behind a pseudo-terminal. Its
-third-party versions are the ones that Helios release builds with; move them
-together with Helios.
+third-party versions are the ones that Hyphos release builds with; move them
+together with Hyphos.
 
 Each node declares `const VERSION: FirmwareVersion =
 FirmwareVersion::parse(env!("CARGO_PKG_VERSION"));`, so it reports its own
-release; its descriptor adds the Helios runtime version. Operation request
+release; its descriptor adds the Hyphos runtime version. Operation request
 and response types derive `serde`'s `Serialize` and `Deserialize` and
 `postcard_schema::Schema`, so the nodes crate depends on `serde` and
-`postcard-schema` (feature `derive`) directly, at the versions Helios uses.
+`postcard-schema` (feature `derive`) directly, at the versions Hyphos uses.
 
 ### Error Boundaries
 
@@ -336,7 +336,7 @@ own modules and become typed causes at crate boundaries. Board hardware
 validation, driver connection, boot registration, and firmware display
 composition return their owning crate's root error.
 
-`helios_mesh_core::Error<E>` retains a flash device's concrete error without allocation;
+`hyphos_core::Error<E>` retains a flash device's concrete error without allocation;
 `E` must implement `Debug` and be `'static` when wrapped at that boundary.
 Invocation snapshots keep a call's error and its cleanup error separately.
 
@@ -344,16 +344,16 @@ Published HAL and radio errors that expose only `Debug` remain typed terminal
 causes. Radio failures retain the original `lora_phy::RadioError` rather than
 collapsing every cause into one marker. Root errors use `thiserror` without
 requiring `std`. The Python adapter translates host errors into its existing
-`HeliosMeshError` exception hierarchy.
+`HyphosError` exception hierarchy.
 
 Native firmware tests use `defmt`'s byte-capture test runtime through development
 dependencies. RP2040 images use `defmt-rtt` through the normal firmware graph.
 
-A node implements `helios_mesh::Node`, and serves each operation `O` it lists
-by implementing `helios_mesh::Handle<O>`. There are no macros, statics, or
+A node implements `hyphos::Node`, and serves each operation `O` it lists
+by implementing `hyphos::Handle<O>`. There are no macros, statics, or
 worker tasks to write: the shared runtime owns the protocol entry points,
 transport rules, replay protection, diagnostics, the worker pool, and every
-invocation record. Firmware authors depend on `helios_mesh` with
+invocation record. Firmware authors depend on `hyphos` with
 `default-features = false` and `features = ["firmware"]`.
 
 ### Sidecar
@@ -376,13 +376,13 @@ Each implementation declares its metadata, the operations it serves, the
 events it emits, and its lanes:
 
 ```rust
-impl helios_mesh::Node for Rotator {
+impl hyphos::Node for Rotator {
     type Config = ();
     type Operations = (motion::MoveTo, motion::MoveRelative, motion::MoveTogether, motion::Stop, motion::SetHome, motion::Configure);
     type Events = ();
 
-    const METADATA: helios_mesh::Metadata = helios_mesh::Metadata::new(helios_mesh::kinds::ROTATOR, "Rotator");
-    const LANES: &'static [helios_mesh::Lane] = &[Lane::new("helios.rotator.axis_1", "Axis 1"), Lane::new("helios.rotator.axis_2", "Axis 2")];
+    const METADATA: hyphos::Metadata = hyphos::Metadata::new(hyphos::kinds::ROTATOR, "Rotator");
+    const LANES: &'static [hyphos::Lane] = &[Lane::new("hyphos.rotator.axis_1", "Axis 1"), Lane::new("hyphos.rotator.axis_2", "Axis 2")];
 }
 ```
 
@@ -413,7 +413,7 @@ One file per operation lives in the node's `operations/` module:
 validation that needs no hardware belongs there, so a bad request is refused
 before it queues. The default holds no lane. `call` is the work: an ordinary
 async function over `&self` that returns the operation's response, which the
-runtime encodes. It may finish at once, like `helios.gpio.configure`, or run
+runtime encodes. It may finish at once, like `hyphos.gpio.configure`, or run
 for minutes, like a move; either way the call is one invocation. Handlers take
 `&self` because several calls run at once: state they change lives behind the
 node's own locks, such as an `embassy_sync` `Mutex` per lane.
@@ -426,7 +426,7 @@ and never replaces the call's own result.
 `Context` carries the call's `invocation()`, `lanes()`, `origin()`,
 `request_id()`, `node_id()`, and `diagnostics()`, the node's stored `config()`,
 and two lane controls: `cancel(lanes)` cancels the work on those lanes, and
-`idle(lanes).await` waits until they are free. `helios.motion.stop` holds no
+`idle(lanes).await` waits until they are free. `hyphos.motion.stop` holds no
 lane, so it never queues behind the move it stops: it cancels the axis's lane,
 waits for that move's cleanup, then stops the motor itself.
 
@@ -442,7 +442,7 @@ queue answers `Busy`; storage never grows.
 
 ### Testing A Node Without Hardware
 
-Two host tools ship with `helios-mesh-core`. `node::testing::Harness`
+Two host tools ship with `hyphos-core`. `node::testing::Harness`
 (feature `std`) runs a node's handlers in a unit test: `call::<O>(&request)`
 admits one invocation, `status(id)` returns its snapshot with the encoded
 response, and `cancel(id)` cancels it. Enable `embassy-time`'s
@@ -455,7 +455,7 @@ package reach it through `--port` or `DeviceSelector.port(...)` exactly as
 they would a board over USB:
 
 ```rust
-use helios_mesh_core::simulator::Simulator;
+use hyphos_core::simulator::Simulator;
 
 fn main() -> std::io::Result<()> {
     let simulator = Simulator::new(Lamp::new()).open()?;
@@ -477,10 +477,10 @@ axis's lane and lock until the motor reports the move settled. If it is
 cancelled, cleanup sends a stop with a distinct control identity and awaits
 that exact acknowledgment, so a late move completion cannot be mistaken for
 it; a failed stop leaves the axis faulted until reboot.
-`helios.motion.move_together` holds both lanes, validates both moves under
+`hyphos.motion.move_together` holds both lanes, validates both moves under
 both locks, and starts both motors at one requested instant as one invocation;
 that shared deadline is not a hardware simultaneity guarantee.
-`helios.motion.configure` holds both lanes and checks both driver mailboxes
+`hyphos.motion.configure` holds both lanes and checks both driver mailboxes
 before changing either.
 
 ### Guaranteed Entry Points And Middleware
@@ -499,7 +499,7 @@ See [Request Pipeline](#request-pipeline) for ordering.
 
 ### Adding A Node Or Operation In A Fork
 
-1. Declare each new operation as a type implementing `helios_mesh::Operation`:
+1. Declare each new operation as a type implementing `hyphos::Operation`:
    a `METADATA` with a dotted identifier, `type Request` and `type Response`
    deriving `Serialize`, `Deserialize`, and `Schema`, and any rule constants
    that differ from the defaults (`USB`, `MESH`, `WRITE`, `PRIORITY`,
@@ -513,20 +513,20 @@ See [Request Pipeline](#request-pipeline) for ordering.
    takes each resource once, composes the runtime and the link manager into
    statics, and ends in `Firmware::new(runtime, links).run().await`. Register
    the firmware binary and its build artifact. The package's `build.rs` calls
-   `helios_mesh_build::configure()`, which writes the RP2040 `memory.x` and
+   `hyphos_build::configure()`, which writes the RP2040 `memory.x` and
    links the binaries with `cortex-m-rt` and `defmt`.
 4. Hosts need no rebuild to reach the node: it connects as
    `ConnectedNode::Generic`, and `NodeHandle::call` (Rust) or
    `operation` with a registered descriptor (Rust, Python) drives its
    operations. The Gateway forwards operations without changes. A typed host
-   wrapper in `helios_mesh` and Python is optional.
+   wrapper in `hyphos` and Python is optional.
 
 The Rust catalogs contain registrations; behavior lives in added sibling files.
 There are no TOML node, request, response, or wing data catalogs.
 
 ## Request Pipeline
 
-`helios-mesh-core::node::Runtime<N, F, P>` owns one node definition, storage, replay,
+`hyphos-core::node::Runtime<N, F, P>` owns one node definition, storage, replay,
 the lease, diagnostics, and transport response queues. Splitting it
 yields one runner and shareable transport handles. USB and mesh enter the same
 runner; a node cannot replace the shared dispatcher by serving operations.
@@ -585,7 +585,7 @@ command from the holder renews it, and it expires after 60 s of silence by
 default. Expiry is frozen while any invocation runs. USB takes the lease from a
 gateway, never the reverse; a rebooted gateway reclaims its own lease on its
 next write; any other write answers `Leased { holder }`. See the host
-[lease contract](../../../crates/system/helios-mesh/README.md#leases) for the operations.
+[lease contract](../../../crates/system/hyphos/README.md#leases) for the operations.
 
 A lease is the node's activation, as in Harmos. `Node::initialize(holder)` runs
 when a caller takes the lease, before its first write runs; an error refuses
@@ -776,7 +776,7 @@ peripheral states at boot (by boot-order index), and driver-level events like an
 baud change. `mise run dev:cli -- events` (optionally `--node <id>` to reach a
 remote node over the mesh) reads it; `mise run dev:cli -- record journal.jsonl`
 follows it into a JSONL file using the versioned record schema in
-`helios_mesh::journal`.
+`hyphos::journal`.
 
 Because the journal is RAM-only, **capture it before power-cycling a node**.
 A journal that would have explained a failure is gone the moment the board
@@ -828,8 +828,8 @@ the malformed-packet signature. Follow with the existing ten-minute soak below.
 ### Flashing Across A Protocol Bump
 
 `mise run build --profile release` produces ELFs; `mise run package --profile release`
-is the one that produces flashable UF2 images. `helios-mesh flash <uf2> --device
-<id>` (or `helios-mesh --device <id> flash <uf2>`) schedules the bootloader restart
+is the one that produces flashable UF2 images. `hyphos flash <uf2> --device
+<id>` (or `hyphos --device <id> flash <uf2>`) schedules the bootloader restart
 and copies the image.
 
 Boards on the [maintenance contract](#maintenance-contract) cross a
@@ -855,7 +855,7 @@ node's dispatcher, mesh service, or motion. See [Runtime Topology](#runtime-topo
 separate loops of the link manager, so a blocked write never stops reading.
 
 **Windows exclusive-open handle leak on implicit connect.** Probing every
-attached port to find the sole Helios Mesh device used to leave every _losing_
+attached port to find the sole Hyphos device used to leave every _losing_
 probe's port handle open for the process's entire life on Windows (an
 "Access is denied" class failure on a second attempt to open that port).
 Fixed host-side: the winning connection is reused rather than reopened, and

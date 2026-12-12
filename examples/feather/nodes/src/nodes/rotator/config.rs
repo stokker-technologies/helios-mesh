@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -20,8 +20,8 @@
 // Third Party Imports
 
 // Local Imports
-use helios_mesh::motion::{Configuration, StepperConfiguration};
-use helios_mesh_drivers::motor;
+use hyphos::motion::{Configuration, StepperConfiguration};
+use hyphos_drivers::motor;
 
 /* === Constants === */
 
@@ -79,7 +79,7 @@ impl TryFrom<&Configuration> for Config {
 
 #[cfg(test)]
 mod tests {
-    use helios_mesh::motion::{Limits, Mechanics, Microsteps, Power};
+    use hyphos::motion::{Limits, Mechanics, Microsteps, Power};
 
     use super::*;
 

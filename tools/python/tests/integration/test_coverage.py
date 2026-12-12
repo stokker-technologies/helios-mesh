@@ -1,6 +1,6 @@
 # ***
 #
-# Helios Mesh
+# Hyphos
 #
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -23,7 +23,7 @@ from xml.etree import ElementTree
 # Third Party Imports
 
 # Local Imports
-from helios_mesh_tools.test import policy, report, run
+from hyphos_tools.test import policy, report, run
 
 # Type Checking Imports
 
