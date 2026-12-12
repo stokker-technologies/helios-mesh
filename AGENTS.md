@@ -1,20 +1,20 @@
 # Repository Instructions
 
-Hyphos is a Rust library, gateway, and Python package for controlling
+Helios Mesh is a Rust library, gateway, and Python package for controlling
 RP2040 LoRa mesh nodes (Feather RP2040 RFM95). Read
 [CONTRIBUTING.md](CONTRIBUTING.md) for the full task and CI reference.
 
-Contracts live in `crates/system/hyphos/README.md` (host API, wire rules)
+Contracts live in `crates/system/helios-mesh/README.md` (host API, wire rules)
 and `examples/feather/board/README.md` (hardware,
 wiring, flashing). Update them in the same change as the behavior.
 
 ## Vocabulary
 
 Follow Harmos. The node runtime is the host; modules are compile-time plugins
-with dotted ids (`hyphos.motion`). Hosts call **operations** by dotted name
-(`node.status`, `hyphos.motion.move_to`); work that outlives its response is an
+with dotted ids (`helios.motion`). Hosts call **operations** by dotted name
+(`node.status`, `helios.motion.move_to`); work that outlives its response is an
 **invocation**, executed by a firmware job. Node kinds are dotted labels
-(`hyphos.gateway`, `hyphos.rotator`, `hyphos.sidecar`). The Gateway is an
+(`helios.gateway`, `helios.rotator`, `helios.sidecar`). The Gateway is an
 opaque router.
 
 ## Firmware
