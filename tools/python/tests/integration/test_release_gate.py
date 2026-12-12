@@ -355,6 +355,7 @@ class ReleaseReviewTests(unittest.TestCase):
         self.commit = self.enterContext(patch.object(release_run, "_commit_review"))
         self.close = self.enterContext(patch.object(registry, "close_review"))
         self.delete = self.enterContext(patch.object(registry, "delete_branch"))
+        self.update_review = registry.update_review
         self.update = self.enterContext(patch.object(registry, "update_review"))
         self.create = self.enterContext(patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)))
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -370,6 +371,11 @@ class ReleaseReviewTests(unittest.TestCase):
         self.update.assert_called_once_with(self.settings, current, "chore(release): prepare v0.1.7", "notes\n")
         self.create.assert_not_called()
         self.close.assert_not_called()
+
+    def test_refreshing_reopens_the_review_github_closed_when_the_branch_restarted(self) -> None:
+        with patch.object(registry, "document") as document:
+            self.update_review(self.settings, self.review(81, "v0.1.7"), "title", "body")
+        document.assert_called_once_with(self.settings, "pulls/81", "PATCH", {"title": "title", "body": "body", "state": "open"})
 
     def test_newer_version_supersedes_an_older_review(self) -> None:
         older = self.review(80, "v0.1.6")
