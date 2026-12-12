@@ -84,7 +84,7 @@ class LayoutTests(unittest.TestCase):
         notices = root / "notices"
         notices.mkdir()
         for name in compliance.NOTICES:
-            (notices / name).write_text(f"{name} text\n")
+            (notices / name).write_bytes(f"{name} text\n".encode())
         tarball = root / "helios-mesh-cli-0.1.7-x86_64-unknown-linux-gnu.tar.gz"
         with tarfile.open(tarball, "x:gz") as archive:
             info = tarfile.TarInfo("helios-mesh")
