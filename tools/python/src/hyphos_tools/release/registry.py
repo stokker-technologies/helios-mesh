@@ -317,9 +317,12 @@ def close_review(settings: dict, review: dict) -> None:
 
 
 def update_review(settings: dict, review: dict, title: str, body: str) -> None:
-    """Refresh The Standing Release Review's Title And Notes In Place."""
+    """Refresh The Standing Release Review's Title And Notes In Place.
+
+    Restarting The Branch From dev Leaves A GitHub Pull Request With No Diff, Which GitHub Closes On The Spot; Reopen It.
+    """
     if settings["provider"] == "github":
-        document(settings, f"pulls/{review['number']}", "PATCH", {"title": title, "body": body})
+        document(settings, f"pulls/{review['number']}", "PATCH", {"title": title, "body": body, "state": "open"})
     else:
         document(settings, f"merge_requests/{review['iid']}", "PUT", {"title": title, "description": body})
 
