@@ -40,7 +40,7 @@ def fresh(release: dict, tagged: str, sha: str) -> bool:
     if f"/commit/{sha})" not in release.get("body", ""):
         return False
     assets = {item["name"] for item in release.get("assets", []) if item.get("state") == "uploaded" and item.get("size", 0) > 0}
-    if not {"CHANGELOG.md", "SHA256SUMS"} <= assets:
+    if not {"release.json", "SHA256SUMS"} <= assets:
         return False
     try:
         wheel_inventory(sorted(assets), ["linux-x86_64", "windows-x86_64"])

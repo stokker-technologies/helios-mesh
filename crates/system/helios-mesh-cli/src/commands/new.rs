@@ -80,12 +80,7 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         fs::write(target, substitute(contents, &names))?;
     }
     println!("created {} ({} node `{}`)", args.path.display(), names.name, names.identifier);
-    println!(
-        "next: cd {} && cargo test -p {}-nodes && helios-mesh build -p {}-nodes -F firmware",
-        args.path.display(),
-        names.name,
-        names.name
-    );
+    println!("next: cd {} && mise trust && mise install && mise run test && mise run build", args.path.display());
     Ok(())
 }
 

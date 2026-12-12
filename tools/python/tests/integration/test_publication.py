@@ -58,7 +58,7 @@ class FreshnessTests(unittest.TestCase):
             "assets": [
                 {"name": name, "state": "uploaded", "size": 1}
                 for name in (
-                    "CHANGELOG.md",
+                    "release.json",
                     "SHA256SUMS",
                     "helios_mesh-0.1.5-cp310-abi3-manylinux_2_39_x86_64.whl",
                     "helios_mesh-0.1.5-cp310-abi3-win_amd64.whl",

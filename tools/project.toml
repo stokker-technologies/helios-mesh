@@ -43,7 +43,6 @@ lock_commands = [
     "crates/system/helios-mesh-python",
   ],
 ]
-package = "helios-mesh-cli"
 product = "helios-mesh"
 provider = "github"
 repository = "stokker-technologies/helios-mesh"
@@ -52,21 +51,21 @@ tests = ["unit-rust", "integration-rust", "acceptance-rust", "acceptance-python"
 
 [[release.assets]]
 kind = "tool"
-name = "{product}-{version}-x86_64-unknown-linux-gnu"
-path = "target/package/{profile}/{target}/rust/helios-mesh"
-target = "linux-x86_64"
-
-[[release.assets]]
-kind = "tool"
-name = "{product}-{version}-x86_64-pc-windows-msvc.exe"
-path = "target/package/{profile}/{target}/rust/helios-mesh.exe"
-target = "windows-x86_64"
-
-[[release.assets]]
-kind = "tool"
-name = "{product}-{version}-{target}-firmware-feather-rp2040.zip"
+name = "{product}-firmware-{version}-thumbv6m-none-eabi.zip"
 path = "target/package/{profile}/{target}/rust/firmware/helios-mesh-firmware-feather-rp2040.zip"
 target = "linux-x86_64"
+
+[[package.executables]]
+command = "helios-mesh"
+installers = ["mise"]
+name = "helios-mesh-cli"
+package = "helios-mesh-cli"
+release = true
+verify = ["--version"]
+
+[package.executables.targets]
+linux-x86_64 = "x86_64-unknown-linux-gnu"
+windows-x86_64 = "x86_64-pc-windows-msvc"
 
 [version]
 files = ["Cargo.toml"]

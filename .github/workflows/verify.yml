@@ -23,6 +23,7 @@ env:
   GIT_CONFIG_VALUE_0: 'true'
   PROFILE: ${{ inputs.profile }}
   MISE_LOCKED: '1'
+  MISE_EXPERIMENTAL: '1'
   CARGO_INCREMENTAL: '0'
   CARGO_HOME: ${{ github.workspace }}/.cache/cargo
   UV_CACHE_DIR: ${{ github.workspace }}/.cache/uv

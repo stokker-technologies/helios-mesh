@@ -271,9 +271,9 @@ cross-compiles each binary for `thumbv6m-none-eabi` in release and writes
 binary's name in place of a path, for example
 `mise run dev:cli -- build -p helios-mesh-nodes -F firmware` followed by
 `mise run dev:cli -- flash helios-mesh-node-sidecar`. Outside this repository,
-install the same tool with `cargo install helios-mesh-cli` (or take the
-binary from a GitHub release) and run `helios-mesh build` in the firmware
-workspace.
+install the same tool with mise from the GitHub release (the
+`[tools."github:stokker-technologies/helios-mesh"]` entry in the root
+README) and run `helios-mesh build` in the firmware workspace.
 
 `helios-mesh call <operation> '<json>'` invokes any operation a node serves,
 custom ones included, with a JSON request shaped by its schema
@@ -314,8 +314,9 @@ the BOOTSEL button; every later flash needs neither.
 ### Starting A Downstream Firmware Repository
 
 Custom nodes live in their own repository. `helios-mesh new <directory>`
-(`cargo install helios-mesh-cli`) writes a workspace pinned to the installed
-release: copies of this board and its drivers to adapt to your hardware, a
+(installed with mise) writes a workspace pinned to the installed release,
+with a `mise.toml` that pins the same command and runs its `test`, `build`,
+`flash` and `simulate` tasks: copies of this board and its drivers to adapt to your hardware, a
 `nodes` crate with a demo node, its RP2040 image and host tests, and a
 `simulator` crate that serves the node behind a pseudo-terminal. Its
 third-party versions are the ones that Helios release builds with; move them

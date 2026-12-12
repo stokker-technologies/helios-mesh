@@ -10,6 +10,7 @@
 # === Imports === #
 
 # Standard Library Imports
+import json
 import os
 import re
 import sys
@@ -68,10 +69,12 @@ def publish(directory: Path) -> None:
     with policy.credential_free(settings, profile=PROFILE):
         run._refuse_overrides(directory)
         content = _notes(directory, settings, sha, source_run, previous_notes)
-        run.stage_packages(directory, settings, profile=PROFILE, targets=list(settings.get("targets", [])), release_notes=content)
+        run.stage_packages(
+            directory, settings, profile=PROFILE, targets=list(settings.get("targets", [])), release_notes=content, channel=TAG
+        )
 
     files = layout.uploads(directory, staged=True)
-    notes = (directory / run.ASSETS / run.SHARED / "CHANGELOG.md").read_text(encoding="utf-8")
+    notes = json.loads((directory / run.ASSETS / run.SHARED / run.INDEX).read_text(encoding="utf-8"))["notes"]
     if github:
         _github(directory, settings, files, sha, identifier, notes)
     else:

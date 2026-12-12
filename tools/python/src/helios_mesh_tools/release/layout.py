@@ -16,6 +16,7 @@ import json
 import re
 import stat
 import tarfile
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -55,8 +56,6 @@ def triple(directory: Path, settings: dict, target: str) -> str:
 
 def asset_name(directory: Path, settings: dict, definition: dict, selected: str, tag: str, source: Path) -> str | None:
     """Accept Only The Locked Download Kinds; Product Examples And Registry Artifacts Stay Out."""
-    if source.name == "latest.json":
-        return "latest.json"
     if source.suffix == ".whl":
         return source.name
     parts = source.relative_to(directory).parts
@@ -193,6 +192,62 @@ def plugin_archives(directory: Path, root: Path, bundles: list[dict]) -> list[Pa
                     archive.addfile(metadata, io.BytesIO(data))
         outputs.append(destination)
     return outputs
+
+
+def download_url(settings: dict, tag: str, name: str) -> str:
+    """The Public Download Of One Release Asset Under Its Tag, From The Declared Provider."""
+    quoted = f"{urllib.parse.quote(tag, safe='')}/{urllib.parse.quote(name, safe='')}"
+    if settings["provider"] == "github":
+        return f"https://github.com/{settings['repository']}/releases/download/{quoted}"
+    base = settings.get("api_url", "https://gitlab.com/api/v4").removesuffix("/api/v4")
+    return f"{base}/{settings['project_id']}/-/releases/{quoted.replace('/', '/downloads/', 1)}"
+
+
+def classify(settings: dict, name: str) -> dict:
+    """Read Kind, OS, Architecture And Format Back From The Asset Names This Tooling Produces."""
+    product = re.escape(settings["product"])
+    for family in ("compliance", "docs", "reports"):
+        if re.fullmatch(rf"{product}-{family}-.+\.zip", name):
+            return {"kind": family, "os": "any", "arch": "any", "format": "zip"}
+    match = re.fullmatch(rf"{product}-firmware-.+-(thumbv[0-9a-z]+)-none-[a-z]+\.zip", name)
+    if match:
+        return {"kind": "firmware", "os": "none", "arch": match[1], "format": "zip"}
+    match = re.fullmatch(rf"{product}-cli-.+-(x86_64|aarch64)-[a-z0-9_]+-(linux|windows|darwin)[a-z0-9_-]*(\.zip|\.tar\.gz)", name)
+    if match:
+        return {"kind": "cli", "os": {"darwin": "macos"}.get(match[2], match[2]), "arch": match[1], "format": match[3][1:]}
+    match = re.fullmatch(r"[a-z0-9_]+-[0-9][^-]*-cp[0-9]+-abi3-(.+)\.whl", name)
+    if match:
+        os_name = "windows" if match[1].startswith("win") else "macos" if match[1].startswith("macosx") else "linux"
+        arch = "x86_64" if match[1].endswith(("x86_64", "amd64")) else "aarch64" if match[1].endswith(("aarch64", "arm64")) else "any"
+        return {"kind": "sdk-python", "os": os_name, "arch": arch, "format": "whl"}
+    raise policy.ToolError(
+        f"unsupported release download: {name}; declare it in release.assets with a name the download manifest classifies"
+    )
+
+
+def downloads(settings: dict, *, version: str, channel: str, tag: str, published: str, files: list[dict], sums: str) -> dict:
+    """The Download Manifest: Every Staged Upload Classified, Linked Under Its Tag, Hashed From SHA256SUMS."""
+    digests = {}
+    for line in sums.splitlines():
+        digest, separator, name = line.partition("  ")
+        if not separator or name in digests:
+            raise policy.ToolError("invalid or duplicate SHA256SUMS entry")
+        digests[name] = digest
+    artifacts = []
+    for item in sorted(files, key=lambda entry: entry["name"]):
+        digest = digests.get(item["name"])
+        if digest is None:
+            raise policy.ToolError(f"SHA256SUMS does not list {item['name']}")
+        artifacts.append(
+            {
+                **classify(settings, item["name"]),
+                "name": item["name"],
+                "url": download_url(settings, tag, item["name"]),
+                "size": item["size"],
+                "sha256": digest,
+            }
+        )
+    return {"version": version, "channel": channel, "tag": tag, "pub_date": published, "artifacts": artifacts}
 
 
 def upload_manifest(directory: Path, root: Path, files: list[dict]) -> None:
