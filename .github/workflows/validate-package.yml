@@ -28,7 +28,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
-      MISE_ENABLE_TOOLS: ${{ matrix.platform == 'unix' && 'python,rust,sccache,uv' || 'python,uv' }}
+      MISE_ENABLE_TOOLS: ${{ matrix.platform == 'unix' && 'python,rust,sccache,uv,git-cliff' || 'python,uv,git-cliff' }}
       COMPILER_CACHE_BACKEND: disk
       COMPILER_CACHE_MODE: READ_WRITE
       SCCACHE_DIR: ${{ github.workspace }}/.cache/sccache

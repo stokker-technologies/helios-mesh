@@ -103,10 +103,11 @@ crates.io and PyPI without credentials. Merging the review is the release: once
 tag, publishes crates, and fast-forwards `main` to that commit. The tag
 workflow publishes and verifies the native packages and the wheels. git-cliff
 (`tools/config/cliff.toml`) plans the version; release notes come from
-Conventional Commits at tag time. Downloads include the firmware ZIP, host binaries, wheels,
-and `SHA256SUMS`; the Linux label on the firmware download names its build host,
-while its contents target RP2040.
-Native CLI download names contain the actual Rust target triple.
+Conventional Commits at tag time. Downloads follow the Dokime and Harmos layout
+(see the README): `helios-mesh-cli-<version>-<triple>` archives that mise
+installs, the `thumbv6m-none-eabi` firmware ZIP, wheels, the compliance ZIP,
+`release.json` and `SHA256SUMS`. Release verification installs the published
+CLI through mise. The CLI crate does not publish to crates.io.
 
 Use one pull request into `dev` and squash immediately when provider protections permit it. Ordinary dev pushes run quick checks and Product Build only; reviews run tests and packaging. Release reviews run the full release gate and rehearsal on the exact tree that is tagged. Never bypass existing protections. Nightly publication waits for build and package while suites run independently; a started publisher is never cancelled.
 

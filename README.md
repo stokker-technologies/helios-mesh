@@ -270,7 +270,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, validation, and pull requests.
 Helios Mesh is developed by [Stokker Technologies](https://github.com/stokker-technologies).
 
 Helios Mesh is in active development before 1.0. Pin the revision you use and
-expect API changes before 1.0. The wire protocol is version **18** and requires
+expect API changes before 1.0. The wire protocol is version **22** and requires
 an exact match between host software and every participating board.
 
 Native Linux and Windows CI validates host behavior and wheel imports. Linux
@@ -279,8 +279,35 @@ physical RF or electrical behavior, and macOS is not certified by CI.
 
 Stable releases provide [CLI and firmware downloads](https://github.com/stokker-technologies/helios-mesh/releases),
 [PyPI wheels](https://pypi.org/project/helios-mesh/), and [Rust libraries](https://crates.io/crates/helios-mesh).
-Use `helios-mesh = "0.1"` in Cargo or `uv add helios-mesh` for Python, and
-`cargo install helios-mesh-cli` for the `helios-mesh` command.
+Use `helios-mesh = "0.1"` in Cargo or `uv add helios-mesh` for Python. Install the `helios-mesh` command with
+[mise](https://mise.jdx.dev) by adding it to the project's `mise.toml`, with a release version or `nightly`:
+
+```toml
+[tools."github:stokker-technologies/helios-mesh"]
+version = "0.1.6"
+platforms.windows-x64 = { asset_pattern = "helios-mesh-cli-*-x86_64-pc-windows-msvc.zip" }
+platforms.linux-x64 = { asset_pattern = "helios-mesh-cli-*-x86_64-unknown-linux-gnu.tar.gz" }
+```
+
+```sh
+mise install
+helios-mesh --version
+```
+
+A Python project keeps `uv` and this entry in one `mise.toml` and the `helios-mesh` package at the same version in
+`pyproject.toml`. `helios-mesh new <directory>` writes a firmware workspace whose `mise.toml` already pins the
+command to the release that created it.
+
+Each release ships the same file layout as Dokime and Harmos:
+
+| Download | Contents |
+| --- | --- |
+| `helios-mesh-cli-<version>-<target>.tar.gz` / `.zip` | The `helios-mesh` command with `LICENSE`, `README.md`, `CHANGELOG.md`, `NOTICE` and `THIRD-PARTY-NOTICES` |
+| `helios-mesh-firmware-<version>-thumbv6m-none-eabi.zip` | Feather RP2040 UF2 images, their ELF files and flashing notes |
+| `helios_mesh-<version>-cp310-abi3-<platform>.whl` | The Python wheels also published to PyPI |
+| `helios-mesh-compliance-<version>.zip` | License notices and CycloneDX inventories of the locked Cargo graph per target |
+| `release.json` | Release notes and a manifest of every download with its kind, platform, URL, size and SHA-256 |
+| `SHA256SUMS` | Checksums of every other download |
 The mutable [nightly prerelease](https://github.com/stokker-technologies/helios-mesh/releases/tag/nightly)
 contains a release-profile build of changed `dev`; its notes record independent suite results.
 

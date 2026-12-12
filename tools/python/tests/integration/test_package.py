@@ -12,6 +12,7 @@
 
 # Standard Library Imports
 import os
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +29,23 @@ from helios_mesh_tools.package import product
 # === Public Exports === #
 
 # === Constants === #
+
+PROJECT = """
+[version]
+value = "0.1.5"
+
+[[package.executables]]
+command = "helios-mesh"
+installers = ["mise"]
+name = "helios-mesh-cli"
+package = "helios-mesh-cli"
+release = true
+verify = ["--version"]
+
+[package.executables.targets]
+linux-x86_64 = "x86_64-unknown-linux-gnu"
+windows-x86_64 = "x86_64-pc-windows-msvc"
+"""
 
 # === Types === #
 
@@ -79,7 +97,13 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         (root / "LICENSE").write_bytes(b"license fixture")
+        (root / "README.md").write_bytes(b"readme fixture")
         (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.5"\n')
+        (root / "tools").mkdir()
+        (root / "tools/project.toml").write_text(PROJECT)
+        protocol = root / "crates/common/helios-mesh-protocol/src/wire"
+        protocol.mkdir(parents=True)
+        (protocol / "mod.rs").write_text("pub const PROTOCOL_VERSION: u8 = 22;\n")
         converter = root / "converter"
         converter.write_bytes(b"prepared converter")
         built = root / "target/build/dev/fixture"
@@ -102,6 +126,8 @@ class PackageTests(unittest.TestCase):
         self.enterContext(patch.object(product, "spawn_flags", return_value=12345))
         with (
             patch.object(product, "ROOT", root),
+            patch.object(product.paths, "target", return_value="linux-x86_64"),
+            patch.object(product.changelog, "notes", return_value="notes fixture\n"),
             patch.object(product.paths, "output", side_effect=output),
             patch.object(product.platform, "system", return_value="Linux"),
             patch.object(product.subprocess, "check_output", return_value=str(converter)) as lookup,
@@ -121,6 +147,17 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(archive.read(f"helios-mesh-node-{role}.uf2"), b"UF2" + bytes([index]))
                 self.assertEqual(archive.read(f"debug/helios-mesh-node-{role}.elf"), bytes([index]))
             self.assertEqual(archive.read("LICENSE"), b"license fixture")
+            self.assertIn(b"Wire Protocol: 22", archive.read("README.txt"))
+        # The CLI ships as Dokime's and Harmos's executables do: one archive per target, binary at its root.
+        cli = root / "target/package/dev/fixture/rust/helios-mesh-cli-0.1.5-x86_64-unknown-linux-gnu.tar.gz"
+        with tarfile.open(cli) as archive:
+            members = {member.name: member for member in archive.getmembers()}
+            self.assertEqual(sorted(members), ["CHANGELOG.md", "LICENSE", "README.md", "helios-mesh"])
+            self.assertEqual(members["helios-mesh"].mode, 0o755)
+            stream = archive.extractfile(members["helios-mesh"])
+            assert stream is not None
+            self.assertEqual(stream.read(), b"host fixture")
+        self.assertEqual(product.binary_bytes(cli, "helios-mesh"), b"host fixture")
 
 
 # === Public Functions === #

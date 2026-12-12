@@ -124,7 +124,7 @@ class ReleaseGateTests(unittest.TestCase):
         for channel in ("stable", "nightly"):
             with self.subTest(channel=channel):
                 release_run.rehearse(ROOT, settings, channel=channel)
-                stage.assert_called_with(ROOT, settings, profile="release", targets=["linux-x86_64"])
+                stage.assert_called_with(ROOT, settings, profile="release", targets=["linux-x86_64"], channel=channel)
                 self.assertEqual(pins.call_args.kwargs["warn"], channel == "nightly")
                 python.assert_called_with(ROOT, settings, dry_run=True)
 

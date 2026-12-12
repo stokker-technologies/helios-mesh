@@ -352,7 +352,7 @@ login. Windows exposes the node as a COM port without an additional driver.
 The Python distribution is named `helios-mesh` and imports as `helios_mesh`.
 Build with `mise run build --profile dev`; `mise run dev:python` installs the
 extension for local development. Wheels are ABI3 packages for each native host.
-Stable releases publish Rust libraries and the CLI (`cargo install helios-mesh-cli`, binary `helios-mesh`) to crates.io, ABI3 wheels to PyPI, and CLI and firmware downloads to GitHub.
+Stable releases publish Rust libraries to crates.io, ABI3 wheels to PyPI, and CLI archives, firmware, wheels, compliance notices, `release.json` and `SHA256SUMS` to GitHub. The CLI (binary `helios-mesh`) is not on crates.io; consumers install it with mise from the GitHub release (`github:stokker-technologies/helios-mesh`, asset `helios-mesh-cli-*-<target>`).
 Protected `ci.yml` jobs use trusted publishing in the `release` environment.
 Source builds do not require a published package.
 

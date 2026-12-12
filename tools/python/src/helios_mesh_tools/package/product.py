@@ -14,10 +14,11 @@
 # Standard Library Imports
 import argparse
 import hashlib
+import io
 import os
 import platform
 import re
-import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -30,6 +31,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from .. import policy, temporary
 from ..build import paths
 from ..process import spawn_flags
+from . import changelog
 
 # Type Checking Imports
 
@@ -233,6 +235,41 @@ def installed(directory: Path, settings: dict, root: Path, target: str) -> None:
                 )
 
 
+def archive_executable(source: Path, binary: str, output: Path) -> None:
+    """Archive One Executable With Its License, README And Release Notes, The Layout Dokime And Harmos Ship."""
+    version = policy.config(ROOT)["version"]["value"]
+    contents = [
+        (source.read_bytes(), binary, 0o755),
+        ((ROOT / "LICENSE").read_bytes(), "LICENSE", 0o644),
+        ((ROOT / "README.md").read_bytes(), "README.md", 0o644),
+        (changelog.notes(ROOT, "v" + version).encode(), "CHANGELOG.md", 0o644),
+    ]
+    if output.name.endswith(".zip"):
+        with ZipFile(output, "x") as archive:
+            for data, name, mode in contents:
+                info = ZipInfo(name)
+                info.create_system = 3
+                info.external_attr = (stat.S_IFREG | mode) << 16
+                info.compress_type = ZIP_DEFLATED
+                archive.writestr(info, data)
+        return
+    with tarfile.open(output, "x:gz") as archive:
+        for data, name, mode in contents:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = mode
+            archive.addfile(info, io.BytesIO(data))
+
+
+def protocol_version() -> int:
+    """The Wire Protocol Version The Firmware Speaks, Read From Its Single Definition."""
+    source = (ROOT / "crates/common/helios-mesh-protocol/src/wire/mod.rs").read_text(encoding="utf-8")
+    match = re.search(r"pub const PROTOCOL_VERSION: u8 = ([0-9]+);", source)
+    if match is None:
+        raise policy.ToolError("the wire protocol version is not declared in helios-mesh-protocol")
+    return int(match[1])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", choices=("dev", "release"), default="dev")
@@ -247,9 +284,10 @@ def main() -> None:
         paths.replace(ROOT, product / "python", destination)
         return
 
-    executable = "helios-mesh.exe" if os.name == "nt" else "helios-mesh"
     with temporary.directory() as staging:
-        shutil.copy2(product / "bin" / executable, staging / executable)
+        for item in definitions(ROOT, options.profile, paths.target()):
+            if "triple" in item:
+                archive_executable(product / "bin" / item["binary"], item["binary"], staging / item["output"])
         if platform.system() == "Linux":
             if not options.firmware_converter:
                 raise ValueError("Linux firmware packaging requires the pinned converter selection")
@@ -284,7 +322,7 @@ def main() -> None:
             entries["README.txt"] = (
                 "Helios Mesh Firmware - Feather RP2040\n\n"
                 f"Version: {tomllib.loads((ROOT / 'Cargo.toml').read_text())['workspace']['package']['version']}\n"
-                "Wire Protocol: 14\n"
+                f"Wire Protocol: {protocol_version()}\n"
                 f"Build Profile: {options.profile}\n"
                 "Standard Hardware: Feather RP2040 with RFM95 radio and the declared FeatherWing.\n"
                 "Gateway: TFT FeatherWing V2. Rotator: Motor FeatherWing. Sidecar: OLED FeatherWing.\n\n"
@@ -293,7 +331,7 @@ def main() -> None:
                 "Extract this archive, then select the UF2 matching the board's attached hardware.\n"
                 "Hold BOOTSEL while connecting USB, then copy that UF2 to the RPI-RP2 volume.\n"
                 "Flash one board at a time. The debug directory holds the matching ELF images.\n"
-                "The firmware runs on RP2040; the Linux label identifies its build host.\n\n"
+                "\n"
                 "Use host software and firmware from the same revision and wire protocol version.\n"
                 "Attach suitable antennas before powering radio firmware. Read the board safety guide:\n"
                 "https://github.com/stokker-technologies/helios-mesh/blob/dev/"
