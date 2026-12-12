@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -83,16 +83,15 @@ mod resource {
 
     /* === Type Aliases === */
 
-    type I2cDevice =
-        helios_mesh_drivers::bus::i2c1_baud::PolledI2cDevice<'static, embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex>;
-    pub type MotorWing = helios_mesh_drivers::motor::wing::Wing<I2cDevice>;
-    pub type MotorRunner = helios_mesh_drivers::motor::wing::WingRunner<I2cDevice>;
+    type I2cDevice = hyphos_drivers::bus::i2c1_baud::PolledI2cDevice<'static, embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex>;
+    pub type MotorWing = hyphos_drivers::motor::wing::Wing<I2cDevice>;
+    pub type MotorRunner = hyphos_drivers::motor::wing::WingRunner<I2cDevice>;
 
     /* === Structs === */
 
     #[derive(Debug, thiserror::Error)]
     #[error("motor initialization failed: {0}")]
-    pub struct MotorUnavailable(#[source] pub helios_mesh_drivers::Error<<I2cDevice as embedded_hal::i2c::ErrorType>::Error>);
+    pub struct MotorUnavailable(#[source] pub hyphos_drivers::Error<<I2cDevice as embedded_hal::i2c::ErrorType>::Error>);
 
     pub struct MotorResources {
         i2c: &'static I2cBus,
@@ -110,7 +109,7 @@ mod resource {
         }
         pub async fn connect(self) -> crate::Result<MotorWing> {
             let mut config = embassy_rp::i2c::Config::default();
-            config.frequency = helios_mesh_drivers::motor::wing::MAXIMUM_I2C_FREQUENCY_HZ;
+            config.frequency = hyphos_drivers::motor::wing::MAXIMUM_I2C_FREQUENCY_HZ;
             MotorWing::connect(self.i2c.polled_device(config)).await.map_err(|error| MotorUnavailable(error).into())
         }
     }

@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -21,7 +21,7 @@
 
 // Local Imports
 use crate::hardware::{AUXILIARY_PINS, Auxiliary, Drive, Pull, ValidatedHardware, authorize};
-use helios_mesh_protocol::node::{AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode};
+use hyphos_protocol::node::{AuxGpioAccess, AuxGpioError, AuxGpioId, AuxGpioMode};
 
 /* === Constants === */
 

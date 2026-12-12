@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -28,7 +28,7 @@ use pwm_pca9685::{Address, ChannelOnOffControl, Error, Pca9685};
 // Local Imports
 use super::{Direction, Duty, StepTiming, StepperDriver, micros};
 use crate::bus::i2c::I2cBatch;
-use helios_mesh_protocol::motion::Microsteps;
+use hyphos_protocol::motion::Microsteps;
 
 /* === Constants === */
 

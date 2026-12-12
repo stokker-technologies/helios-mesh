@@ -1011,13 +1011,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "helios-mesh"
+name = "hyphos"
 version = "0.1.6"
 dependencies = [
  "embassy-sync",
  "heapless",
- "helios-mesh-core",
- "helios-mesh-protocol",
+ "hyphos-core",
+ "hyphos-protocol",
  "postcard",
  "postcard-dyn",
  "postcard-schema",
@@ -1030,7 +1030,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "helios-mesh-board-feather-rp2040"
+name = "hyphos-board-feather-rp2040"
 version = "0.1.6"
 dependencies = [
  "defmt 1.2.0",
@@ -1043,9 +1043,9 @@ dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-async",
  "heapless",
- "helios-mesh-core",
- "helios-mesh-drivers",
- "helios-mesh-protocol",
+ "hyphos-core",
+ "hyphos-drivers",
+ "hyphos-protocol",
  "lora-phy",
  "portable-atomic",
  "rp-pac",
@@ -1055,21 +1055,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "helios-mesh-build"
+name = "hyphos-build"
 version = "0.1.6"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
-name = "helios-mesh-cli"
+name = "hyphos-cli"
 version = "0.1.6"
 dependencies = [
  "clap",
  "dotenvy",
  "embassy-sync",
- "helios-mesh",
- "helios-mesh-core",
+ "hyphos",
+ "hyphos-core",
  "postcard-schema",
  "serde",
  "serde_json",
@@ -1079,7 +1079,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "helios-mesh-core"
+name = "hyphos-core"
 version = "0.1.6"
 dependencies = [
  "critical-section",
@@ -1089,7 +1089,7 @@ dependencies = [
  "embassy-time",
  "embedded-storage",
  "heapless",
- "helios-mesh-protocol",
+ "hyphos-protocol",
  "lora-phy",
  "nix 0.32.0",
  "postcard",
@@ -1098,7 +1098,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "helios-mesh-drivers"
+name = "hyphos-drivers"
 version = "0.1.6"
 dependencies = [
  "critical-section",
@@ -1112,14 +1112,14 @@ dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-async",
  "heapless",
- "helios-mesh-protocol",
+ "hyphos-protocol",
  "pwm-pca9685",
  "sky-ili9341",
  "thiserror",
 ]
 
 [[package]]
-name = "helios-mesh-nodes"
+name = "hyphos-nodes"
 version = "0.1.6"
 dependencies = [
  "cortex-m-rt",
@@ -1131,12 +1131,12 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "heapless",
- "helios-mesh",
- "helios-mesh-board-feather-rp2040",
- "helios-mesh-build",
- "helios-mesh-core",
- "helios-mesh-drivers",
- "helios-mesh-protocol",
+ "hyphos",
+ "hyphos-board-feather-rp2040",
+ "hyphos-build",
+ "hyphos-core",
+ "hyphos-drivers",
+ "hyphos-protocol",
  "lora-phy",
  "panic-probe",
  "portable-atomic",
@@ -1145,7 +1145,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "helios-mesh-protocol"
+name = "hyphos-protocol"
 version = "0.1.6"
 dependencies = [
  "cobs",
@@ -1158,11 +1158,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "helios-mesh-python"
+name = "hyphos-python"
 version = "0.1.6"
 dependencies = [
  "heapless",
- "helios-mesh",
+ "hyphos",
  "pyo3",
  "pyo3-async-runtimes",
  "serde_json",

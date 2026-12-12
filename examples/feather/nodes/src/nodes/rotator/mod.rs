@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -30,13 +30,13 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, with_timeout};
 
 #[cfg(target_arch = "arm")]
-use helios_mesh::BootReport;
+use hyphos::BootReport;
 
 // Local Imports
-use helios_mesh::{
+use hyphos::{
     Context, Diagnostics, FirmwareVersion, InvocationId, JournalEvent, Lane, LaneId, LaneSet, Metadata, Node, RequestError as Error, motion,
 };
-use helios_mesh_drivers::motor;
+use hyphos_drivers::motor;
 
 /* === Constants === */
 
@@ -192,7 +192,7 @@ impl Rotator {
     #[cfg(target_arch = "arm")]
     #[must_use]
     pub fn initialize(boot: &BootReport, motors: [motor::Handle; 2], completions: [&'static motor::Completions; 2]) -> Self {
-        Self::new(boot.is_ready(helios_mesh_board_feather_rp2040::peripherals::MOTOR_FEATHERWING.identifier), motors, completions)
+        Self::new(boot.is_ready(hyphos_board_feather_rp2040::peripherals::MOTOR_FEATHERWING.identifier), motors, completions)
     }
 
     #[cfg(any(target_arch = "arm", test))]
@@ -253,12 +253,11 @@ impl Node for Rotator {
 
     type Events = ();
 
-    const METADATA: Metadata =
-        Metadata::new(helios_mesh::kinds::ROTATOR, "Rotator").description("Two rotational stepper axes on a motor wing.");
+    const METADATA: Metadata = Metadata::new(hyphos::kinds::ROTATOR, "Rotator").description("Two rotational stepper axes on a motor wing.");
 
     const VERSION: FirmwareVersion = FirmwareVersion::parse(env!("CARGO_PKG_VERSION"));
 
-    const LANES: &'static [Lane] = &[Lane::new("helios.rotator.axis_1", "Axis 1"), Lane::new("helios.rotator.axis_2", "Axis 2")];
+    const LANES: &'static [Lane] = &[Lane::new("hyphos.rotator.axis_1", "Axis 1"), Lane::new("hyphos.rotator.axis_2", "Axis 2")];
 }
 
 /* === Public Functions === */
@@ -266,7 +265,7 @@ impl Node for Rotator {
 /* === Private Functions === */
 
 fn record_admission(cx: &Context<'_, Rotator>, lane: LaneId, microdegrees: i32) {
-    if let (Some(helios_mesh::Origin::Lora { peer, .. }), Some(request_id)) = (cx.origin(), cx.request_id()) {
+    if let (Some(hyphos::Origin::Lora { peer, .. }), Some(request_id)) = (cx.origin(), cx.request_id()) {
         cx.diagnostics().record(JournalEvent::MotionAccepted {
             peer,
             request_id,
@@ -283,8 +282,8 @@ fn record_admission(cx: &Context<'_, Rotator>, lane: LaneId, microdegrees: i32) 
 mod tests {
     extern crate std;
     use super::*;
-    use helios_mesh::{InvocationState, motion::Settings};
-    use helios_mesh_core::node::testing::Harness;
+    use hyphos::{InvocationState, motion::Settings};
+    use hyphos_core::node::testing::Harness;
 
     struct Bench {
         harness: Harness<Rotator>,
@@ -345,7 +344,7 @@ mod tests {
     #[test]
     fn catalog_lists_motion() {
         // The rotator serves the motion operations in their canonical order, so hosts and tests agree on identifiers.
-        assert_eq!(Rotator::METADATA.identifier, "helios.rotator");
+        assert_eq!(Rotator::METADATA.identifier, "hyphos.rotator");
         assert_eq!(Rotator::CATALOG.operations, motion::OPERATIONS);
         assert_eq!(Rotator::CATALOG.events, &[]);
         assert_eq!(Rotator::LANES.len(), LANES.len());

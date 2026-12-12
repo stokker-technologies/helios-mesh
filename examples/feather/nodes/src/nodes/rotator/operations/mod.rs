@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// The rotator's operations: the `helios.motion` contract, one file per operation.
+// The rotator's operations: the `hyphos.motion` contract, one file per operation.
 
 /* === Modules === */
 

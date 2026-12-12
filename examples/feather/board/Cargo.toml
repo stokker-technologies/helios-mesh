@@ -1,9 +1,9 @@
 # === Package === #
 
 [package]
-name = "helios-mesh-board-feather-rp2040"
+name = "hyphos-board-feather-rp2040"
 version.workspace = true
-description = "Board support for the Adafruit Feather RP2040 RFM95 used by Helios Mesh firmware."
+description = "Board support for the Adafruit Feather RP2040 RFM95 used by Hyphos firmware."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -17,8 +17,8 @@ publish = false
 
 [dependencies]
 # Local
-helios-mesh-core = { workspace = true }
-helios-mesh-protocol = { workspace = true }
+hyphos-core = { workspace = true }
+hyphos-protocol = { workspace = true }
 
 # Git
 
@@ -93,7 +93,7 @@ defmt = { workspace = true, features = ["unstable-test"] }
 
 [target.'cfg(target_arch = "arm")'.dependencies]
 # Local
-helios-mesh-drivers = { workspace = true }
+hyphos-drivers = { workspace = true }
 
 # Git
 

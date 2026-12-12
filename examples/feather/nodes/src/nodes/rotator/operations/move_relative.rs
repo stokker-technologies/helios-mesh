@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// `helios.motion.move_relative`: turns one axis by a delta, holding its lane until the motor settles.
+// `hyphos.motion.move_relative`: turns one axis by a delta, holding its lane until the motor settles.
 
 /* === Modules === */
 
@@ -21,7 +21,7 @@
 
 // Local Imports
 use super::super::{Requested, Rotator};
-use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
+use hyphos::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 

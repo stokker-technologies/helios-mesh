@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// `helios.motion.set_home`: homes one configured axis, holding its lane until the motor reports it homed.
+// `hyphos.motion.set_home`: homes one configured axis, holding its lane until the motor reports it homed.
 
 /* === Modules === */
 
@@ -22,7 +22,7 @@ use embassy_time::Duration;
 
 // Local Imports
 use super::super::Rotator;
-use helios_mesh::{Context, Handle, LaneSet, RequestError as Error, motion};
+use hyphos::{Context, Handle, LaneSet, RequestError as Error, motion};
 
 /* === Constants === */
 

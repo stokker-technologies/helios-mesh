@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// Helios Mesh sidecar composition root.
+// Hyphos sidecar composition root.
 
 #![no_std]
 #![no_main]
@@ -28,16 +28,16 @@ use panic_probe as _;
 use static_cell::StaticCell;
 
 // Local Imports
-use helios_mesh_board_feather_rp2040::{self as board, peripherals};
-use helios_mesh_core::{
+use hyphos_board_feather_rp2040::{self as board, peripherals};
+use hyphos_core::{
     boot::Boot,
     firmware::Firmware,
     link::{LinkManager, usb::UsbLink},
     node::{self, Node as _},
     peripheral::{self, Optional},
 };
-use helios_mesh_nodes::{composition, nodes::sidecar::Sidecar};
-use helios_mesh_protocol::node::{AuxGpioId, AuxGpioMode};
+use hyphos_nodes::{composition, nodes::sidecar::Sidecar};
+use hyphos_protocol::node::{AuxGpioId, AuxGpioMode};
 
 /* === Constants === */
 

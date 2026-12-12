@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// Shared SPI ownership and adapters for Helios Mesh drivers.
+// Shared SPI ownership and adapters for Hyphos drivers.
 
 /* === Modules === */
 

@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -29,7 +29,7 @@ use embassy_usb::{
 
 // Local Imports
 use crate::restart::Requests;
-use helios_mesh_protocol::{node::Bootloader, usb::requests_bootloader};
+use hyphos_protocol::{node::Bootloader, usb::requests_bootloader};
 
 /* === Constants === */
 
@@ -43,7 +43,7 @@ const ARMED: [u32; 2] = [0x4845_4C49, !0x4845_4C49];
 const DISARMED: [u32; 2] = [0; 2];
 
 // Uninitialized RAM Survives A RUN-Pin Reset, So The Marker Carries Across The First Tap.
-#[unsafe(link_section = ".uninit.helios_double_reset")]
+#[unsafe(link_section = ".uninit.hyphos_double_reset")]
 static mut DOUBLE_RESET: MaybeUninit<[u32; 2]> = MaybeUninit::uninit();
 
 /* === Macros === */

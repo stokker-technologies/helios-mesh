@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -36,7 +36,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("firmware composition failed: {0}")]
-    Boot(#[from] helios_mesh_core::Error),
+    Boot(#[from] hyphos_core::Error),
 }
 
 /* === Traits === */

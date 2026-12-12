@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// `helios.gpio.configure`: sets a pin's mode once its lane is free.
+// `hyphos.gpio.configure`: sets a pin's mode once its lane is free.
 
 /* === Modules === */
 
@@ -21,7 +21,7 @@
 
 // Local Imports
 use super::super::Sidecar;
-use helios_mesh::{Context, Handle, LaneSet, RequestError, gpio};
+use hyphos::{Context, Handle, LaneSet, RequestError, gpio};
 
 /* === Constants === */
 

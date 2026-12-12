@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// Helios Mesh rotator composition root.
+// Hyphos rotator composition root.
 
 #![no_std]
 #![no_main]
@@ -28,20 +28,20 @@ use panic_probe as _;
 use static_cell::StaticCell;
 
 // Local Imports
-use helios_mesh_board_feather_rp2040::{self as board, peripherals};
-use helios_mesh_core::{
+use hyphos_board_feather_rp2040::{self as board, peripherals};
+use hyphos_core::{
     boot::Boot,
     firmware::Firmware,
     link::{LinkManager, usb::UsbLink},
     node::{self, Node as _},
     peripheral::{self, Optional, Required},
 };
-use helios_mesh_drivers::motor::{self, wing::StepperPort};
-use helios_mesh_nodes::{
+use hyphos_drivers::motor::{self, wing::StepperPort};
+use hyphos_nodes::{
     composition,
     nodes::rotator::{LANES, Rotator},
 };
-use helios_mesh_protocol::motion::{Mechanics, Microsteps, Power};
+use hyphos_protocol::motion::{Mechanics, Microsteps, Power};
 
 /* === Constants === */
 

@@ -1,7 +1,7 @@
 # === Package === #
 
 [package]
-name = "helios-mesh-nodes"
+name = "hyphos-nodes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,17 +12,17 @@ build = "build.rs"
 # === Package Targets === #
 
 [[bin]]
-name = "helios-mesh-node-gateway"
+name = "hyphos-node-gateway"
 path = "src/bin/gateway.rs"
 required-features = ["firmware"]
 
 [[bin]]
-name = "helios-mesh-node-rotator"
+name = "hyphos-node-rotator"
 path = "src/bin/rotator.rs"
 required-features = ["firmware"]
 
 [[bin]]
-name = "helios-mesh-node-sidecar"
+name = "hyphos-node-sidecar"
 path = "src/bin/sidecar.rs"
 required-features = ["firmware"]
 
@@ -37,10 +37,10 @@ hardware-unknown = []
 
 [dependencies]
 # Local
-helios-mesh = { workspace = true, features = ["firmware"] }
-helios-mesh-core = { workspace = true }
-helios-mesh-drivers = { workspace = true }
-helios-mesh-protocol = { workspace = true }
+hyphos = { workspace = true, features = ["firmware"] }
+hyphos-core = { workspace = true }
+hyphos-drivers = { workspace = true }
+hyphos-protocol = { workspace = true }
 
 # Git
 
@@ -79,13 +79,13 @@ embassy-time = { workspace = true }
 # === Build Dependencies === #
 
 [build-dependencies]
-helios-mesh-build = { workspace = true }
+hyphos-build = { workspace = true }
 
 # === Dev Dependencies === #
 
 [dev-dependencies]
 # Local
-helios-mesh-core = { workspace = true, features = ["std"] }
+hyphos-core = { workspace = true, features = ["std"] }
 
 # Git
 
@@ -121,7 +121,7 @@ embassy-time = { workspace = true, features = ["generic-queue-8", "mock-driver"]
 
 [target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
 # Local
-helios-mesh-board-feather-rp2040 = { workspace = true }
+hyphos-board-feather-rp2040 = { workspace = true }
 
 # Git
 

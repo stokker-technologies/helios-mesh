@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// Node definitions and shared composition helpers for every Helios Mesh node binary.
+// Node definitions and shared composition helpers for every Hyphos node binary.
 
 #![no_std]
 

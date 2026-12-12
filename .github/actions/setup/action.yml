@@ -109,7 +109,7 @@ runs:
     with:
       python-version: '3.13'
   - shell: python
-    run: import runpy; runpy.run_path('tools/python/src/helios_mesh_tools/ci/native.py', run_name='__main__')
+    run: import runpy; runpy.run_path('tools/python/src/hyphos_tools/ci/native.py', run_name='__main__')
     id: native
     env:
       SETUP_PLATFORM: ${{ inputs.platform }}

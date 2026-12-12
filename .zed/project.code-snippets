@@ -5,7 +5,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -42,7 +42,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -85,7 +85,7 @@
     "body": [
       "# ***",
       "#",
-      "# Helios Mesh",
+      "# Hyphos",
       "#",
       "# SPDX-License-Identifier: Apache-2.0",
       "#",
@@ -94,7 +94,7 @@
       "# === Package === #",
       "",
       "[package]",
-      "name = \"Helios Mesh\"",
+      "name = \"Hyphos\"",
       "version = \"0.1.0\"",
       "edition = \"2024\"",
       "",
@@ -134,7 +134,7 @@
     "body": [
       "# ***",
       "#",
-      "# Helios Mesh",
+      "# Hyphos",
       "#",
       "# SPDX-License-Identifier: Apache-2.0",
       "#",
@@ -168,7 +168,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -207,7 +207,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -248,7 +248,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -265,7 +265,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -334,7 +334,7 @@
     "scope": "markdown",
     "prefix": "md",
     "body": [
-      "# Helios Mesh",
+      "# Hyphos",
       "",
       "TODO: Describe this module's responsibility.",
       ""
@@ -344,7 +344,7 @@
     "scope": "markdown",
     "prefix": "md-readme",
     "body": [
-      "# Helios Mesh",
+      "# Hyphos",
       "",
       "<!-- Add Release, CI, CI / Nightly, applicable crates.io/PyPI, then License badges linked to their actual owners. -->",
       "",
@@ -382,7 +382,7 @@
     "body": [
       "# ***",
       "#",
-      "# Helios Mesh",
+      "# Hyphos",
       "#",
       "# SPDX-License-Identifier: Apache-2.0",
       "#",
@@ -424,7 +424,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -475,7 +475,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -492,7 +492,7 @@
     "body": [
       "# ***",
       "#",
-      "# Helios Mesh",
+      "# Hyphos",
       "#",
       "# SPDX-License-Identifier: Apache-2.0",
       "#",
@@ -507,7 +507,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -550,7 +550,7 @@
     "body": [
       "/* ***",
       " *",
-      " * Helios Mesh",
+      " * Hyphos",
       " *",
       " * SPDX-License-Identifier: Apache-2.0",
       " *",
@@ -593,7 +593,7 @@
     "body": [
       "# ***",
       "#",
-      "# Helios Mesh",
+      "# Hyphos",
       "#",
       "# SPDX-License-Identifier: Apache-2.0",
       "#",

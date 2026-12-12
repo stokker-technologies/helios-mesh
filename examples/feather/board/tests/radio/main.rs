@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -33,7 +33,7 @@ use embedded_hal_async::{delay::DelayNs, digital::Wait};
 use lora_phy::{mod_params::RadioError, mod_traits::InterfaceVariant};
 
 // Local Imports
-use helios_mesh_board_feather_rp2040::radio::Interface;
+use hyphos_board_feather_rp2040::radio::Interface;
 
 /* === Constants === */
 

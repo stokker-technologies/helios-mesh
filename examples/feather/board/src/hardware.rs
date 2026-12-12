@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -23,8 +23,8 @@
 use crate::wings::{Motor, Oled, TftV2, Wing};
 
 #[cfg(any(target_arch = "arm", test))]
-use helios_mesh_protocol::node::AuxGpioError;
-use helios_mesh_protocol::node::{AuxGpioAccess, AuxGpioId, AuxGpioMode};
+use hyphos_protocol::node::AuxGpioError;
+use hyphos_protocol::node::{AuxGpioAccess, AuxGpioId, AuxGpioMode};
 
 /* === Constants === */
 
@@ -350,7 +350,7 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use helios_mesh_core::peripheral::{Claim, Level};
+    use hyphos_core::peripheral::{Claim, Level};
 
     /// The pad plan a wing reserves at run time is exactly what its build-time claims declare.
     fn reservation_matches(reserve: impl FnOnce(&mut Reservation) -> Result<(), HardwareError>, claims: &[Claim]) {

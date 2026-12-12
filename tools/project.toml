@@ -1,21 +1,21 @@
 # ***
 #
-# Helios Mesh
+# Hyphos
 #
 # SPDX-License-Identifier: Apache-2.0
 #
 # ***
 
 [languages.python]
-generated = ["crates/system/helios-mesh-python"]
-roots = ["tools/python", "crates/system/helios-mesh-python"]
+generated = ["crates/system/hyphos-python"]
+roots = ["tools/python", "crates/system/hyphos-python"]
 
 [languages.rust]
 roots = ["crates"]
 targets = ["thumbv6m-none-eabi"]
 
 [project]
-name = "Helios Mesh"
+name = "Hyphos"
 platforms = ["linux", "windows"]
 visibility = "public"
 
@@ -40,26 +40,26 @@ lock_commands = [
     "lock",
     "--offline",
     "--project",
-    "crates/system/helios-mesh-python",
+    "crates/system/hyphos-python",
   ],
 ]
-product = "helios-mesh"
+product = "hyphos"
 provider = "github"
-repository = "stokker-technologies/helios-mesh"
+repository = "stokker-technologies/hyphos"
 targets = ["linux-x86_64", "windows-x86_64"]
 tests = ["unit-rust", "integration-rust", "acceptance-rust", "acceptance-python"]
 
 [[release.assets]]
 kind = "tool"
 name = "{product}-firmware-{version}-thumbv6m-none-eabi.zip"
-path = "target/package/{profile}/{target}/rust/firmware/helios-mesh-firmware-feather-rp2040.zip"
+path = "target/package/{profile}/{target}/rust/firmware/hyphos-firmware-feather-rp2040.zip"
 target = "linux-x86_64"
 
 [[package.executables]]
-command = "helios-mesh"
+command = "hyphos"
 installers = ["mise"]
-name = "helios-mesh-cli"
-package = "helios-mesh-cli"
+name = "hyphos-cli"
+package = "hyphos-cli"
 release = true
 verify = ["--version"]
 

@@ -84,11 +84,11 @@ After source closure, run `mise run check` and targeted deterministic checks of 
 Run targeted tasks locally; hosted CI and Nightly provide full validation on Linux and Windows.
 Compile and test tasks may run concurrently; the workstation's global configuration owns any compiler cache, and each checkout retains its own `target/`. No workstation build lock is held.
 
-- [Host Contracts](crates/system/helios-mesh/README.md) — discovery, typed Rust/Python APIs, transport, and operation ownership.
+- [Host Contracts](crates/system/hyphos/README.md) — discovery, typed Rust/Python APIs, transport, and operation ownership.
 - [Board And Firmware Guide](examples/feather/board/README.md) — wiring, safety, node authoring, and field diagnostics.
-- [Python Examples](crates/system/helios-mesh-python/examples/) — Rotator sweep and tuning workflows.
-- [Public Rust Facade](crates/system/helios-mesh/src/lib.rs) — the host and firmware API exports.
-- [Wire Contract](crates/common/helios-mesh-protocol/src/lib.rs) — the shared versioned protocol.
+- [Python Examples](crates/system/hyphos-python/examples/) — Rotator sweep and tuning workflows.
+- [Public Rust Facade](crates/system/hyphos/src/lib.rs) — the host and firmware API exports.
+- [Wire Contract](crates/common/hyphos-protocol/src/lib.rs) — the shared versioned protocol.
 
 ## Pull Requests
 
@@ -104,7 +104,7 @@ tag, publishes crates, and fast-forwards `main` to that commit. The tag
 workflow publishes and verifies the native packages and the wheels. git-cliff
 (`tools/config/cliff.toml`) plans the version; release notes come from
 Conventional Commits at tag time. Downloads follow the Dokime and Harmos layout
-(see the README): `helios-mesh-cli-<version>-<triple>` archives that mise
+(see the README): `hyphos-cli-<version>-<triple>` archives that mise
 installs, the `thumbv6m-none-eabi` firmware ZIP, wheels, the compliance ZIP,
 `release.json` and `SHA256SUMS`. Release verification installs the published
 CLI through mise. The CLI crate does not publish to crates.io.
@@ -114,6 +114,6 @@ Use one pull request into `dev` and squash immediately when provider protections
 ## Reporting Issues
 
 Bug reports, focused fixes, hardware observations, and examples are welcome.
-[Open an issue](https://github.com/stokker-technologies/helios-mesh/issues)
+[Open an issue](https://github.com/stokker-technologies/hyphos/issues)
 to discuss a change. Include the revision, host platform, node role, attached
 hardware, and relevant diagnostics when reporting a device problem.

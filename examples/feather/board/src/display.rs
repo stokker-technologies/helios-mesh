@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -29,7 +29,7 @@ use crate::{
     pad_plan::Header,
     wings::{Oled, TftV2},
 };
-use helios_mesh_drivers::{
+use hyphos_drivers::{
     bus::{
         i2c1_baud::PolledI2cDevice,
         spi::{HybridAsyncSpi, SpiDeviceWithConfig},

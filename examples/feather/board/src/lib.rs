@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// Board support for the Adafruit Feather RP2040 RFM95 used by Helios Mesh firmware.
+// Board support for the Adafruit Feather RP2040 RFM95 used by Hyphos firmware.
 
 #![no_std]
 

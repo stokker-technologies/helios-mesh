@@ -1,6 +1,6 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -21,12 +21,12 @@ use core::fmt::Write as _;
 // Third Party Imports
 
 // Local Imports
-use helios_mesh_core::{
+use hyphos_core::{
     node::StatusValue,
     ui::{ActivityDirection, ActivityState, Receiver, RequestActivity, Snapshot},
 };
-use helios_mesh_drivers::display;
-use helios_mesh_protocol::node::NodeId;
+use hyphos_drivers::display;
+use hyphos_protocol::node::NodeId;
 
 /* === Constants === */
 
@@ -34,7 +34,7 @@ use helios_mesh_protocol::node::NodeId;
 // the driver's row capacity, so the tie between them lives here rather than
 // as prose.
 const _: () =
-    assert!(display::MAX_STATUS_ROWS >= helios_mesh_core::node::MAX_STATUS_ROWS, "driver row capacity must fit every chassis status row");
+    assert!(display::MAX_STATUS_ROWS >= hyphos_core::node::MAX_STATUS_ROWS, "driver row capacity must fit every chassis status row");
 
 /* === Macros === */
 
@@ -89,8 +89,8 @@ pub fn project(snapshot: &Snapshot) -> display::Snapshot {
 
 /* === Private Functions === */
 
-fn most_recently_seen(snapshot: &Snapshot) -> heapless::Vec<&helios_mesh_core::ui::NearbyPage, { display::MAX_NEARBY_PAGES }> {
-    let mut selected: heapless::Vec<&helios_mesh_core::ui::NearbyPage, { display::MAX_NEARBY_PAGES }> = heapless::Vec::new();
+fn most_recently_seen(snapshot: &Snapshot) -> heapless::Vec<&hyphos_core::ui::NearbyPage, { display::MAX_NEARBY_PAGES }> {
+    let mut selected: heapless::Vec<&hyphos_core::ui::NearbyPage, { display::MAX_NEARBY_PAGES }> = heapless::Vec::new();
     for page in &snapshot.nearby {
         let position = selected.iter().position(|kept| page.last_seen_ms > kept.last_seen_ms).unwrap_or(selected.len());
         if selected.is_full() {
@@ -180,9 +180,9 @@ fn response_value(activity: Option<RequestActivity>) -> display::Value {
 
 #[cfg(test)]
 mod tests {
-    use helios_mesh_core::node::Origin;
-    use helios_mesh_core::ui::{LocalPage, NearbyPage};
-    use helios_mesh_protocol::node::{NodeLabel, RequestId};
+    use hyphos_core::node::Origin;
+    use hyphos_core::ui::{LocalPage, NearbyPage};
+    use hyphos_protocol::node::{NodeLabel, RequestId};
 
     use super::*;
 

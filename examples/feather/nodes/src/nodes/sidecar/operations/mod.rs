@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// The sidecar's operations: the `helios.gpio` contract, one file per operation.
+// The sidecar's operations: the `hyphos.gpio` contract, one file per operation.
 
 /* === Modules === */
 

@@ -1,13 +1,13 @@
 /* ***
  *
- * Helios Mesh
+ * Hyphos
  *
  * SPDX-License-Identifier: Apache-2.0
  *
  * ***
  */
 
-// Constructed driver objects behind `embedded-hal` traits for Helios Mesh firmware.
+// Constructed driver objects behind `embedded-hal` traits for Hyphos firmware.
 
 #![no_std]
 

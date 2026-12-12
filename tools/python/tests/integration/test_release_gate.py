@@ -1,6 +1,6 @@
 # ***
 #
-# Helios Mesh
+# Hyphos
 #
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -25,13 +25,13 @@ from unittest.mock import patch
 # Third Party Imports
 
 # Local Imports
-from helios_mesh_tools.ci import green
-from helios_mesh_tools.ci import review as evidence
-from helios_mesh_tools import policy
-from helios_mesh_tools.build import paths
-from helios_mesh_tools.release import registry
-from helios_mesh_tools.release import run as release_run
-from helios_mesh_tools.screenshots import run
+from hyphos_tools.ci import green
+from hyphos_tools.ci import review as evidence
+from hyphos_tools import policy
+from hyphos_tools.build import paths
+from hyphos_tools.release import registry
+from hyphos_tools.release import run as release_run
+from hyphos_tools.screenshots import run
 
 # Type Checking Imports
 
@@ -277,13 +277,13 @@ class ReleaseModeTests(unittest.TestCase):
             "GITHUB_SHA": self.sha,
             "GITHUB_EVENT_NAME": event,
             "GITHUB_EVENT_PATH": str(self.event),
-            "GITHUB_REPOSITORY": "stokker-technologies/helios-mesh",
+            "GITHUB_REPOSITORY": "stokker-technologies/hyphos",
         }
         with patch.dict(os.environ, environment, clear=True):
             return evidence.release_mode()
 
     def merged(self) -> None:
-        repository = {"full_name": "stokker-technologies/helios-mesh", "id": 7}
+        repository = {"full_name": "stokker-technologies/hyphos", "id": 7}
         self.reviews = [
             {
                 "number": 80,
@@ -346,7 +346,7 @@ class ReleaseReviewTests(unittest.TestCase):
     """Prepare Opens Or Refreshes One Standing Release Review And Never Merges It."""
 
     def setUp(self) -> None:
-        self.settings = {"provider": "github", "repository": "stokker-technologies/helios-mesh"}
+        self.settings = {"provider": "github", "repository": "stokker-technologies/hyphos"}
         self.enterContext(patch.dict(os.environ, {"RELEASE_TOKEN": "token", "CI": "true"}, clear=True))
         self.enterContext(patch.object(release_run, "release_tag", return_value="v0.1.7"))
         self.enterContext(patch.object(release_run.version, "run"))
@@ -394,7 +394,7 @@ class TagEventTests(unittest.TestCase):
     """Release / Tag Runs Only From A dev Validation Completion Or Dispatch In release.yml."""
 
     def setUp(self) -> None:
-        self.settings = {"provider": "github", "repository": "stokker-technologies/helios-mesh"}
+        self.settings = {"provider": "github", "repository": "stokker-technologies/hyphos"}
         self.sha = "e" * 40
         self.execute = self.enterContext(patch.object(release_run.policy, "execute"))
 
@@ -403,7 +403,7 @@ class TagEventTests(unittest.TestCase):
             "GITHUB_EVENT_NAME": "workflow_run",
             "GITHUB_REF": "refs/heads/dev",
             "GITHUB_SHA": self.sha,
-            "GITHUB_WORKFLOW_REF": "stokker-technologies/helios-mesh/.github/workflows/release.yml@refs/heads/dev",
+            "GITHUB_WORKFLOW_REF": "stokker-technologies/hyphos/.github/workflows/release.yml@refs/heads/dev",
             "RELEASE_TARGET_SHA": self.sha,
             **environment,
         }
@@ -424,7 +424,7 @@ class TagEventTests(unittest.TestCase):
         for environment in (
             {"GITHUB_EVENT_NAME": "push"},
             {"GITHUB_REF": "refs/heads/main"},
-            {"GITHUB_WORKFLOW_REF": "stokker-technologies/helios-mesh/.github/workflows/ci.yml@refs/heads/dev"},
+            {"GITHUB_WORKFLOW_REF": "stokker-technologies/hyphos/.github/workflows/ci.yml@refs/heads/dev"},
             {"RELEASE_TARGET_SHA": "0" * 40},
         ):
             with self.subTest(environment=environment), self.assertRaises(policy.ToolError):
